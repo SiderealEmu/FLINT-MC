@@ -365,7 +365,8 @@ fn a_witch_in_a_raid_heals_a_hurt_raider() {
     t.mobs.list.get_mut(&g).unwrap().health = 10.0;
     let mut healed = false;
     let mut thrown = std::collections::BTreeSet::new();
-    for _ in 0..400 {
+    // (It throws every 100 ticks or so and does not aim well: four in a row went wide in 1 of 1,000 runs.)
+    for _ in 0..4000 {
         step(&mut t, 1);
         thrown.extend(t.mobs.list.values().filter(|m| m.ty == ty::SPLASH_POTION).map(|m| m.id));
         if t.mobs.list[&g].effects.iter().any(|e| e.id == effect::REGENERATION) {

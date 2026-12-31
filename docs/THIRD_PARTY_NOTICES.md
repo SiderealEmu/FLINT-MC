@@ -39,21 +39,22 @@ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.```
+THE SOFTWARE.
+```
 
 ## GeyserMC/Geyser and GeyserMC/global_api
 
 The standard Bedrock player models Java skins are shown with
-(`assets/bedrock_player_geometry.json`, after Geyser's `geo.json`), and the approach to
+(`src/assets/bedrock_player_geometry.json`, after Geyser's `geo.json`), and the approach to
 flattening Bedrock skin models onto the Java layout (`src/skin/flatten.rs`, written for Flint
 after reading global_api's skin converter). https://github.com/GeyserMC/Geyser and
 https://github.com/GeyserMC/global_api, both under the MIT license above (copyright GeyserMC).
 
 ## df-mc/dragonfly
 
-The Bedrock item table (`assets/bedrock_item_registry.bin`), the Bedrock creative
-inventory layout (`assets/bedrock_creative.bin`) and the Bedrock block collision shapes
-(`assets/bedrock_voxel_shapes.bin`), https://github.com/df-mc/dragonfly
+The Bedrock item table (`src/assets/bedrock_item_registry.bin`), the Bedrock creative
+inventory layout (`src/assets/bedrock_creative.bin`) and the Bedrock block collision shapes
+(`src/assets/bedrock_voxel_shapes.bin`), https://github.com/df-mc/dragonfly
 
 ```
 MIT License
@@ -81,7 +82,7 @@ SOFTWARE.
 
 ## PrismarineJS/minecraft-data
 
-Bedrock block states and the Java-to-Bedrock block map (`assets/java_to_bedrock_blocks.bin`),
+Bedrock block states and the Java-to-Bedrock block map (`src/assets/java_to_bedrock_blocks.bin`),
 https://github.com/PrismarineJS/minecraft-data. Its package metadata declares the MIT license;
 copyright the PrismarineJS contributors. The MIT license text:
 
@@ -119,9 +120,9 @@ of their files are in this repository.
 - sucrase, which takes the types out of TypeScript, https://github.com/alangpierce/sucrase, and what it needs: lines-and-columns,
   https://github.com/eventualbuddha/lines-and-columns, gen-mapping, trace-mapping, sourcemap-codec and resolve-uri,
   https://github.com/jridgewell/sourcemaps, and ts-interface-checker, https://github.com/gristlabs/ts-interface-checker, the
-  last one under the Apache License, version 2.0 ([its text](plugin-sdk/LICENSE-APACHE))
+  last one under the Apache License, version 2.0 ([its text](../plugin-sdk/LICENSE-APACHE))
 - componentize-qjs, which makes a WebAssembly component of all that, https://github.com/andreiltd/componentize-qjs, under
-  the Apache License, version 2.0 ([its text](plugin-sdk/LICENSE-APACHE))
+  the Apache License, version 2.0 ([its text](../plugin-sdk/LICENSE-APACHE))
 
 ```
 The MIT License (MIT)

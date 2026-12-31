@@ -297,6 +297,7 @@ pub const HURT_BY_FALL: i32 = 5;
 
 /// The damage cause a Bedrock hurt event carries (the client picks a burning, drowning or
 /// freezing player's cry by it). Numbers from Mojang's server (bedrock_diff `hurtcause`).
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 pub fn hurt_cause(kind: DamageKind) -> i32 {
     use crate::game::damage::kinds::*;
     match kind {
@@ -792,7 +793,7 @@ pub(super) fn stand_height(d: &Synced) -> f64 {
 
 /// Bedrock's armor stand poses, by their number: the head, the body, the left and the right
 /// arm, the left and the right leg, in the angles Java's poses have too.
-const STAND_POSES: [[[f32; 3]; 6]; 13] = [
+pub(crate) const STAND_POSES: [[[f32; 3]; 6]; 13] = [
     [[0.0; 3], [0.0; 3], [-10.0, 0.0, -10.0], [-15.0, 0.0, 10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
     [[0.0; 3]; 6],
     [[15.0, 0.0, 0.0], [0.0, 0.0, 2.0], [-30.0, 15.0, 15.0], [-60.0, -20.0, -10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
@@ -1995,16 +1996,19 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         out.put(key::CLOUD_CHANGE_RATE, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
         out.put(key::CLOUD_CHANGE_ON_PICKUP, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
         let particle = match d.get(m::AREA_EFFECT_CLOUD_PARTICLE) {
-            Value::Particle(p) => Some((p.ty, p.color)),
-            // (It carries something Bedrock's has no room for.)
-            Value::ParticleWith(all) => crate::net::buf::Reader::new(all).var().ok().map(|ty| (ty, -1)),
+            Value::Particle(p) => Some((p.ty, crate::game::effect::particle_has_color(p.ty as u16).then_some(p.color))),
+            // (Of what else one carries, Bedrock's has room for a colour.)
+            Value::ParticleWith(all) => {
+                let mut r = crate::net::buf::Reader::new(all);
+                r.var().ok().map(|ty| (ty, if cloud_colour(ty) { r.i32_be().ok() } else { None }))
+            }
             _ => None,
         };
         if let Some((ty, c)) = particle {
             if let Some(bp) = cloud_particle(ty) {
                 out.put(key::CLOUD_PARTICLE, META_T_I32, |b| b.zz32(bp));
             }
-            if crate::game::effect::particle_has_color(ty as u16) {
+            if let Some(c) = c {
                 out.put(key::EFFECT_COLOR, META_T_I32, |b| b.zz32(c));
             }
         }
@@ -2194,41 +2198,50 @@ fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
 
 /// Where Bedrock has a villager that sleeps, and which way it is turned: a little below the
 /// pillow, looking away from it. The client lays it down backwards from there (BDS 1.26.71, for
-/// babies as well; script `bedtime` of tools/bedrock_diff).
+/// babies as well; script `bedtime` of tools/bedrock_diff). One whose bed is not known to face any way
+/// lies on the pillow: it must not pass for a sleeper of another kind, which is told of its bed: the
+/// client would keep that bed for as long as it has the villager.
 fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
     if d.ty != ty::VILLAGER {
         return None;
     }
     let [x, y, z] = sleeping_in(d)?.map(f64::from);
     // Vanilla direction indices: north 2, south 3, west 4, east 5.
-    let (dx, dz, yaw) = match d.bed_facing? {
-        2 => (0.0, 1.0, 0.0),
-        3 => (0.0, -1.0, 180.0),
-        4 => (1.0, 0.0, 270.0),
-        5 => (-1.0, 0.0, 90.0),
-        _ => return None,
+    let (dx, dz, yaw) = match d.bed_facing {
+        Some(2) => (0.0, 1.0, 0.0),
+        Some(3) => (0.0, -1.0, 180.0),
+        Some(4) => (1.0, 0.0, 270.0),
+        Some(5) => (-1.0, 0.0, 90.0),
+        _ => (0.0, 0.0, 0.0),
     };
     Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
 }
 
-/// The Bedrock particle type a cloud shows for a Java particle (Geyser's particle mappings;
-/// gophertunnel `ParticleType` numbers).
+/// The number of the Bedrock particle a cloud shows for a Java particle. (The kinds are Geyser's
+/// particle mappings. The numbers move when Bedrock gets new particles: BDS 1.26.71 has 35 for a
+/// lingering potion's.)
 fn cloud_particle(java: i32) -> Option<i32> {
     Some(match crate::game::particle::name(java as u16) {
-        "entity_effect" | "effect" => 32, // mob_spell
-        "instant_effect" => 34,           // mob_spell_instantaneous
-        "witch" => 43,                    // witch_spell
-        "dragon_breath" => 47,
+        "entity_effect" | "effect" => 35, // mob_spell_ambient
+        "instant_effect" => 36,           // mob_spell_instantaneous
+        "dust" | "dust_color_transition" => 33, // falling_dust
+        "witch" => 45,                    // witch_spell
+        "dragon_breath" => 49,
         "smoke" => 5,
-        "large_smoke" => 10,
+        "large_smoke" => 11,
         "flame" => 8,
-        "heart" => 18,
-        "portal" => 21,
-        "note" => 42,
-        "end_rod" => 46,
-        "totem_of_undying" => 49,
+        "heart" => 20,
+        "portal" => 23,
+        "note" => 44,
+        "end_rod" => 48,
+        "totem_of_undying" => 51,
         _ => return None,
     })
+}
+
+/// Whether the first thing one of these carries is its colour.
+fn cloud_colour(java: i32) -> bool {
+    matches!(crate::game::particle::name(java as u16), "effect" | "instant_effect" | "dust" | "dust_color_transition")
 }
 
 /// Geyser's `Potion.toTippedArrowId`: a Java arrow colour to the Bedrock tipped arrow
@@ -2495,7 +2508,22 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
 /// small to see and below the player, whose passenger it is so that it stays near. Geyser does
 /// the same. Returns the AddActor and the SetActorLink.
 pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
-    let mut meta = metadata(&crate::game::mob::data::Data::new(ty::VILLAGER).snapshot(), actor, [0.0; 2]);
+    companion(ty::VILLAGER, actor, player, pos, |_| {})
+}
+
+/// The same for a chest screen of somebody who is on the move: a cart with a chest of so many slots
+/// that is called so.
+pub fn chest_along(actor: i32, player: i32, pos: [f32; 3], slots: i32, name: &str) -> (Vec<u8>, Vec<u8>) {
+    companion(ty::CHEST_MINECART, actor, player, pos, |meta| {
+        meta.entries.retain(|e| ![key::CONTAINER_SIZE, key::NAME].contains(&e.0));
+        meta.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(slots));
+        meta.put(key::NAME, META_T_STRING, |b| b.str(name));
+    })
+}
+
+fn companion(kind: u16, actor: i32, player: i32, pos: [f32; 3], also: impl FnOnce(&mut Meta)) -> (Vec<u8>, Vec<u8>) {
+    let mut meta = metadata(&crate::game::mob::data::Data::new(kind).snapshot(), actor, [0.0; 2]);
+    also(&mut meta);
     const NONE: [u32; 3] = [key::SCALE, key::WIDTH, key::HEIGHT];
     meta.entries.retain(|e| !NONE.contains(&e.0));
     for k in NONE {
@@ -2504,7 +2532,7 @@ pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) 
     let mut b = Vec::with_capacity(160);
     b.zz64(actor as i64);
     b.uvar64(actor as u64);
-    b.str(types::get(ty::VILLAGER).bedrock);
+    b.str(types::get(kind).bedrock);
     b.vec3(pos[0], pos[1] - 3.0, pos[2]);
     b.vec3(0.0, 0.0, 0.0);
     for _ in 0..4 {
@@ -2874,6 +2902,11 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
 /// The actor that shows the name over entity `id`.
 pub fn tag_actor(id: i32) -> i32 {
     id ^ 0x4000_0000
+}
+
+/// The actor of the chest that goes along with a player (`chest_along`).
+pub fn menu_actor(player: i32) -> i32 {
+    tag_actor(player) ^ SECOND
 }
 
 pub fn remove(id: i32) -> (u32, Vec<u8>) {
@@ -3772,6 +3805,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_cloud_has_the_particle_and_the_colour_bedrock_knows() {
+        use crate::game::mob::data::Particle;
+        use crate::game::particle::{by_name, parse};
+        let told = |v: Value| {
+            let mut d = Synced::new(ty::AREA_EFFECT_CLOUD);
+            d.vals[m::AREA_EFFECT_CLOUD_PARTICLE as usize] = v;
+            let all = metadata(&d, 9, [0.0; 2]);
+            [key::CLOUD_PARTICLE, key::EFFECT_COLOR].map(|k| all.entries.iter().find(|e| e.0 == k).map(|e| crate::net::buf::Reader::new(&all.values[e.2.clone()]).zz32().unwrap()))
+        };
+        let ty = |n: &str| by_name(&format!("minecraft:{n}")).unwrap();
+        // BDS 1.26.71: a lingering water bottle's.
+        let water = 0xff385dc6u32 as i32;
+        assert_eq!(told(Value::Particle(Particle { ty: ty("entity_effect") as i32, color: water })), [Some(35), Some(water)]);
+        assert_eq!(told(Value::Particle(Particle { ty: ty("flame") as i32, color: 0 })), [Some(8), None]);
+        let with = |n: &str, options: &str| {
+            let options = crate::command::snbt::parse_str(options).ok().unwrap();
+            told(Value::ParticleWith(parse(ty(n), options.as_compound()).unwrap().java.into()))
+        };
+        assert_eq!(with("dust", "{color:[0.0,0.0,1.0],scale:1.0}"), [Some(33), Some(0xff0000ffu32 as i32)]);
+        assert_eq!(with("instant_effect", "{color:[1.0,0.0,0.0]}"), [Some(36), Some(0xffff0000u32 as i32)]);
+        assert_eq!(with("block", "{block_state:\"minecraft:stone\"}"), [None, None]);
+    }
+
     fn near(a: Option<[f32; 3]>, b: [f32; 3]) -> bool {
         a.is_some_and(|a| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4))
     }
@@ -3875,7 +3932,7 @@ mod tests {
             data.set_int(m::ENTITY_POSE, pose::SLEEPING);
             data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
             data.set_bed_facing(Some(facing));
-            let mut told = |shown: &mut Shown, u: &MobUpdate| {
+            let told = |shown: &mut Shown, u: &MobUpdate| {
                 let mut out = Vec::new();
                 update(u, shown, &mut out);
                 out.iter().map(|(pid, _)| *pid).filter(|p| *p != UPDATE_ATTRIBUTES).collect::<Vec<_>>()
@@ -3891,6 +3948,22 @@ mod tests {
             data.set_bed_facing(None);
             told(&mut shown, &news(&mut data));
             assert_eq!(place(&shown), stood);
+        }
+    }
+
+    /// Nobody is ever told in which bed a villager lies, also not of one that was just loaded and does
+    /// not know which way its bed faces: Bedrock keeps what it was told once.
+    #[test]
+    fn no_villager_is_told_with_its_bed() {
+        use crate::game::mob::data::{Data, pose};
+        let told_of_bed = |d: &Synced| metadata(d, 9, [0.0; 2]).entries.iter().any(|e| e.0 == key::BED_POSITION);
+        for (kind, told) in [(ty::VILLAGER, false), (ty::CAT, true)] {
+            let mut data = Data::new(kind);
+            data.set_int(m::ENTITY_POSE, pose::SLEEPING);
+            data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
+            assert_eq!(told_of_bed(&data.snapshot()), told);
+            data.set_bed_facing(Some(3));
+            assert_eq!(told_of_bed(&data.snapshot()), told);
         }
     }
 
@@ -4129,7 +4202,7 @@ mod tests {
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
         let mut shown = Shown::of(&s, false);
-        let mut tell = |shown: &mut Shown, u: MobUpdate| {
+        let tell = |shown: &mut Shown, u: MobUpdate| {
             let mut out = Vec::new();
             update(&u, shown, &mut out);
             assert!(out.is_empty());
@@ -4338,7 +4411,7 @@ mod tests {
         change(&mut often, &d, 0);
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
         assert_eq!(change(&mut often, &d, 0), [SET_ACTOR_DATA]);
-        let mut change = |shown: &mut Shown, d: &Synced, dirty: u64| {
+        let change = |shown: &mut Shown, d: &Synced, dirty: u64| {
             shown.held.as_mut().unwrap().calm();
             change(shown, d, dirty)
         };

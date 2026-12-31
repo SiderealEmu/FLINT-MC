@@ -2,7 +2,6 @@
 //! creature in a claim of the `claims` example, from inside and from next door, and nothing in it
 //! may change. What the world does by itself is tried from next door as well.
 
-use super::decor_tests::nbt;
 use super::environment_tests::join;
 use super::interact_tests::{drain, survival};
 use super::redstone_tests::{TestSim, sim, st};
@@ -46,7 +45,7 @@ fn trial(name: &str) -> Option<Trial> {
     let said = drain(&mut ro).iter().any(|e| matches!(&**e, Event::Message { text, .. } if text.to_plain().contains("your land now, 13 by 13")));
     assert!(said, "the owner has a claim");
     // The owner is out of the way.
-    Host::teleport(&mut *s, owner, pl::Location { dimension: pl::Dimension::Overworld, x: 60.5, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 });
+    Host::teleport(&mut *s, owner, pl::Location { dimension: pl::Dimension::Overworld, x: 60.5, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 }).unwrap();
     Some(Trial { s, owner, stranger, rx: [ro, rs], base: None })
 }
 
@@ -113,10 +112,6 @@ impl Trial {
 
     /// Everything as at first.
     fn clear(&mut self) {
-        let gone: Vec<i32> = self.s.entities(pl::Dimension::Overworld).into_iter().filter(|e| e.kind != "minecraft:player").map(|e| e.id).collect();
-        for id in gone {
-            self.s.remove_entity(id);
-        }
         let layers = ["bedrock", "dirt", "dirt", "grass_block"].map(|b| st(b, &[]));
         for x in FROM[0] - 4..=TO[0] + 4 {
             for z in FROM[2] - 4..=TO[2] + 4 {
@@ -128,6 +123,11 @@ impl Trial {
                 }
             }
         }
+        // (After the blocks: a hopper that goes spills what it holds, and some of that falls into the claim.)
+        let gone: Vec<i32> = self.s.entities(pl::Dimension::Overworld).into_iter().filter(|e| e.kind != "minecraft:player").map(|e| e.id).collect();
+        for id in gone {
+            self.s.remove_entity(id);
+        }
     }
 
     fn stand(&mut self, at: [f64; 3], look: [f64; 3]) {
@@ -136,7 +136,7 @@ impl Trial {
         let id = self.stranger;
         let there = self.s.players[&id].snap.pos;
         if [there.x, there.y, there.z] != at || (there.yaw, there.pitch) != (yaw, pitch) {
-            Host::teleport(&mut *self.s, id, pl::Location { dimension: pl::Dimension::Overworld, x: at[0], y: at[1], z: at[2], yaw, pitch });
+            Host::teleport(&mut *self.s, id, pl::Location { dimension: pl::Dimension::Overworld, x: at[0], y: at[1], z: at[2], yaw, pitch }).unwrap();
         }
         let p = self.s.players.get_mut(&id).unwrap();
         (p.health, p.dead) = (20.0, false);
@@ -546,8 +546,8 @@ fn nothing_comes_over_the_border() {
         ("a field", |_| {}),
     ];
     let acts: [(&str, u32, Act); 33] = [
-        ("water", 60, |t| drop(t.s.set_and_update([8, -60, 1], st("water", &[])))),
-        ("lava", 120, |t| drop(t.s.set_and_update([8, -60, 1], st("lava", &[])))),
+        ("water", 60, |t| _ = t.s.set_and_update([8, -60, 1], st("water", &[]))),
+        ("lava", 120, |t| _ = t.s.set_and_update([8, -60, 1], st("lava", &[]))),
         ("fire", 400, |t| {
             t.s.command_setblock([8, -61, 1], "netherrack");
             for x in 5..12 {
@@ -566,38 +566,38 @@ fn nothing_comes_over_the_border() {
             t.ticks(6);
             t.s.set_and_update([8, -60, -1], 0);
         }),
-        ("TNT", 100, |t| drop(t.s.summon_nbt("tnt", [8.5, -60.0, 1.2], &super::decor_tests::nbt("{fuse:5}")))),
-        ("a creeper", 60, |t| drop(t.s.summon_nbt("creeper", [8.5, -60.0, 1.2], &super::decor_tests::nbt("{ignited:1b,Fuse:5s}")))),
+        ("TNT", 100, |t| _ = t.s.summon_nbt("tnt", [8.5, -60.0, 1.2], &super::decor_tests::nbt("{fuse:5}"))),
+        ("a creeper", 60, |t| _ = t.s.summon_nbt("creeper", [8.5, -60.0, 1.2], &super::decor_tests::nbt("{ignited:1b,Fuse:5s}"))),
         ("a ghast's fireball", 60, |t| {
-            drop(t.s.summon_nbt("fireball", [8.5, -59.5, -2.0], &super::decor_tests::nbt("{Motion:[0.0d,0.0d,0.6d],ExplosionPower:3b}")))
+            _ = t.s.summon_nbt("fireball", [8.5, -59.5, -2.0], &super::decor_tests::nbt("{Motion:[0.0d,0.0d,0.6d],ExplosionPower:3b}"))
         }),
-        ("a blaze's fireball", 60, |t| drop(t.s.summon_nbt("small_fireball", [6.5, -59.5, -2.0], &super::decor_tests::nbt("{Motion:[0.0d,0.0d,0.6d]}")))),
+        ("a blaze's fireball", 60, |t| _ = t.s.summon_nbt("small_fireball", [6.5, -59.5, -2.0], &super::decor_tests::nbt("{Motion:[0.0d,0.0d,0.6d]}"))),
         ("a wither's skull", 60, |t| {
-            drop(t.s.summon_nbt("wither_skull", [6.5, -59.5, -2.0], &super::decor_tests::nbt("{Motion:[0.0d,0.0d,0.6d],dangerous:1b}")))
+            _ = t.s.summon_nbt("wither_skull", [6.5, -59.5, -2.0], &super::decor_tests::nbt("{Motion:[0.0d,0.0d,0.6d],dangerous:1b}"))
         }),
-        ("lightning", 40, |t| drop(t.s.summon("lightning_bolt", [8.5, -60.0, 1.5]))),
+        ("lightning", 40, |t| _ = t.s.summon("lightning_bolt", [8.5, -60.0, 1.5])),
         ("falling sand", 40, |t| {
-            drop(t.s.summon_nbt(
+            _ = t.s.summon_nbt(
                 "falling_block",
                 [8.5, -57.0, 0.5],
                 &super::decor_tests::nbt("{BlockState:{Name:\"minecraft:sand\"},Time:1,Motion:[0.0d,0.3d,0.25d]}"),
-            ))
+            )
         }),
-        ("a snow golem", 40, |t| drop(t.s.summon("snow_golem", [8.5, -60.0, 3.5]))),
+        ("a snow golem", 40, |t| _ = t.s.summon("snow_golem", [8.5, -60.0, 3.5])),
         ("an enderman with a block", 600, |t| {
             // (By day they are off at once.)
             t.s.console_command("time set midnight", false);
             for _ in 0..16 {
-                drop(t.s.summon_nbt("enderman", [8.5, -60.0, 4.5], &super::decor_tests::nbt("{carriedBlockState:{Name:\"minecraft:dirt\"}}")))
+                _ = t.s.summon_nbt("enderman", [8.5, -60.0, 4.5], &super::decor_tests::nbt("{carriedBlockState:{Name:\"minecraft:dirt\"}}"))
             }
         }),
         ("endermen", 600, |t| {
             t.s.console_command("time set midnight", false);
-            (0..16).for_each(|_| drop(t.s.summon("enderman", [8.5, -60.0, 4.5])));
+            (0..16).for_each(|_| _ = t.s.summon("enderman", [8.5, -60.0, 4.5]));
         }),
-        ("a ravager", 100, |t| drop(t.s.summon("ravager", [8.5, -60.0, 1.5]))),
-        ("sheep", 1500, |t| (0..5).for_each(|_| drop(t.s.summon("sheep", [8.5, -60.0, 6.5])))),
-        ("a wither", 260, |t| drop(t.s.summon("wither", [8.5, -58.0, 1.5]))),
+        ("a ravager", 100, |t| _ = t.s.summon("ravager", [8.5, -60.0, 1.5])),
+        ("sheep", 1500, |t| (0..5).for_each(|_| _ = t.s.summon("sheep", [8.5, -60.0, 6.5]))),
+        ("a wither", 260, |t| _ = t.s.summon("wither", [8.5, -58.0, 1.5])),
         ("bone meal on grass", 5, |t| (0..12).for_each(|_| t.uses("bone_meal", [8, -61, 1], 1))),
         ("bone meal on moss", 5, |t| {
             t.s.command_setblock([8, -61, 1], "moss_block");

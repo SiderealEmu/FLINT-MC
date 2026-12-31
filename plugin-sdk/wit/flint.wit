@@ -12,7 +12,9 @@
 // enchantments are `minecraft:diamond`, `minecraft:oak_stairs[facing=east]`,
 // `minecraft:zombie`, `minecraft:entity.player.levelup`. Flint translates them for Bedrock
 // players. Text is a plain string with `§` formatting codes (`§a` green, `§l` bold, `§r`
-// reset), which both editions show the same way. Data (entity data, block entity data,
+// reset), which both editions show the same way. `§#ff8800` is any other colour, by its red,
+// green and blue: Java players see just that one, Bedrock players the nearest of the colours
+// their game has. Like every colour, it ends bold, italic and the like. Data (entity data, block entity data,
 // item components) is SNBT text, the form vanilla's `/data` command prints and takes.
 //
 // A plugin can add items and blocks of its own (`content`, at the end of this file). It
@@ -37,10 +39,14 @@
 //
 // The API has a version, that of the package below. A plugin goes on running on servers newer
 // than the one it was built for, without being built again: Flint runs plugins built for 0.51
-// and every version since. So whoever changes this file only adds to it, under the next number:
+// and every version since. So whoever changes this file adds to it, under the next number:
 //
-// - New functions, events, types, fields and cases go where they belong, not only to the end.
-//   Nothing goes away and nothing gets another name or type.
+// - New functions, events, types, fields and cases go where they belong, not only to the end, and
+//   so do new parameters: they are options, and none to older plugins.
+// - Nothing goes away. What older plugins have to find under another name says which in its comment:
+//   `@was: get-block`, at a function or at a case of an answer.
+// - Types stay as they are, but for what Flint can turn into the older one (`src/plugin/older.rs`
+//   says what that is).
 // - To a plugin from before it a new field is off, none or empty. Where that would be wrong, and
 //   where it is a number or one of several cases, its comment says what it is to them:
 //   `@older: 1.0`, `@older: stone`, or `@older: from plant.picture` if it was elsewhere.
@@ -50,7 +56,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.154.0;
+package flint:plugin@0.158.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -68,11 +74,11 @@ interface types {
     enum log-level { trace, debug, info, warn, error }
 
     /// A dimension: one of vanilla's three, one that a data pack adds, or a world a plugin made
-    /// (`server.create-world`). The number in `other` stands for that one until the server
-    /// stops, and may stand for another after that: what a plugin writes down is the id (see
-    /// `server.dimensions`). A number that stands for none is taken for the overworld. A world
-    /// can be made without the Nether or the End, and a plugin can remove one it made: nothing
-    /// is in them then, and nothing can be put there.
+    /// (`server.create-world`). The number in `other` stands for that one for good, also after a
+    /// restart (see `server.dimensions` for its id). It is never given to another: a world that is made
+    /// again under an old name gets a new one. A world can be made without the Nether or the End, and a
+    /// plugin can remove one it made: nothing is in them then, and nothing can be put there. So it is
+    /// with a number that stands for no dimension.
     variant dimension { overworld, nether, the-end, other(u32) }
 
     /// What a dimension of the world is like.
@@ -102,8 +108,9 @@ interface types {
         /// is given. With a `biome` it is that biome everywhere.
         like(dimension),
         /// Everything that is in another world now: its blocks and what is in them, its mobs
-        /// and what else lies or stands about, its world border. From then on each goes its
-        /// own way. (Players, raids and what only plugins remember stay where they are.)
+        /// and what else lies or stands about, its world border, the game rules and the time it has for
+        /// itself. From then on each goes its own way. (Players, raids and what only plugins
+        /// remember stay where they are.)
         /// `structures`, the seed, the dimension type and the biome are the other world's.
         copy(dimension),
         /// What a data pack's `dimension/<id>.json` says as its `generator`, as JSON. It can
@@ -659,6 +666,29 @@ interface types {
         max-stack: u8,
         /// The creative tab it is in; none for what is in no tab (a command block, a barrier).
         tab: option<creative-tab>,
+        /// What eating or drinking one gives, if it is food.
+        food: option<item-food>,
+    }
+
+    /// What eating something gives (`item-info`).
+    record item-food {
+        /// Hunger it fills, half a drumstick each: 5 for bread.
+        nutrition: u8,
+        /// Saturation it gives: 6 for bread. A player never has more of it than hunger.
+        saturation: f32,
+        /// It can be eaten with a full hunger bar.
+        always-edible: bool,
+    }
+
+    /// How hungry a player is (`server.get-hunger`).
+    record hunger {
+        /// What the hunger bar shows, 0 to 20.
+        food: u8,
+        /// What is used up before the bar goes down, 0 to 20. The game shows it nowhere.
+        saturation: f32,
+        /// How tired they are. At 4 a point of saturation goes, or one of the bar when there is
+        /// none left, and it begins again.
+        exhaustion: f32,
     }
 
     /// Where a recipe is made (`recipe-info`).
@@ -2266,6 +2296,31 @@ interface types {
         layer: u8,
     }
 
+    /// Places for items on screens that a plugin draws (`drawn-text.over`): each can show any item
+    /// there is, the game's and plugins', as an inventory does, blocks with depth. Only Java's
+    /// players have them, in the pack.
+    record item-board {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `gems` with
+        /// one named `shelf` makes `gems:shelf`.
+        name: string,
+        /// How large the text is that it lies over: as wide as `drawn-text.width`, and 9 high for
+        /// each of its lines.
+        width: u32,
+        height: u32,
+        /// Up to 64. All boards of all plugins have 256 at most; those that are alike count once, so
+        /// plugins can share a library that brings one.
+        places: list<item-place>,
+    }
+
+    /// One place of an `item-board`.
+    record item-place {
+        /// Where its upper left corner lies on the text.
+        x: s32,
+        y: s32,
+        /// How wide and high an item is there, from 4 to 128. In an inventory it is 16.
+        size: f32,
+    }
+
     /// Which volume slider a sound goes by. (Bedrock has no master and voice sounds of their
     /// own: they go by the sliders for friendly creatures and for players.)
     enum sound-category {
@@ -3140,6 +3195,8 @@ interface types {
         icons: list<custom-icon>,
         /// Pictures for item menus (`item-menu.pictures`).
         menu-pictures: list<menu-picture>,
+        /// Places for items on screens that the plugin draws (`drawn-text.over`).
+        item-boards: list<item-board>,
         recipes: list<custom-recipe>,
         /// Changes to the game's loot tables.
         loot: list<loot-change>,
@@ -3480,7 +3537,7 @@ interface types {
         permission: option<string>,
     }
 
-    /// A text and buttons to pick from (1 to 32). A button's second line, if it has one, says what
+    /// A text and buttons to pick from (1 to 128). A button's second line, if it has one, says what
     /// it is for: Java shows it when the button is pointed at, Bedrock below the first.
     record button-form {
         title: string,
@@ -3489,6 +3546,62 @@ interface types {
         /// The pictures of the buttons, in the same order. It may be shorter than the list of
         /// buttons: those after its end have none.
         pictures: list<option<button-picture>>,
+        /// What players of Java's game see in place of all that, if they have the server's
+        /// resource pack and the version of the game the server is made for: a screen the plugin draws
+        /// itself. The others get the title, the text and the buttons, and so do all on Bedrock,
+        /// where a pack says how forms look (`ui/server_form.json`). A press on a button is the same
+        /// answer from everybody.
+        drawn: option<drawn-text>,
+    }
+
+    /// A screen of Java's that is drawn with letters: those of the plugin's own fonts
+    /// (`pack-file`) can be pictures as large as the screen, or move the pen. Every stretch of it
+    /// can be a button.
+    record drawn-text {
+        /// How wide its lines are, from 1 to 1024: a line is not broken before that. All should be
+        /// this wide, as each stands in the middle. On most screens there is room for about 400
+        /// by 200.
+        width: u32,
+        /// One after another. A line is 9 high and ends with "\n". Up to 8192, with 65536
+        /// characters together.
+        pieces: list<drawn-piece>,
+        /// What is on the button below, which leaves the screen and answers `closed`, as Escape
+        /// does. Empty: the game's own "Cancel".
+        close: list<drawn-piece>,
+        /// How wide that button is, 20 to 400.
+        close-width: u32,
+        /// Something that lies over the text.
+        over: option<drawn-over>,
+    }
+
+    record drawn-piece {
+        text: string,
+        /// The id of a font in the packs (`gems:signs`). None: the game's.
+        font: option<string>,
+        /// `#rrggbb` or the name of one of the game's 16. None: white.
+        color: option<string>,
+        /// The button of the form that a click here presses, counted from 0.
+        button: option<u32>,
+        /// Shown when it is pointed at. It may have several lines.
+        hint: option<string>,
+    }
+
+    variant drawn-over {
+        /// A look for items (`assets/gems/items/wheel.json` is `gems:wheel`) that is drawn larger
+        /// than its place (`oversized_in_gui`): it can move and have depth. Its middle lies half the
+        /// text's width and 6.5 to the right of the text's left edge, and 30.5 below its last line; 16
+        /// wide is one block.
+        model(string),
+        /// Items in the places of a board.
+        items(board-items),
+    }
+
+    record board-items {
+        /// `gems:shelf`: an `item-board`, of this plugin or another.
+        board: string,
+        /// What lies in its places, in the same order: ids of items (`minecraft:diamond`,
+        /// `gems:ruby`). Empty: nothing.
+        items: list<string>,
     }
 
     /// A question with two answers.
@@ -3656,7 +3769,14 @@ interface types {
     }
 
     /// Where on the screen a picture goes.
-    enum screen-corner { top-left, top, top-right }
+    enum screen-corner {
+        top-left, top, top-right,
+        /// Over the row of ten hearts above the hotbar: 81 pixels wide and 9 high, 8 from heart to
+        /// heart, the first at the left. (Those that a player has beyond ten stand above it.)
+        hearts,
+        /// Over the row of ten drumsticks, which is as large. The first is at the right.
+        hunger-bar,
+    }
 
     /// A small picture on a player's screen, drawn over the game like the hotbar is.
     record screen-picture {
@@ -3671,7 +3791,8 @@ interface types {
         pixels: list<u32>,
         corner: screen-corner,
         /// How far from the corner, in the same pixels: inwards from the side (for `top`:
-        /// to the right of the middle, negative to the left), and down from the top.
+        /// to the right of the middle, negative to the left), and down from the top. Over the
+        /// hearts and the hunger bar: from the row's upper left. Nothing reaches out of the row.
         x: s32,
         y: u8,
     }
@@ -4042,6 +4163,9 @@ interface types {
     /// A time of day only one player sees (`set-player-time`).
     record player-time {
         /// 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
+        /// Below 24000 it is a time of the day the world has. From there on it is one of another day
+        /// (4 * 24000 + 18000: the midnight of day 4, see `day`), and the moon is that day's. For a
+        /// clock (`set-player-clock`) it is what that shows, and there are no days.
         ticks: u32,
         /// It goes on from there as the world's time does; otherwise it stands still.
         moving: bool,
@@ -4058,14 +4182,58 @@ interface types {
         chorus-fruit,
     }
 
-    /// A plugin's answer to an event.
+    /// Why a call came to nothing.
+    record error {
+        kind: error-kind,
+        /// What was wrong, in words for a log or for whoever ran the command.
+        /// @was: string
+        message: string,
+    }
+
+    /// What a plugin can do about it.
+    enum error-kind {
+        /// Who or what it was about is not there (any more): the player has left, the entity died, the
+        /// world was removed. Mostly nothing to worry about.
+        gone,
+        /// The place is in land that is not loaded: load it first (`hold-chunks`, `load-chunk`).
+        not-loaded,
+        /// The server's owner does not let this plugin do it (`/plugins allow`).
+        not-allowed,
+        /// Everything else, such as a name that there is none of or a number out of its range:
+        /// the message says what.
+        other,
+    }
+
+    /// Who sees something.
+    variant viewers {
+        /// Those with this permission.
+        /// @was: string
+        with-permission(string),
+        /// Those with these UUIDs. They need not be online.
+        only(list<string>),
+    }
+
+    /// How hard the game is.
+    enum difficulty { peaceful, easy, normal, hard }
+
+    /// The answer to an event that nobody can call off.
+    enum heard {
+        /// The plugin does not handle this kind of event, so Flint stops sending it.
+        /// The SDK answers this for every event a plugin leaves out.
+        unhandled,
+        /// It does.
+        /// @was: allow, cancel
+        heard,
+    }
+
+    /// A plugin's answer to an event that it can call off.
     enum outcome {
         /// The plugin does not handle this kind of event, so Flint stops sending it.
         /// The SDK answers this for every event a plugin leaves out.
         unhandled,
         /// Let it happen.
         allow,
-        /// Stop it, for events that can be cancelled (the event says so).
+        /// Stop it.
         cancel,
     }
 
@@ -5031,10 +5199,20 @@ interface types {
 }
 
 /// What a plugin can ask of the server. Calls take effect at once: a block set here reads
-/// back changed, and players see the change in the same tick. Calls that name something
-/// that is gone (a player who left, an entity that died) do nothing.
+/// back changed, and players see the change in the same tick.
+///
+/// Whatever does something and can fail answers with a `result`, whose error says why. If who
+/// or what it was about is gone (a player who left, an entity that died), that is an error of
+/// the kind `gone`, which most plugins can pass over. A call that only asks answers none, nothing
+/// or an empty list then, and one that answers yes or no says whether anything came of it.
+///
+/// Who is online has a number, `player.id`, as every entity has: calls that do something now take
+/// that. Whatever may be about somebody who is away, or is kept for later, takes the UUID.
+///
+/// A call that asks for something is called by what it gives (`block`, `inventory`). Only where a type
+/// has that name already stands a `get-` before it (`get-player`, `get-weather`).
 interface server {
-    use types.{body-pose, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
+    use types.{error, viewers, difficulty, body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5059,20 +5237,21 @@ interface server {
     /// restart, until `remove-world`. An error says why there is none. Plugins can have 64
     /// worlds in all.
     ///
-    /// The weather, the time and the game rules are the server's. Terrain takes a moment to
+    /// The weather, the time, the difficulty and the game rules are the server's until the world gets
+    /// some of its own (`set-game-rule`, `set-difficulty`, `set-time-of-day`, `set-weather`). Terrain takes a moment to
     /// get ready (some tenths of a second), and whoever is sent into the world before that
     /// makes the server wait; an empty or a flat world is ready right away.
-    create-world: func(%world: new-world) -> result<dimension, string>;
+    create-world: func(%world: new-world) -> result<dimension, error>;
     /// Remove a world this plugin made, and everything that was built in it, for good. It goes
     /// at the end of the tick; whoever is in it then is put at the world spawn, and who left the
     /// server in it comes back there. Its name is free again a tick later. An error says why
     /// it stays (it is not this plugin's, or the world spawn is in it).
-    remove-world: func(%world: dimension) -> result<_, string>;
+    remove-world: func(%world: dimension) -> result<_, error>;
     /// Keep chunks loaded and running while nobody is near, as `/forceload` does, until
     /// `release-chunks` or until the plugin stops. New ones are made if need be. The event
     /// `on-chunks-ready` says when they are there: then blocks can be read and changed in them.
     /// At most 1,024 chunks for each plugin.
-    hold-chunks: func(chunks: list<chunk-pos>) -> result<_, string>;
+    hold-chunks: func(chunks: list<chunk-pos>) -> result<_, error>;
     /// Let go of chunks this plugin kept (`hold-chunks`).
     release-chunks: func(chunks: list<chunk-pos>);
     /// Put land back as it was the first time, from one corner to the other: blocks, what is in
@@ -5087,7 +5266,7 @@ interface server {
     /// the game, a data pack or a plugin makes otherwise than when the world was new comes as it is
     /// made today. At most 1,024 chunks at a time, and 8 such pieces of land for each plugin. An error
     /// says why nothing happens.
-    renew-land: func(%from: block-pos, to: block-pos, entities: bool) -> result<u32, string>;
+    renew-land: func(%from: block-pos, to: block-pos, entities: bool) -> result<u32, error>;
     /// Hear of every block of these kinds in the land that is in play, wherever it is and whatever
     /// put it there or took it away: a player, a command, a piston, an explosion, a building,
     /// another plugin or this one itself. `on-followed-blocks` tells: soon after this call of those
@@ -5099,7 +5278,7 @@ interface server {
     /// now). With `turns` it hears of a block whose state changes too, such as a lamp that is
     /// lit. This takes the place of what the plugin followed before; an empty list ends it. An
     /// error says which kind there is none of, and leaves all as it was.
-    follow-blocks: func(kinds: list<string>, turns: bool) -> result<_, string>;
+    follow-blocks: func(kinds: list<string>, turns: bool) -> result<_, error>;
     /// Say which changes of blocks this plugin wants to hear of. From then on `on-block-change` comes for
     /// those alone that fit one of the rules, and can be cancelled as ever. Without this call it comes
     /// for every block that changes anywhere, dozens in each tick of a busy world, and none of them
@@ -5109,7 +5288,7 @@ interface server {
     /// Each call takes the place of the rules before it. With no rules at all the event does not
     /// come. At most 256 rules with 100,000 places in all. An error says what is wrong, such as a block
     /// or a tag there is none of, and leaves all as it was.
-    hear-changes: func(rules: list<change-rule>) -> result<_, string>;
+    hear-changes: func(rules: list<change-rule>) -> result<_, error>;
 
     // ----- players -----
 
@@ -5125,7 +5304,8 @@ interface server {
     /// (On Java it can change while they play.)
     player-language: func(player: s32) -> string;
     /// What a player plays with: the version, the device, a keyboard or a touch screen.
-    get-client: func(player: s32) -> option<player-client>;
+    /// @was: get-client
+    client: func(player: s32) -> option<player-client>;
     /// For how many seconds a player has done nothing: no step, no click, no word, no look around.
     /// (Of the game's time: twenty ticks are one.)
     idle-time: func(player: s32) -> u32;
@@ -5161,35 +5341,35 @@ interface server {
     /// What somebody was like when they left. None: they are online, or never were here.
     get-away-player: func(uuid: string) -> option<away-player>;
     /// The items of a player who is away: the slots of `inventory`, or the 27 of `ender-chest`.
-    away-items: func(uuid: string, items: player-items) -> result<list<option<item-stack>>, string>;
+    away-items: func(uuid: string, items: player-items) -> result<list<option<item-stack>>, error>;
     /// Replace one of them; none empties the slot.
-    set-away-slot: func(uuid: string, items: player-items, slot: u8, item: option<item-stack>) -> result<_, string>;
+    set-away-slot: func(uuid: string, items: player-items, slot: u8, item: option<item-stack>) -> result<_, error>;
     /// Show a player (`viewer`) the items of one who is away, as `open-inventory` does with one
     /// who is here. The screen closes when the owner joins.
-    open-away-items: func(viewer: s32, uuid: string, items: player-items, can-change: bool) -> result<_, string>;
+    open-away-items: func(viewer: s32, uuid: string, items: player-items, can-change: bool) -> result<_, error>;
     /// Have a player who is away come back at another place.
-    move-away-player: func(uuid: string, to: location) -> result<_, string>;
+    move-away-player: func(uuid: string, to: location) -> result<_, error>;
 
     // ----- messages -----
 
     /// A chat line to everyone online (and the log).
     broadcast: func(message: string);
-    send-message: func(player: s32, message: string);
+    send-message: func(player: s32, message: string) -> result<_, error>;
     /// A chat line of several pieces, some of which can be clicked on or say more when the
     /// mouse is on them. An error says what is wrong with them.
-    send-parts: func(player: s32, parts: list<message-part>) -> result<_, string>;
+    send-parts: func(player: s32, parts: list<message-part>) -> result<_, error>;
     /// The same to everyone online (and the log).
-    broadcast-parts: func(parts: list<message-part>) -> result<_, string>;
+    broadcast-parts: func(parts: list<message-part>) -> result<_, error>;
     /// Text above the hotbar.
-    send-action-bar: func(player: s32, message: string);
+    send-action-bar: func(player: s32, message: string) -> result<_, error>;
     /// A title in the middle of the screen; times are in ticks (20 a second).
-    send-title: func(player: s32, title: string, subtitle: string, fade-in: u32, stay: u32, fade-out: u32);
+    send-title: func(player: s32, title: string, subtitle: string, fade-in: u32, stay: u32, fade-out: u32) -> result<_, error>;
     /// Answer whoever ran the command being handled: in the player's chat, on the console, or as what
     /// a command block says last. (Nobody reads what a function is answered.) Does nothing outside a
     /// command.
     reply: func(message: string);
     /// Disconnect a player with this reason.
-    kick: func(player: s32, reason: string);
+    kick: func(player: s32, reason: string) -> result<_, error>;
     /// Why the server sent a player away (`/kick`, a ban, a plugin, too long without a move, the same
     /// account from elsewhere), in English: for `on-quit`. None: they left by themselves, or
     /// their connection broke.
@@ -5216,16 +5396,16 @@ interface server {
     /// or for good. They read the reason and when the ban ends. `source` is who does it, as
     /// `/banlist` shows it; without one it is this plugin. Whoever is banned already is banned like
     /// this from now on.
-    add-ban: func(who: string, reason: option<string>, seconds: option<u64>, source: option<string>) -> result<ban, string>;
+    add-ban: func(who: string, reason: option<string>, seconds: option<u64>, source: option<string>) -> result<ban, error>;
     /// Let a player or an address in again. False: they were not banned.
     lift-ban: func(who: string) -> bool;
     /// Who is on the allow list (whitelist). It counts when the setting `use_allowlist` is on.
     allow-list: func() -> list<known-player>;
     /// Put somebody on the allow list, or take them off it. Whether that changed anything.
-    set-allowed: func(who: string, allowed: bool) -> result<bool, string>;
+    set-allowed: func(who: string, allowed: bool) -> result<bool, error>;
     operators: func() -> list<operator>;
     /// Make somebody an operator of this level (1 to 4), or no operator (0).
-    set-operator: func(who: string, level: u8) -> result<_, string>;
+    set-operator: func(who: string, level: u8) -> result<_, error>;
     /// The address a player plays from (`203.0.113.7`). None: there is no such player, or their
     /// connection does not say.
     player-address: func(player: s32) -> option<string>;
@@ -5234,7 +5414,7 @@ interface server {
     server-setting: func(name: string) -> option<string>;
     /// Change a setting at once, and in the server's flint.toml. An error says what is wrong with
     /// the name or the value.
-    set-server-setting: func(name: string, value: string) -> result<_, string>;
+    set-server-setting: func(name: string, value: string) -> result<_, error>;
 
     // ----- the plugin's own settings -----
 
@@ -5245,7 +5425,7 @@ interface server {
     get-setting: func(name: string) -> option<setting-value>;
     /// Change one of the plugin's settings, in its file, too. An error says why the value does not
     /// fit, or that the file cannot be written. (The plugin hears nothing of what it did itself.)
-    set-setting: func(name: string, value: setting-value) -> result<_, string>;
+    set-setting: func(name: string, value: setting-value) -> result<_, error>;
 
     // ----- forms and the screen -----
 
@@ -5254,15 +5434,15 @@ interface server {
     /// (which is answered `closed`). On Bedrock it also closes the chest or menu that was
     /// open (`on-menu-close`); Java shows it over that. An error says what is wrong with
     /// the form.
-    show-form: func(player: s32, form: form) -> result<u32, string>;
+    show-form: func(player: s32, form: form) -> result<u32, error>;
     /// Close the form this plugin is showing the player (answered `closed`).
-    close-form: func(player: s32);
+    close-form: func(player: s32) -> result<_, error>;
     /// Put something into the server's menu, or in the place of what has this id. Players open the
     /// menu with `/menu`, on Java also from the pause screen and with the key for quick actions
     /// (G), on Bedrock from the game's settings. Who picks it is told of in `on-menu-entry`: show
     /// them a form or an item menu then, or do what it says. Up to 16 a plugin, listed in the order
     /// they were added; they go when the plugin stops. An error says what is wrong with it.
-    set-menu-entry: func(entry: menu-entry) -> result<_, string>;
+    set-menu-entry: func(entry: menu-entry) -> result<_, error>;
     /// Take one of this plugin's out of the server's menu. False: there is none with this id.
     remove-menu-entry: func(id: string) -> bool;
     /// Open the server's menu for a player, as `/menu` does (a compass in their hand that does it
@@ -5272,37 +5452,37 @@ interface server {
     /// `on-menu-click` with the number this returns, and `on-menu-close` when it is gone
     /// from the screen. A player has one screen open at a time: a menu closes the chest
     /// or menu that was open. An error says what is wrong with the menu.
-    show-menu: func(player: s32, menu: item-menu) -> result<u32, string>;
+    show-menu: func(player: s32, menu: item-menu) -> result<u32, error>;
     /// Change what one slot of the menu this plugin is showing the player holds (none:
     /// nothing). The menu stays open.
-    set-menu-item: func(player: s32, slot: u32, item: option<item-stack>);
+    set-menu-item: func(player: s32, slot: u32, item: option<item-stack>) -> result<_, error>;
     /// Change the title of the menu this plugin is showing the player, and the pictures behind it
     /// (all of them: a list like `item-menu.pictures`). It stays the same menu, with the same
     /// number and what is in it. Java shows the change at once. A Bedrock game has to close the
     /// screen and open it anew, which takes it about a second: good for another page, not for
     /// something that moves. An error says what is wrong, or that there is no such menu.
-    set-menu-title: func(player: s32, title: string, pictures: list<string>) -> result<_, string>;
+    set-menu-title: func(player: s32, title: string, pictures: list<string>) -> result<_, error>;
     /// What is in the open slots of the menu this plugin is showing the player.
     menu-items: func(player: s32) -> list<menu-item>;
     /// Close the menu this plugin is showing the player.
-    close-menu: func(player: s32);
+    close-menu: func(player: s32) -> result<_, error>;
     /// Open a trade screen, as a villager's, with offers of the plugin's own (at most 128).
     /// The game does the trading: it takes the payment and hands over the item, and an offer that
     /// was taken `max-uses` times is crossed out. The plugin hears of each (`on-offer-taken`) with
     /// the number this returns, and `on-menu-close` when the screen is gone (with no items; a
     /// payment that is left lying goes back to the player). It counts as an item menu:
     /// `close-menu` closes it, and one screen is open at a time.
-    open-trades: func(player: s32, title: string, offers: list<trade-offer>) -> result<u32, string>;
+    open-trades: func(player: s32, title: string, offers: list<trade-offer>) -> result<u32, error>;
     /// Change the offers of the trade screen this plugin has open for a player. Fails when there
     /// is none.
-    set-trades: func(player: s32, offers: list<trade-offer>) -> result<_, string>;
+    set-trades: func(player: s32, offers: list<trade-offer>) -> result<_, error>;
     /// What a villager or a wandering trader sells. One who has not traded yet makes up their
     /// mind now. Fails for anything else.
-    villager-trades: func(entity: s32) -> result<list<trade-offer>, string>;
+    villager-trades: func(entity: s32) -> result<list<trade-offer>, error>;
     /// Give a villager or a wandering trader other things to sell (at most 128). They are kept
     /// with them, until a villager takes up another profession; one who goes up a level still
     /// learns the offers of that level. A trade screen that is open on them shows the new ones.
-    set-villager-trades: func(entity: s32, offers: list<trade-offer>) -> result<_, string>;
+    set-villager-trades: func(entity: s32, offers: list<trade-offer>) -> result<_, error>;
 
     // ----- stashes -----
 
@@ -5310,39 +5490,39 @@ interface server {
     /// with the world and shown by item menus (`menu-keeping`). A backpack, a guild's vault,
     /// a mailbox. A name is up to 64 of a to z, 0 to 9, `_` and `-` (a player's `uuid` is one).
     /// A stash nobody has put anything into is empty.
-    stash-items: func(name: string) -> result<list<menu-item>, string>;
+    stash-items: func(name: string) -> result<list<menu-item>, error>;
     /// Put an item into one slot (0 to 53) of a stash, in place of what is there; none
     /// empties it. Whoever looks at it sees the change.
-    set-stash-item: func(name: string, slot: u32, item: option<item-stack>) -> result<_, string>;
+    set-stash-item: func(name: string, slot: u32, item: option<item-stack>) -> result<_, error>;
     /// Put an item into the first `slots` slots of a stash as a hopper would: onto stacks of
     /// the same item, then into empty slots. Returns what found no place.
-    add-to-stash: func(name: string, slots: u32, item: item-stack) -> result<option<item-stack>, string>;
+    add-to-stash: func(name: string, slots: u32, item: item-stack) -> result<option<item-stack>, error>;
     /// Throw a stash away with everything in it. Menus that show it close. False when there
     /// was nothing in it.
-    remove-stash: func(name: string) -> result<bool, string>;
+    remove-stash: func(name: string) -> result<bool, error>;
     /// The names of this plugin's stashes that hold something, in order.
     stashes: func() -> list<string>;
     /// Show a player a boss bar, or change one that is shown. `id` is the plugin's own
     /// name for the bar; a plugin can show a player several.
-    set-boss-bar: func(player: s32, id: string, bar: boss-bar);
-    remove-boss-bar: func(player: s32, id: string);
+    set-boss-bar: func(player: s32, id: string, bar: boss-bar) -> result<_, error>;
+    remove-boss-bar: func(player: s32, id: string) -> result<_, error>;
     /// Show a player a sidebar: a title and up to 15 lines at the right edge of the
     /// screen. It takes the place of the scoreboard's sidebar until it is cleared.
     /// (Bedrock numbers the lines; Java shows them as they are.)
-    set-sidebar: func(player: s32, title: string, lines: list<string>);
-    clear-sidebar: func(player: s32);
+    set-sidebar: func(player: s32, title: string, lines: list<string>) -> result<_, error>;
+    clear-sidebar: func(player: s32) -> result<_, error>;
     /// Text above and below the player list (the Tab key). Java only: Bedrock has no
-    /// such place, and the call does nothing for its players. Empty text removes it.
-    set-tab-list: func(player: s32, header: string, footer: string);
+    /// such place: nothing comes of it for its players. Empty text removes it.
+    set-tab-list: func(player: s32, header: string, footer: string) -> result<_, error>;
     /// Show a player a toast. Java shows it the way it shows an advancement, so there
     /// the first line reads "Advancement Made!" for a moment before a longer text.
     /// An error says what is wrong with the toast.
-    show-toast: func(player: s32, toast: toast) -> result<_, string>;
+    show-toast: func(player: s32, toast: toast) -> result<_, error>;
     /// Open a book for a player to read. They are given nothing: the book is on their
     /// screen only. Java opens it as a written book, Bedrock as one that lies on a lectern.
     /// A form the player had open is closed (and answered `closed`). An error says what is
     /// wrong with the book.
-    show-book: func(player: s32, book: book) -> result<_, string>;
+    show-book: func(player: s32, book: book) -> result<_, error>;
     /// The text that shows an icon (`gems:coin`) wherever text goes: put it into any
     /// text the plugin sends. None when no plugin declared that icon (and always in
     /// `content`, which runs before there are any).
@@ -5355,8 +5535,8 @@ interface server {
     /// a place or an entity, however far away, and stays until it is removed, the player leaves or
     /// the plugin stops. A player has at most 64. Nobody else sees it, and it is there whatever the
     /// game rule `locator_bar` says. Fails for a player who is not there, and for too many marks.
-    set-mark: func(player: s32, name: string, mark: mark) -> result<_, string>;
-    remove-mark: func(player: s32, name: string);
+    set-mark: func(player: s32, name: string, mark: mark) -> result<_, error>;
+    remove-mark: func(player: s32, name: string) -> result<_, error>;
 
     // ----- the camera -----
 
@@ -5378,11 +5558,12 @@ interface server {
     /// It ends by itself when the player dies, goes to another dimension or leaves, and when the
     /// plugin stops. Fails for a player who is not there or is dead, for a place in another
     /// dimension than theirs, for no shots or more than 256, and for shots of more than an hour.
-    move-camera: func(player: s32, shots: list<camera-shot>) -> result<_, string>;
-    /// Give a player their own eyes back. (Does nothing for a scene of another plugin's.)
-    release-camera: func(player: s32);
+    move-camera: func(player: s32, shots: list<camera-shot>) -> result<_, error>;
+    /// Give a player their own eyes back. (A scene of another plugin's goes on.)
+    release-camera: func(player: s32) -> result<_, error>;
     /// Where a player's camera is right now, if a plugin has it: none once the scene has ended.
-    get-camera: func(player: s32) -> option<location>;
+    /// @was: get-camera
+    camera: func(player: s32) -> option<location>;
     /// Cover a player's whole screen with a colour (0xRRGGBB), slowly, and clear it again: ticks
     /// until it is all there, ticks it stays, ticks until it is gone. Titles, chat and the sidebar
     /// are above it. A second call takes the place of the first: to open a scene in the dark, cover
@@ -5398,7 +5579,7 @@ interface server {
     /// shaking that is under way, and 0 ticks end it. Bedrock's game shakes its camera. Java's has
     /// nothing like it but the jerk of a blow, so that is what they see again and again, the more often
     /// the stronger; players can turn both down in their settings.
-    shake-camera: func(player: s32, strength: f32, ticks: u32);
+    shake-camera: func(player: s32, strength: f32, ticks: u32) -> result<_, error>;
     /// Bring what a player sees nearer: 2.0 twice as near, up to 10.0. 1.0: as ever again. Whether they
     /// hold anything or not, and until they leave or the plugin stops. A second call takes the place
     /// of the first. `ticks`: how long the view takes to get there on Bedrock (at most 200; Java's game
@@ -5408,16 +5589,16 @@ interface server {
     /// Effects" down there, and the mouse turns them as fast as ever. Bedrock: its games draw no
     /// angle of view below 30 degrees, so about 2.0 is the most there. Nobody who is held still
     /// (`hold-still`) on Java sees anything of it.
-    set-zoom: func(player: s32, times: f32, ticks: u32);
+    set-zoom: func(player: s32, times: f32, ticks: u32) -> result<_, error>;
     /// How much nearer a spyglass brings things for a player, 1.0 to 10.0; none, and 10.0: as the game
     /// has it. It can change while they look through one (`item-in-use` tells whether they do). It
     /// stays a spyglass for everybody and everything else. Until they leave or the plugin stops.
     ///
     /// Java only, from 1.21.5 on. In other games a spyglass is as ever.
-    set-spyglass: func(player: s32, times: option<f32>);
+    set-spyglass: func(player: s32, times: option<f32>) -> result<_, error>;
     /// Show a player something of the game's own over everything else, for a moment. It does
     /// nothing to them.
-    show-screen-effect: func(player: s32, what: screen-effect);
+    show-screen-effect: func(player: s32, what: screen-effect) -> result<_, error>;
 
     // ----- pictures and maps -----
 
@@ -5431,8 +5612,13 @@ interface server {
     /// change waits while a title is on the screen. Fails when the player cannot see
     /// pictures (`can-show-pictures`), or
     /// says what is wrong with the picture.
-    show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, string>;
-    hide-picture: func(player: s32, id: string);
+    ///
+    /// The hearts and the hunger bar are there in survival and adventure mode only, and Java has a
+    /// mount's hearts in place of the hunger bar: it is the plugin that takes its picture away then.
+    /// On Java such a picture comes with the text above the hotbar, and is gone for the two or three
+    /// seconds that one with other letters than English ones shows there.
+    show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, error>;
+    hide-picture: func(player: s32, id: string) -> result<_, error>;
     /// Fill a player's screen with a picture, for a map to look over, a board to play on: it covers
     /// the world, the hotbar and what else the game shows there, boss bars and other plugins'
     /// pictures too, and what it leaves free is dark. Chat, titles, forms and menus are above it.
@@ -5452,8 +5638,8 @@ interface server {
     ///
     /// Fails for whoever cannot see pictures (`can-show-pictures`), while another plugin's fills
     /// the screen, or says what is wrong with the picture.
-    show-full-picture: func(player: s32, picture: full-picture) -> result<_, string>;
-    hide-full-picture: func(player: s32);
+    show-full-picture: func(player: s32, picture: full-picture) -> result<_, error>;
+    hide-full-picture: func(player: s32) -> result<_, error>;
     /// Whether `show-picture` and `show-full-picture` work for this player.
     can-show-pictures: func(player: s32) -> bool;
     /// Make a map whose picture this plugin draws, 128 by 128 pixels: returns its map id.
@@ -5461,22 +5647,22 @@ interface server {
     /// `minecraft:filled_map` with the components `{"minecraft:map_id":7}`. Players of both
     /// editions see it in the hand, in the off hand and in item frames. The game draws
     /// nothing on it, and the world keeps it, so remember the id and use it again.
-    new-map: func() -> result<s32, string>;
+    new-map: func() -> result<s32, error>;
     /// Draw a rectangle of a map this plugin made: `width` times `height` pixels,
     /// 0xAARRGGBB row by row, blank where the alpha is below 0x80. Maps have about 240
     /// colours: each pixel gets the nearest. Players who carry the map see it at the next
     /// tick; only what changed is sent.
-    draw-map: func(id: s32, x: u8, y: u8, width: u8, height: u8, pixels: list<u32>) -> result<_, string>;
+    draw-map: func(id: s32, x: u8, y: u8, width: u8, height: u8, pixels: list<u32>) -> result<_, error>;
     /// Set the markers on a map this plugin made (at most 64), in place of those it had.
-    set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, string>;
+    set-map-markers: func(id: s32, markers: list<map-marker>) -> result<_, error>;
 
     /// The name the player list shows for a player (Java's Tab key, Bedrock's pause screen),
     /// with `§` codes; none: their own. For Bedrock's players each change sends the
     /// player's skin again, so change it when it says something new and not every second.
-    set-list-name: func(player: s32, name: option<string>);
+    set-list-name: func(player: s32, name: option<string>) -> result<_, error>;
     /// Where a player stands in Java's player list: higher numbers come first, everyone has
     /// 0 to begin with, and equal ones are sorted by the game. Bedrock sorts its list itself.
-    set-list-order: func(player: s32, order: s32);
+    set-list-order: func(player: s32, order: s32) -> result<_, error>;
     /// How the name above a player's head looks to everyone else; none: as it was. Java's
     /// player list shows it the same way unless `set-list-name` says otherwise. An error
     /// says what is wrong with it.
@@ -5485,12 +5671,12 @@ interface server {
     /// name tag for a member of a team of their own: teammates (`/team`) no longer see them
     /// while they are invisible. The rules of their real team stay: who sees the name, who
     /// pushes whom.
-    set-name-tag: func(player: s32, tag: option<player-name-tag>) -> result<_, string>;
+    set-name-tag: func(player: s32, tag: option<player-name-tag>) -> result<_, error>;
     /// The name tag a plugin gave a player.
     name-tag: func(player: s32) -> option<player-name-tag>;
     /// What the server says of itself in the players' server lists; none: what the owner
     /// set (`flint.toml`). An error says what is wrong with it.
-    set-server-list: func(entry: option<server-list>) -> result<_, string>;
+    set-server-list: func(entry: option<server-list>) -> result<_, error>;
 
     // ----- scores and teams -----
     //
@@ -5503,19 +5689,19 @@ interface server {
     objectives: func() -> list<objective>;
     /// Make an objective, or change what is shown of the one with this name (what it counts
     /// stays: remove it first to count something else). An error says what is wrong.
-    set-objective: func(objective: objective) -> result<_, string>;
+    set-objective: func(objective: objective) -> result<_, error>;
     /// Remove an objective and all its scores: whether there was one.
     remove-objective: func(name: string) -> bool;
     /// Show an objective's scores to everybody, in place of the one that was there; none:
     /// nothing any more.
-    show-objective: func(place: score-place, objective: option<string>) -> result<_, string>;
+    show-objective: func(place: score-place, objective: option<string>) -> result<_, error>;
     /// Somebody's score; none where they have none.
     score: func(holder: string, objective: string) -> option<s32>;
     /// Set somebody's score. An error says that there is no such objective, or that only the
     /// game counts it (`health`).
-    set-score: func(holder: string, objective: string, value: s32) -> result<_, string>;
+    set-score: func(holder: string, objective: string, value: s32) -> result<_, error>;
     /// Add to somebody's score (from 0 if they have none), or take away: what it is then.
-    add-score: func(holder: string, objective: string, by: s32) -> result<s32, string>;
+    add-score: func(holder: string, objective: string, by: s32) -> result<s32, error>;
     /// Take somebody's score away: whether they had one.
     reset-score: func(holder: string, objective: string) -> bool;
     /// Everybody's scores in an objective, the highest first.
@@ -5524,13 +5710,13 @@ interface server {
     /// The teams there are.
     teams: func() -> list<team>;
     /// Make a team, or change the one with this name: its members stay.
-    set-team: func(team: team) -> result<_, string>;
+    set-team: func(team: team) -> result<_, error>;
     /// Remove a team, its members are on none then: whether there was one.
     remove-team: func(name: string) -> bool;
     /// Who is on a team, in the order they joined.
     team-members: func(name: string) -> list<string>;
     /// Put somebody on a team, off the one they were on.
-    join-team: func(holder: string, team: string) -> result<_, string>;
+    join-team: func(holder: string, team: string) -> result<_, error>;
     /// Take somebody off their team: whether they were on one.
     leave-team: func(holder: string) -> bool;
     /// The team somebody is on.
@@ -5539,62 +5725,62 @@ interface server {
     /// Open a work block's screen for a player as if they had clicked one. What is left
     /// in it goes back to them when it closes; an anvil opened this way never wears. An
     /// error says why it could not be opened.
-    open-workstation: func(player: s32, station: workstation) -> result<_, string>;
+    open-workstation: func(player: s32, station: workstation) -> result<_, error>;
     /// Show a player (`viewer`) the items of another one who is online. Both see every
     /// change at once: with `can-change` the viewer moves items as in a chest, without it
     /// they only look. The inventory shows as five rows: three of the backpack, the
     /// hotbar, then helmet, chestplate, leggings, boots and the other hand. The screen
     /// closes when the owner leaves. A player's own ender chest can be opened too, their
     /// own inventory not.
-    open-inventory: func(viewer: s32, owner: s32, items: player-items, can-change: bool) -> result<_, string>;
+    open-inventory: func(viewer: s32, owner: s32, items: player-items, can-change: bool) -> result<_, error>;
     /// Open an empty chest screen of 1 to 6 rows whose items are gone when it closes.
-    open-disposal: func(player: s32, title: string, rows: u8) -> result<_, string>;
+    open-disposal: func(player: s32, title: string, rows: u8) -> result<_, error>;
     /// What hangs on a player's mouse pointer (or finger) while a screen is open.
     cursor-item: func(player: s32) -> option<item-stack>;
     /// Hang something else there; none: nothing. What was there is gone. When the screen closes it
     /// goes into their inventory, as ever. Without a screen it shows once they open their inventory.
-    set-cursor-item: func(player: s32, item: option<item-stack>) -> result<_, string>;
+    set-cursor-item: func(player: s32, item: option<item-stack>) -> result<_, error>;
 
     // ----- the player's state -----
 
-    /// Move a player or any other entity, to another dimension too. (There it gets a new id,
-    /// unless it is a player.)
-    teleport: func(entity: s32, to: location);
-    set-game-mode: func(player: s32, mode: game-mode);
+    /// Move a player or any other entity, to another dimension too. Gives its id from then on:
+    /// in another dimension it gets a new one, unless it is a player.
+    teleport: func(entity: s32, to: location) -> result<s32, error>;
+    set-game-mode: func(player: s32, mode: game-mode) -> result<_, error>;
     /// Let a player fly in survival or adventure mode (or take it back), put them in the
     /// air or down, and set how fast they fly. A player who may fly takes no fall damage.
     /// It lasts until it is changed, the player leaves or the plugin stops; walking speed
     /// is the attribute `minecraft:movement_speed`.
-    set-flight: func(player: s32, flight: flight);
+    set-flight: func(player: s32, flight: flight) -> result<_, error>;
     /// Hold a player where they stand, or let them go again: while they work a control, watch a
     /// scene, wait for a round to start. Their walking keys and the jump key do nothing (in the
     /// air of creative mode too), but `held-keys` still tells which they hold. They look about,
     /// click and use things as ever; what pushes or carries them still does, they still fall,
     /// and what they ride goes where they steer it. (In deep water a Java player still swims,
     /// slowly.) It lasts until it is taken back, the player leaves or the plugin stops.
-    hold-still: func(player: s32, still: bool);
+    hold-still: func(player: s32, still: bool) -> result<_, error>;
     /// What `set-flight` gave a player, and whether they fly right now.
     get-flight: func(player: s32) -> option<flight>;
     /// Push a player who glides with an elytra as a firework rocket does, with this rocket (it is not
     /// taken from them; none: a plain one of flight duration 1). Returns the rocket's id. An error if
     /// they do not glide.
-    boost-glide: func(player: s32, rocket: option<item-stack>) -> result<s32, string>;
+    boost-glide: func(player: s32, rocket: option<item-stack>) -> result<s32, error>;
     /// How far what a player hits with has recharged since their last blow, from 0 to 1 (all of its
     /// damage). Always 1 where the server's rules have no attack cooldown.
     attack-strength: func(player: s32) -> f32;
     /// Take a player out of the others' sight: their body, their dot on the locator bar and
-    /// their place in the player list are gone for everyone without the permission
-    /// `seen-by` (none: for everybody), also for those who join later. The player notices
+    /// their place in the player list are gone for everyone but `seen-by` (none: for everybody),
+    /// also for those who join later. The player notices
     /// nothing. It lasts until `show-player`, until they leave or until the plugin stops.
     /// Only sight is changed: chat, join and quit lines (`on-announce`) and commands such as
     /// `/list` still name them, mobs still attack them, and what they do to blocks is seen.
     /// `set-unnoticed-by` is for the rest.
-    hide-player: func(player: s32, seen-by: option<string>);
-    show-player: func(player: s32);
+    hide-player: func(player: s32, seen-by: option<viewers>) -> result<_, error>;
+    show-player: func(player: s32) -> result<_, error>;
     /// Whether a player sees their own body when they look down, where a plugin's content has it
     /// (`content.own-body`; nothing happens otherwise). Everybody does at first. It lasts until it
     /// is changed or they leave, so write down who does not want it and say so in `on-join`.
-    show-own-body: func(player: s32, shown: bool);
+    show-own-body: func(player: s32, shown: bool) -> result<_, error>;
     /// Lay fogs over those of the biomes a Bedrock player is in, as Bedrock's own `/fog` does. Each
     /// is the `identifier` of a fog file in the pack (`content.bedrock-files`) or of one of the game's
     /// (`minecraft:fog_hell`). The later ones lie on top, and what none of them says stays as the biome
@@ -5603,18 +5789,18 @@ interface server {
     /// together, in the order of the plugins' ids, so say only what is yours. It lasts until they
     /// leave or the plugin stops. Nothing happens for Java players, whose fog comes with
     /// the biome. An error for more than 16 of them, or for what is no identifier.
-    set-fogs: func(player: s32, fogs: list<string>) -> result<_, string>;
+    set-fogs: func(player: s32, fogs: list<string>) -> result<_, error>;
     /// Where a player's compass points, instead of the world spawn: a quest, a flag, their own camp.
     /// None: the world spawn again. A compass turns in circles in another dimension than that of the
     /// place, and outside of the Overworld on Bedrock and on Java before 1.21.9 anyway. (One bound to
     /// a lodestone shows its lodestone.) It lasts until it is changed, until they leave or until the
     /// plugin stops.
-    set-compass: func(player: s32, target: option<block-pos>);
+    set-compass: func(player: s32, target: option<block-pos>) -> result<_, error>;
     /// How many chunks far a player is shown the world at most, 2 to 32, instead of what the server
     /// says (`view_distance`): fewer in a crowded arena, more for whoever builds there. Their own
     /// game's setting still counts, and so does what their device and their line can take. None: as the
     /// server says. It lasts until it is changed, until they leave or until the plugin stops.
-    set-view-distance: func(player: s32, chunks: option<u32>);
+    set-view-distance: func(player: s32, chunks: option<u32>) -> result<_, error>;
     /// Leave a player out of what some others see, by their UUIDs: for them the body is not there on
     /// the screen (nor what it wears and holds), and nothing else changes. They are in the player
     /// list, in chat, on the locator bar and in commands as ever, and are heard. For what is only in
@@ -5623,13 +5809,13 @@ interface server {
     /// them again); who is in it need not be online. It lasts until it is changed, until the player
     /// leaves or until the plugin stops. `hide-player` hides all of a player, and `set-seen-by` is
     /// for other entities. Fails if there is no such player.
-    keep-out-of-view: func(player: s32, of: list<string>) -> result<_, string>;
+    keep-out-of-view: func(player: s32, of: list<string>) -> result<_, error>;
     /// Whom `keep-out-of-view` keeps a player from.
     out-of-view-of: func(player: s32) -> list<string>;
     /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
     /// really gone. It takes the place of what was said before (nothing: all notice them as
     /// ever). It lasts until it is changed, until they leave or until the plugin stops.
-    set-unnoticed-by: func(player: s32, by: onlookers);
+    set-unnoticed-by: func(player: s32, by: onlookers) -> result<_, error>;
     /// Who and what takes no notice of a player.
     unnoticed-by: func(player: s32) -> onlookers;
     /// Whether `viewer` may see `player` (false only for one hidden from them, or kept out of their
@@ -5649,7 +5835,7 @@ interface server {
     ///
     /// Only the look is changed: they are as large, as fast and as strong as ever, mobs take them for
     /// the player they are, and chat, the player list and `/list` name them.
-    set-disguise: func(player: s32, disguise: option<disguise>) -> result<_, string>;
+    set-disguise: func(player: s32, disguise: option<disguise>) -> result<_, error>;
     /// What a player is disguised as, by whichever plugin.
     get-disguise: func(player: s32) -> option<disguise>;
     /// Give a player another skin: some player's, one of this plugin's `content.skins`, one that a
@@ -5664,9 +5850,10 @@ interface server {
     /// signed if the server's owner has a key for that (`mineskin_key` in flint.toml); without one, or
     /// until it is back, other Java players see a person with that skin in the player's place, as with
     /// `set-disguise`, and Java players see their old skin on themself.
-    set-skin: func(player: s32, skin: option<npc-skin>) -> result<_, string>;
+    set-skin: func(player: s32, skin: option<npc-skin>) -> result<_, error>;
     /// The skin a plugin gave a player with `set-skin`, once it is on them.
-    get-skin: func(player: s32) -> option<npc-skin>;
+    /// @was: get-skin
+    skin: func(player: s32) -> option<npc-skin>;
     /// The skin a player wears now, as skin services give it: the value and the signature of a
     /// `textures` property, good for `npc-skin.textures`, the profile of a head and web sites. None: one
     /// of the game's own, or one of a Bedrock player or a plugin that nobody signed.
@@ -5684,7 +5871,7 @@ interface server {
     /// A click on such a block, with either button, does nothing to the world and is told as
     /// `on-shown-block-click`. (A place shown as air is not there to click on.) At most
     /// 65536 places for one player at a time.
-    show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
+    show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, error>;
     /// Show a player the sea higher and lower than it is, for waves and tides: water over the still
     /// sea, air where it stands lower, and water that fills a part of its block for the eighths.
     /// Everything said of `show-blocks` holds here too, whose blocks go before these at the same
@@ -5693,21 +5880,21 @@ interface server {
     /// who can't keep up. The chunks need not be loaded: those that a player sees from afar
     /// have waves too. Give 0 for each column that is not open water, or the sea stands in what is
     /// there. At most 16384 chunks for one player at a time.
-    show-sea: func(player: s32, chunks: list<shown-sea>) -> result<_, string>;
+    show-sea: func(player: s32, chunks: list<shown-sea>) -> result<_, error>;
     /// The same with something that lies on the water: foam on the crests, thin ice. `covers` are
     /// the blocks, as `set-block` takes them, at most 255. They go up and down with the sea, are told to the
     /// player together with it and cost as little, where `show-blocks` takes each of them one by one.
     /// A chunk that `show-sea` is called for has nothing on its sea any more.
-    show-covered-sea: func(player: s32, covers: list<string>, chunks: list<covered-sea>) -> result<_, string>;
+    show-covered-sea: func(player: s32, covers: list<string>, chunks: list<covered-sea>) -> result<_, error>;
     /// The chunks whose leaves a player sees shake as in a storm from now on, in place of those they
     /// did before (none: nowhere). A plugin has to say in its `content` that leaves move
     /// (`leaves-in-wind`); without that it is an error, or nothing happens where the game's pictures
     /// could not be had. The game draws a chunk again when that changes, so keep to those near the
     /// player and change a few at a time. Nothing in the world changes, and leaves are dug and clicked
     /// as ever. Only chunks that are loaded do so, and at most 1024 for one player.
-    show-storm-leaves: func(player: s32, chunks: list<chunk-pos>) -> result<_, string>;
+    show-storm-leaves: func(player: s32, chunks: list<chunk-pos>) -> result<_, error>;
     /// Show a player the real blocks again, everywhere, and the sea as it is.
-    show-real-blocks: func(player: s32);
+    show-real-blocks: func(player: s32) -> result<_, error>;
     /// The lights this plugin shows one player from now on, in place of those it showed them
     /// before: around the torch in somebody's hand, a burning mob, a lantern on a ship. Their game
     /// lights up what is around as if a lamp were there, and nobody else sees it. Nothing in the world
@@ -5718,7 +5905,7 @@ interface server {
     /// there. So a light in a wall gives none: give the place of the air beside it. The
     /// player's game works light out from block to block, so to move one, give it another place.
     /// At most 256 of one plugin. They last until the player leaves or the plugin stops.
-    show-lights: func(player: s32, lights: list<shown-light>) -> result<_, string>;
+    show-lights: func(player: s32, lights: list<shown-light>) -> result<_, error>;
     /// Draw into the world for one player: lines, arrows, the edges of boxes, circles, words. For the
     /// border of a claim, a box that is marked, the way to go. Nobody else sees it, and it is
     /// nothing that anyone could touch. What your plugin has drawn for them under other names stays;
@@ -5728,9 +5915,9 @@ interface server {
     /// Drawings last until their time is over, you `erase` them, the player leaves or the plugin
     /// stops. A player sees at most 256 of all plugins, of at most 4,096 lines together (a circle has
     /// up to 96, and a long line counts anew every 32 blocks).
-    draw: func(player: s32, drawings: list<drawing>) -> result<_, string>;
+    draw: func(player: s32, drawings: list<drawing>) -> result<_, error>;
     /// Take away what your plugin has drawn for a player: the drawings with these names, or all of them.
-    erase: func(player: s32, names: option<list<string>>);
+    erase: func(player: s32, names: option<list<string>>) -> result<_, error>;
     /// Let only some players see a mob, an item or another entity, by their UUIDs: words that
     /// float for one player, a helper of their own, a find that is only theirs. For everybody
     /// else it is not there on the screen; they may hear it, and mobs and blocks notice it as
@@ -5738,7 +5925,7 @@ interface server {
     /// an `Owner`.) None: everybody sees it, as at first. Set in the same call that makes the
     /// entity, nobody else catches a glimpse of it. The world keeps it with the entity. Fails for
     /// players: that is `hide-player`, or `keep-out-of-view`.
-    set-seen-by: func(entity: s32, players: option<list<string>>) -> result<_, string>;
+    set-seen-by: func(entity: s32, players: option<list<string>>) -> result<_, error>;
     /// Who sees an entity, as `set-seen-by` said it. None: everybody.
     seen-by: func(entity: s32) -> option<list<string>>;
     /// How long a message takes to the player and back, in milliseconds, as last
@@ -5746,9 +5933,9 @@ interface server {
     ping: func(player: s32) -> option<u32>;
     /// Show a player another time of day than the world's (none: the world's again).
     /// Only what they see changes: mobs and beds go by the world's.
-    set-player-time: func(player: s32, time: option<player-time>);
+    set-player-time: func(player: s32, time: option<player-time>) -> result<_, error>;
     /// Show a player another weather than the world's (none: the world's again).
-    set-player-weather: func(player: s32, weather: option<weather>);
+    set-player-weather: func(player: s32, weather: option<weather>) -> result<_, error>;
     /// Show a player another time on one of the world's clocks than there is (none: the world's again).
     /// The clock is one of a data pack's or a plugin's own (`world_clock` files), and what goes by it
     /// are the timelines: so fog, the colours of the sky and all other attributes of the environment
@@ -5756,23 +5943,24 @@ interface server {
     /// told. For Java players from 26.1 on; Bedrock's are shown fogs with `set-fogs`. An error for a
     /// clock that is not there, and for the overworld's, which is `set-player-time`. It lasts until it is
     /// changed, until they leave or until the plugin stops.
-    set-player-clock: func(player: s32, clock: string, time: option<player-time>) -> result<_, string>;
+    set-player-clock: func(player: s32, clock: string, time: option<player-time>) -> result<_, error>;
     /// How frozen a player or mob is, in ticks spent in powder snow: they shiver and slow
     /// down, from 140 on the cold hurts. Outside powder snow it thaws by 2 each tick, so
     /// a higher number (at most 72000) lasts longer.
-    set-frozen-ticks: func(entity: s32, ticks: u32);
+    set-frozen-ticks: func(entity: s32, ticks: u32) -> result<_, error>;
     /// How much breath a player or mob has left. None for what does not breathe (items, boats).
     get-breath: func(entity: s32) -> option<breath>;
     /// Give a player or mob breath, or take it away: 0 is none at all. In the open, or under water
     /// with Water Breathing, it comes back by itself (4 a tick). More than they can hold becomes
     /// that.
-    set-breath: func(entity: s32, ticks: u32) -> result<_, string>;
+    set-breath: func(entity: s32, ticks: u32) -> result<_, error>;
     /// The golden hearts of a player or mob, in half hearts: harm takes these first.
-    get-absorption: func(entity: s32) -> f32;
+    /// @was: get-absorption
+    absorption: func(entity: s32) -> f32;
     /// Give a player or mob golden hearts (at most 2048 half hearts), or take them away with 0.
     /// They stay until harm has used them up. Those of the Absorption effect are counted in, and
     /// when that ends, only what is above what this set goes with it.
-    set-absorption: func(entity: s32, half-hearts: f32) -> result<_, string>;
+    set-absorption: func(entity: s32, half-hearts: f32) -> result<_, error>;
     /// For how many ticks after a blow another one does nothing to a player or mob, unless it is
     /// stronger, and then only by as much as it is stronger: 10, half a second. None for what is not
     /// alive.
@@ -5780,25 +5968,27 @@ interface server {
     /// Make that time shorter or longer (at most 200 ticks): with 0 every blow counts, as fast as
     /// they come. None: as the game has it. For a player it holds until they leave; the world keeps
     /// it with a mob.
-    set-rest-after-hurt: func(entity: s32, ticks: option<u32>) -> result<_, string>;
+    set-rest-after-hurt: func(entity: s32, ticks: option<u32>) -> result<_, error>;
     /// Health in half hearts of a player or mob, clamped to 0..max-health (0 kills).
-    set-health: func(entity: s32, health: f32);
+    set-health: func(entity: s32, health: f32) -> result<_, error>;
     /// Hunger, 0 to 20.
-    set-food: func(player: s32, food: u8);
+    set-food: func(player: s32, food: u8) -> result<_, error>;
+    /// How hungry a player is, with what the game does not show. None: there is no such player.
+    get-hunger: func(player: s32) -> option<hunger>;
     /// Tire a player, as running and jumping do: every 4.0 takes a point of saturation, or
     /// of hunger once that is used up (a jump is 0.05, a hit 0.1). Nothing for players who
     /// do not get hungry (creative mode).
-    add-exhaustion: func(player: s32, amount: f32);
+    add-exhaustion: func(player: s32, amount: f32) -> result<_, error>;
     /// Set the experience level and how far along the bar is (0 to 1).
-    set-experience: func(player: s32, level: s32, progress: f32);
+    set-experience: func(player: s32, level: s32, progress: f32) -> result<_, error>;
     /// Add experience points (negative takes them away).
-    give-experience: func(player: s32, points: s32);
+    give-experience: func(player: s32, points: s32) -> result<_, error>;
 
     /// Where a player comes back after a death: the bed, anchor or place it was set to. None:
     /// they come back at the world's spawn.
     respawn-point: func(player: s32) -> option<location>;
     /// Set it to any place that is safe to stand on, bed or not; none forgets it.
-    set-respawn-point: func(player: s32, to: option<location>) -> result<_, string>;
+    set-respawn-point: func(player: s32, to: option<location>) -> result<_, error>;
 
     // ----- statistics and advancements -----
 
@@ -5807,30 +5997,30 @@ interface server {
     /// (kinds of entity) or `custom` (`play_time`, `jump`, `walk_one_cm`, `deaths`...), and
     /// `what` the block, item, entity or name. Without a `what` (an empty text) `kind` is one of
     /// the `custom` ones (`play_time`), or all of a kind together (`mined`: every block they dug).
-    statistic: func(player: s32, kind: string, what: string) -> result<s32, string>;
+    statistic: func(player: s32, kind: string, what: string) -> result<s32, error>;
     /// The same of somebody by their UUID, online or not. Fails when nobody with it was here.
-    statistic-of: func(uuid: string, kind: string, what: string) -> result<s32, string>;
+    statistic-of: func(uuid: string, kind: string, what: string) -> result<s32, error>;
     /// Who has the most of a statistic, the first one first: `most` of them at the most, of everybody
     /// in `known-players`, online or not, but for those who have none of it. For the first such call the
     /// server reads what all of them have, and then keeps it while plugins go on asking.
-    top-statistic: func(most: u32, kind: string, what: string) -> result<list<ranked>, string>;
+    top-statistic: func(most: u32, kind: string, what: string) -> result<list<ranked>, error>;
     /// All that are not 0: kind, what, count.
     statistics: func(player: s32) -> list<tuple<string, string, s32>>;
-    set-statistic: func(player: s32, kind: string, what: string, value: s32) -> result<_, string>;
+    set-statistic: func(player: s32, kind: string, what: string, value: s32) -> result<_, error>;
     /// Hear with `on-statistics` of these only, in place of those named before: a whole kind
     /// (`mined`, `killed`) or one of them (`mined:diamond_ore`, `custom:jump`; the thing by itself is
     /// Minecraft's, others are `mined:gems:ruby_ore`). None: of nothing. Fails for a kind there is not.
-    hear-statistics: func(names: list<string>) -> result<_, string>;
+    hear-statistics: func(names: list<string>) -> result<_, error>;
     /// The advancements players see in their screen, data packs' included. (Those without a
     /// title, which teach recipes, are left out here; the functions below know them too.)
     advancements: func() -> list<advancement>;
     /// How far a player is with one.
-    get-advancement: func(player: s32, id: string) -> result<advancement-progress, string>;
+    get-advancement: func(player: s32, id: string) -> result<advancement-progress, error>;
     /// Give a player an advancement with its rewards, or one step of it (`criterion`). False:
     /// they had it.
-    grant-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
+    grant-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, error>;
     /// Take it, or one step of it, away again. False: they did not have it.
-    revoke-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, string>;
+    revoke-advancement: func(player: s32, id: string, criterion: option<string>) -> result<bool, error>;
 
     // ----- status effects (players and mobs) -----
 
@@ -5838,14 +6028,14 @@ interface server {
     /// nothing changed or the effect id is unknown.
     add-effect: func(entity: s32, effect: effect) -> bool;
     remove-effect: func(entity: s32, id: string) -> bool;
-    clear-effects: func(entity: s32);
+    clear-effects: func(entity: s32) -> result<_, error>;
     effects: func(entity: s32) -> list<effect>;
 
     // ----- items and inventories -----
 
     /// Put items in the player's inventory; what does not fit drops at their feet.
     /// Fails for an unknown item id.
-    give-item: func(player: s32, item: item-stack) -> result<_, string>;
+    give-item: func(player: s32, item: item-stack) -> result<_, error>;
     /// Take up to `count` items with this id out of the player's inventory; returns how
     /// many were taken.
     take-item: func(player: s32, id: string, count: u32) -> u32;
@@ -5861,30 +6051,30 @@ interface server {
     /// hold on the mouse pointer or left in a crafting grid is gone, too (a screen that would
     /// give them something back is closed). What `inventory` said can so be kept for later and
     /// given back. Fails, and changes nothing, when there is no such player or item.
-    set-inventory: func(player: s32, items: list<option<item-stack>>) -> result<_, string>;
+    set-inventory: func(player: s32, items: list<option<item-stack>>) -> result<_, error>;
     /// Teach a player a recipe by its id (`minecraft:stick`, `gems:wand`), as the game's
     /// `/recipe give` does: it joins the recipe book of a player on Java, with the toast for
     /// new recipes. True when they did not know it. Fails when there is no such recipe, or it
     /// is one no book lists (brewing, and the likes of fireworks and map copies).
-    learn-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    learn-recipe: func(player: s32, recipe: string) -> result<bool, error>;
     /// Take a recipe out of a player's book again. True when they knew it. They learn a
     /// plugin's recipe anew when they next get something that goes into it.
-    forget-recipe: func(player: s32, recipe: string) -> result<bool, string>;
+    forget-recipe: func(player: s32, recipe: string) -> result<bool, error>;
     /// Whether a player knows a recipe. (A Bedrock player's book lists every recipe.)
     knows-recipe: func(player: s32, recipe: string) -> bool;
     /// Replace one slot (numbered as in `inventory`); none empties it.
-    set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    set-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, error>;
     /// The slot of the hotbar a player has turned to, 0 to 8: `held-item` is what is in that slot
     /// of `inventory`. None: no such player.
     held-slot: func(player: s32) -> option<u32>;
     /// Turn a player to another slot of their hotbar (0 to 8).
-    set-held-slot: func(player: s32, slot: u32) -> result<_, string>;
+    set-held-slot: func(player: s32, slot: u32) -> result<_, error>;
     /// The 27 slots of the player's ender chest.
     ender-chest: func(player: s32) -> list<option<item-stack>>;
-    set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, string>;
+    set-ender-slot: func(player: s32, slot: u8, item: option<item-stack>) -> result<_, error>;
     /// All that is in their ender chest, anew. A slot with none, and those the list does not reach,
     /// are empty then. Fails, and changes nothing, when there is no such player or item.
-    set-ender-chest: func(player: s32, items: list<option<item-stack>>) -> result<_, string>;
+    set-ender-chest: func(player: s32, items: list<option<item-stack>>) -> result<_, error>;
     /// The slots of a chest, barrel, hopper, furnace or other block that holds items
     /// (one half of a double chest). Jukeboxes, decorated pots and lecterns have one, shelves
     /// three, campfires four and chiseled bookshelves six. None when the block holds none.
@@ -5892,11 +6082,11 @@ interface server {
     /// Set one of those slots; none empties it. It works as if someone did it in the game: a
     /// disc plays, food on a campfire starts to cook, a bookshelf shows its books, a furnace
     /// starts over with something new to smelt. Fails for what does not go in there.
-    set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
+    set-container-slot: func(pos: block-pos, slot: u32, item: option<item-stack>) -> result<_, error>;
     /// All of those slots, anew, as `container` counts them. A slot with none, and those the list does
     /// not reach, are empty then: an empty list empties it. Fails, and changes nothing, when it holds
     /// fewer stacks than that (a chest and each half of a double one 27), or for an unknown item.
-    set-container: func(pos: block-pos, items: list<option<item-stack>>) -> result<_, string>;
+    set-container: func(pos: block-pos, items: list<option<item-stack>>) -> result<_, error>;
     /// Put items into the block at `pos` the way a hopper does: only where they belong
     /// (fuel under a furnace's fire, nothing into its result), joining stacks that are
     /// there, into both halves of a double chest. `side` is the side of that block they
@@ -5904,12 +6094,12 @@ interface server {
     /// what did not fit, none when all of it went in. A chest or hopper minecart that
     /// stands there takes them too, and so do campfires and lecterns, but only without a
     /// side: hoppers do not reach those. Fails when nothing there holds items.
-    insert-item: func(pos: block-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
+    insert-item: func(pos: block-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, error>;
     /// Take up to `count` items of one kind out of the block at `pos` the way a hopper
     /// below it does (`side`: `down`, the results of a furnace and not what it is
     /// smelting; none: any slot). `id` names the item wanted, none takes the first there
     /// is. Returns what was taken, none when there is nothing to take.
-    extract-item: func(pos: block-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, string>;
+    extract-item: func(pos: block-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, error>;
 
     // ----- items in use -----
 
@@ -5919,17 +6109,17 @@ interface server {
     /// Wear down the item a player holds, as using it does: Unbreaking spares it now and
     /// then, and creative players' items do not wear. True when that broke it. Fails for an
     /// item that does not wear.
-    wear-item: func(player: s32, hand: hand, amount: u16) -> result<bool, string>;
+    wear-item: func(player: s32, hand: hand, amount: u16) -> result<bool, error>;
     /// Keep a player from using an item (a vanilla one or a plugin's own) for a while (0:
     /// no longer). Their game shows it greyed out, and `on-interact` comes only for the
     /// blocks they click with it, not for the item.
-    set-item-cooldown: func(player: s32, item: string, ticks: u32) -> result<_, string>;
+    set-item-cooldown: func(player: s32, item: string, ticks: u32) -> result<_, error>;
     /// How many ticks a player still has to wait before they can use an item (0: none).
     item-cooldown: func(player: s32, item: string) -> u32;
     /// Shoot or throw something from the eyes of a player or a mob, who counts as its
     /// shooter. Returns its entity id: `set-data` on it is there to read when it hits
     /// (`on-projectile-hit`).
-    shoot: func(shooter: s32, shot: shot) -> result<s32, string>;
+    shoot: func(shooter: s32, shot: shot) -> result<s32, error>;
 
     // ----- entities -----
 
@@ -5943,7 +6133,7 @@ interface server {
     /// One it does not keep is gone then, and when the server or the plugin stops: right for
     /// what a plugin makes for the moment, such as words that float or a helper, which would
     /// else be left behind for good. Fails for players.
-    set-saved: func(entity: s32, saved: bool) -> result<_, string>;
+    set-saved: func(entity: s32, saved: bool) -> result<_, error>;
     /// Every loaded entity in a dimension, players included.
     entities: func(dimension: dimension) -> list<entity>;
     /// The entities within `radius` blocks of a point.
@@ -5951,7 +6141,7 @@ interface server {
     /// Whom a selector of the game's means, as in a command: `@e[type=zombie,distance=..8]`, `@a[team=red]`,
     /// `@p`, a name or a UUID. It is read at `at`; `by` is who `@s` is, if anybody. Players are
     /// among them. Fails if the selector is not a right one.
-    select: func(selector: string, at: location, by: option<s32>) -> result<list<entity>, string>;
+    select: func(selector: string, at: location, by: option<s32>) -> result<list<entity>, error>;
     /// Why a mob is in the world, by the game's own names: `natural`, `chunk_generation`,
     /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
     /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
@@ -5978,7 +6168,7 @@ interface server {
     /// `action.interact.use` (Use Item). An empty one: no button. None: as the game has it. Mobs keep it when
     /// they are saved, players until they leave. Whoever plays with a mouse or a controller, and
     /// everybody on Java, sees nothing of it and needs none.
-    set-touch-button: func(id: s32, text: option<string>) -> result<_, string>;
+    set-touch-button: func(id: s32, text: option<string>) -> result<_, error>;
     /// What `set-touch-button` gave them.
     touch-button: func(id: s32) -> option<string>;
     /// What the server's anti-cheat found wrong with a player since they joined, and how often.
@@ -5988,7 +6178,7 @@ interface server {
     /// Bring a raid on the village at a place, as a player's omen does. `omen` is 1 to 5: from 2 on
     /// there is one more wave, and the raiders have better weapons. Fails where no village is, where one
     /// goes on already, and where the game rule `raids` or the difficulty is against it.
-    start-raid: func(at: block-pos, omen: u32) -> result<raid, string>;
+    start-raid: func(at: block-pos, omen: u32) -> result<raid, error>;
     /// Call a raid off. The raiders stay. False when there is no such raid.
     stop-raid: func(dimension: dimension, id: s32) -> bool;
     /// The fight for the End. None where there is no such thing, and before anybody has been there since
@@ -5997,13 +6187,13 @@ interface server {
     /// Call the dragon back, as four crystals around the exit do: they are put there, and it takes
     /// about half a minute. Fails while it lives or is on its way, and when nobody is near the middle of the
     /// End, for then nothing happens there.
-    respawn-dragon: func(dimension: dimension) -> result<_, string>;
+    respawn-dragon: func(dimension: dimension) -> result<_, error>;
     /// How many mobs of a group turn up by themselves in a dimension.
     get-spawning: func(dimension: dimension, group: spawn-group) -> spawning;
     /// Set that, or have it as the game does again (none). It holds until the plugin or the server stops. The
     /// game rules `spawn_mobs` and `spawn_monsters` and the difficulty still have their say, and mobs of
     /// spawners, patrols, raids and phantoms come as they do. `on-entity-spawn` says no to single ones.
-    set-spawning: func(dimension: dimension, group: spawn-group, to: option<spawning>) -> result<_, string>;
+    set-spawning: func(dimension: dimension, group: spawn-group, to: option<spawning>) -> result<_, error>;
     /// What a mob holds and wears, in the order of `equipment-slot`: main hand, off hand,
     /// feet, legs, chest, head. An empty list for players (`inventory` has theirs) and for
     /// anything that is not alive.
@@ -6013,59 +6203,63 @@ interface server {
     /// (worn down, as vanilla does it), 2 always and undamaged; none leaves the slot's
     /// chance as it was (0.085 for most mobs). Fails for an unknown item, and for players
     /// and anything that is not alive.
-    set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, string>;
+    set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, error>;
     /// Spawn an entity (`minecraft:zombie`, or a plugin's own mob, `gems:ruby_knight`), with
     /// vanilla entity data as SNBT if wanted (`{NoAI:1b,CustomName:"Bob"}`), or in plain words
     /// (`{name:"Bob",health:40,ai:false}`: the guide has them all). Returns its id.
-    spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, string>;
+    spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, error>;
     /// Drop an item stack into the world. Returns the item entity's id.
-    drop-item: func(item: item-stack, at: location) -> result<s32, string>;
+    drop-item: func(item: item-stack, at: location) -> result<s32, error>;
     /// Remove an entity without drops or a death. False for players and unknown ids.
     remove-entity: func(id: s32) -> bool;
-    /// Hurt a player or mob as a generic attack, by `attacker` if given. False when it
-    /// took no damage.
-    damage: func(entity: s32, amount: f32, attacker: option<s32>) -> bool;
+    /// Hurt a player or mob, by `attacker` if given: they get the credit, and its anger. False when it
+    /// took no damage. `kind` is one of the game's damage types or one that a data pack or a plugin
+    /// brings (`minecraft:magic`, `minecraft:on_fire`, `gems:curse`): it decides whether armour,
+    /// shields and enchantments help, how it sounds and what the death message says. None: a
+    /// generic blow, or that of the attacker's bare hand.
+    damage: func(entity: s32, amount: f32, attacker: option<s32>, kind: option<string>) -> result<bool, error>;
     /// An entity's saved data as SNBT (what `/data get entity` shows).
     entity-data: func(id: s32) -> option<string>;
     /// Merge SNBT into an entity's data (what `/data merge entity` does), or the plain words of
     /// `spawn-entity`. Not for players.
-    merge-entity-data: func(id: s32, data: string) -> result<_, string>;
+    merge-entity-data: func(id: s32, data: string) -> result<_, error>;
 
     // ----- whose a mob is, and what it is like -----
 
     /// What a mob is like now. None for players and for what is no mob.
-    get-mob: func(id: s32) -> option<mob-state>;
+    /// @was: get-mob
+    mob: func(id: s32) -> option<mob-state>;
     /// Give a pet or a horse to a player, by UUID, who need not be here; none: it belongs to
     /// nobody and is wild again. A pet that gets an owner is tamed as if they had done it, with
     /// the health that comes with it. Fails for mobs that nobody can tame.
-    set-owner: func(id: s32, player: option<string>) -> result<_, string>;
+    set-owner: func(id: s32, player: option<string>) -> result<_, error>;
     /// Have a pet sit or get up, as its owner's click does. Fails for what cannot sit, and for
     /// one that belongs to nobody.
-    set-sitting: func(id: s32, sitting: bool) -> result<_, string>;
+    set-sitting: func(id: s32, sitting: bool) -> result<_, error>;
     /// Make a mob a baby that is grown up in so many ticks (24,000 as vanilla has it), or grown up
     /// (none). Zombies, piglins and the like stay babies, whatever the number. Fails for mobs
     /// that have no young.
-    set-baby: func(id: s32, grows-in: option<u32>) -> result<_, string>;
+    set-baby: func(id: s32, grows-in: option<u32>) -> result<_, error>;
     /// Have an animal look for a mate for so many ticks (600 after a meal), 0: no longer. `by`
     /// is the player who gets the credit. Fails for what does not breed, for babies and for one
     /// that still rests.
-    set-in-love: func(id: s32, ticks: u32, by: option<s32>) -> result<_, string>;
+    set-in-love: func(id: s32, ticks: u32, by: option<s32>) -> result<_, error>;
     /// Put a mob, a boat or a minecart on a lead, or tie the one it is on elsewhere; none: the
     /// lead is gone, and nothing drops. A fence gets a knot. Fails when that is no fence, for
     /// what no lead goes on, and further away than a lead is long. No `on-lead` comes of it.
-    set-lead: func(id: s32, to: option<lead-end>) -> result<_, string>;
+    set-lead: func(id: s32, to: option<lead-end>) -> result<_, error>;
     /// Whether a mob moves, looks about and fights by itself. One that does not is still pushed,
     /// hurt and ridden.
-    set-thinks: func(id: s32, thinks: bool) -> result<_, string>;
+    set-thinks: func(id: s32, thinks: bool) -> result<_, error>;
     /// Keep a mob from vanishing when nobody is near, or let it. (Animals never vanish; one that
     /// has a name or holds what a player dropped stays all the same.)
-    set-stays: func(id: s32, stays: bool) -> result<_, string>;
+    set-stays: func(id: s32, stays: bool) -> result<_, error>;
     /// Saddle a mob, or take the saddle off. Fails for mobs that take none, and for items that
     /// are no saddle for them.
-    set-saddle: func(id: s32, item: option<item-stack>) -> result<_, string>;
+    set-saddle: func(id: s32, item: option<item-stack>) -> result<_, error>;
     /// Put armour, a carpet or a harness on the body of a mob, or take it off. Fails for what it
     /// cannot wear.
-    set-body-gear: func(id: s32, item: option<item-stack>) -> result<_, string>;
+    set-body-gear: func(id: s32, item: option<item-stack>) -> result<_, error>;
 
     // ----- telling mobs what to do -----
 
@@ -6076,25 +6270,25 @@ interface server {
     /// doing that. A person (`spawn-npc`) walks as fast as a player at 1.0. True when there is
     /// a way there, false when it only gets closer. Fails for what is neither mob nor person
     /// (players, items), for a mob that does not think (`NoAI`) and an immovable person.
-    walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
+    walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, error>;
     /// The way a mob or a person would take to a place, without sending it there; for a player, the
     /// way of somebody who walks, opens doors and swims. Ways of up to 96 blocks are found: for farther
     /// ones ask again from the last step. Fails for whom `walk-to` fails for, and where nothing is
     /// loaded. A long way takes the server as long as a mob that looks for one, so do not ask each tick.
-    find-way: func(id: s32, to: vec3) -> result<found-way, string>;
+    find-way: func(id: s32, to: vec3) -> result<found-way, error>;
     /// Whether it is still on the way `walk-to` sent it.
     is-walking: func(id: s32) -> bool;
     /// Let it do as it likes again.
-    stop-walking: func(id: s32);
+    stop-walking: func(id: s32) -> result<_, error>;
     /// Turn a mob's or a person's head to a place, at the speed it turns it by itself. A mob
     /// looks elsewhere again when it wants to, so call this each tick to keep it looking.
-    look-at: func(id: s32, at: vec3) -> result<_, string>;
+    look-at: func(id: s32, at: vec3) -> result<_, error>;
     /// Whom a mob is after.
     attack-target: func(id: s32) -> option<s32>;
     /// Set a mob on someone (none: it lets go). Mobs that never fight only follow orders to
     /// walk; the others attack as they do anyone, and look for others again by themselves
     /// when that one is dead or out of reach.
-    set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    set-attack-target: func(id: s32, target: option<s32>) -> result<_, error>;
     /// Have a mob or a person follow somebody, stay near a place, walk its rounds or keep away from
     /// others, until it is told something else (none: it does as it likes again). It takes the
     /// place of its own wandering, and it goes on with it after a fight and after `walk-to`. It is
@@ -6102,29 +6296,30 @@ interface server {
     /// sit, passengers and mobs on a lead wait with it. Monsters vanish all the same when nobody
     /// is near (`set-stays`). Fails for whom `walk-to` fails for, and for the few kinds that find
     /// no ways (slimes, phantoms, ghasts, bats, squid).
-    set-task: func(id: s32, task: option<mob-task>) -> result<_, string>;
-    get-task: func(id: s32) -> option<mob-task>;
+    set-task: func(id: s32, task: option<mob-task>) -> result<_, error>;
+    /// @was: get-task
+    task: func(id: s32) -> option<mob-task>;
     /// Say whom a mob or a person fights, and how, until it is told something else (none: as its
     /// kind does). It leaves alone whom it does not name, those on its own team, whom it guards
     /// and whom it follows; players in creative and spectator mode, and all players on peaceful,
     /// are safe from it as from any mob. With a task, it does not go farther from it than it sees.
     /// Saved with the mob, like its task. `set-attack-target` sets a fighter on one of whatever
     /// kind.
-    set-fighter: func(id: s32, fighter: option<fighter>) -> result<_, string>;
+    set-fighter: func(id: s32, fighter: option<fighter>) -> result<_, error>;
     get-fighter: func(id: s32) -> option<fighter>;
     /// A player, a mob or a person swings an arm. Nobody is hit.
-    swing-arm: func(entity: s32, hand: hand) -> result<_, string>;
+    swing-arm: func(entity: s32, hand: hand) -> result<_, error>;
 
     // ----- people who are no players -----
 
     /// Put a person into the world. They stay until they die or are removed; `set-saved` makes
     /// them go when the server stops. A click on them is `on-interact-entity`, a blow
     /// `on-blow` and `on-entity-damage`; `walk-to`, `look-at` and `swing-arm` move them.
-    spawn-npc: func(at: location, npc: npc) -> result<s32, string>;
+    spawn-npc: func(at: location, npc: npc) -> result<s32, error>;
     /// What a person is like now. None for anything but a mannequin.
     get-npc: func(entity: s32) -> option<npc>;
     /// Change what a person is like, while they stay where they are.
-    set-npc: func(entity: s32, npc: npc) -> result<_, string>;
+    set-npc: func(entity: s32, npc: npc) -> result<_, error>;
 
     /// What an attribute (`minecraft:max_health`, `minecraft:attack_damage`) comes to for a
     /// player or a mob, with what they wear and effects counted in. None when they have none
@@ -6135,9 +6330,9 @@ interface server {
     enchantment-level: func(entity: s32, id: string) -> u8;
     /// Set an attribute's base value, before what they wear and effects are counted in. The
     /// world keeps it. Fails for an unknown attribute or one the entity does not have.
-    set-attribute: func(entity: s32, name: string, base: f64) -> result<_, string>;
+    set-attribute: func(entity: s32, name: string, base: f64) -> result<_, error>;
     /// Give an entity a name shown above it, or take it away.
-    set-entity-name: func(id: s32, name: option<string>);
+    set-entity-name: func(id: s32, name: option<string>) -> result<_, error>;
     /// The game's own tags of an entity or a player (`/tag`), by which commands and data packs find
     /// them: `@a[tag=red]`. The world keeps them, and they are not this plugin's alone. (The lists of
     /// kinds of items, blocks and mobs that `has-tag` asks are called tags as well.)
@@ -6145,19 +6340,19 @@ interface server {
     has-entity-tag: func(id: s32, tag: string) -> bool;
     /// Whether they did not have it yet. Fails for what is no word of letters, digits, `_`, `-`, `.` and
     /// `+`, and for more than 1024 of them.
-    add-entity-tag: func(id: s32, tag: string) -> result<bool, string>;
+    add-entity-tag: func(id: s32, tag: string) -> result<bool, error>;
     /// Whether they had it.
     remove-entity-tag: func(id: s32, tag: string) -> bool;
     /// Blocks per tick.
     velocity: func(id: s32) -> option<vec3>;
     /// Blocks per tick. A player, and the boat or the mount a player steers, is moved by that
     /// player's own game, which is told to take this speed: `velocity` does not show it.
-    set-velocity: func(id: s32, velocity: vec3);
+    set-velocity: func(id: s32, velocity: vec3) -> result<_, error>;
     /// Add to a player's or an entity's speed, blocks per tick, and leave what it has: a
     /// player who walks goes on walking. Each call counts once. The speed wears off as any
     /// does: a player keeps 0.546 of it each tick on ordinary ground and 0.91 in the air
     /// (0.98 of the upward part). While they are pushed, players are not kicked for floating.
-    add-velocity: func(id: s32, by: vec3);
+    add-velocity: func(id: s32, by: vec3) -> result<_, error>;
     /// Whether a player or an entity stands on something: a block, or another entity whose
     /// box is solid (a boat, a shulker). A player's own client says so for them.
     on-ground: func(id: s32) -> bool;
@@ -6177,7 +6372,7 @@ interface server {
     raycast: func(start: location, direction: vec3, distance: f64, stops: ray-stops, ignore: option<s32>) -> option<ray-hit>;
     /// Change the stack a dropped item (`minecraft:item`) holds, in place: it keeps its
     /// position, motion and age. A count of 0 removes it. Fails for other entities.
-    set-item-entity: func(id: s32, item: item-stack) -> result<_, string>;
+    set-item-entity: func(id: s32, item: item-stack) -> result<_, error>;
 
     // ----- riding -----
 
@@ -6185,7 +6380,7 @@ interface server {
     /// a display, one of the plugin's models. The rider goes where it goes, `teleport`
     /// included. It gets off what it rode before. Fails when either is not there, they are
     /// in different dimensions, or the vehicle takes no riders (players, markers).
-    mount: func(entity: s32, vehicle: s32) -> result<_, string>;
+    mount: func(entity: s32, vehicle: s32) -> result<_, error>;
     /// Get a player or mob off what it rides. False when it rides nothing. (Players also
     /// get off by sneaking, as from any mount.)
     dismount: func(entity: s32) -> bool;
@@ -6198,21 +6393,22 @@ interface server {
     /// there is no such seat, somebody sits on it, or they are somewhere else. Whoever sits
     /// rides an entity that nobody sees (`vehicle`, `on-mount` and `on-dismount` tell of it), which
     /// is gone when they get up (`dismount`), and so are they when the block goes.
-    sit-down: func(entity: s32, pos: block-pos, seat: u32) -> result<_, string>;
+    sit-down: func(entity: s32, pos: block-pos, seat: u32) -> result<_, error>;
     /// Who sits on each of the seats of a block, the first seat first. Empty for a block without any.
     sitters: func(pos: block-pos) -> list<option<s32>>;
     /// Sit a player or mob down anywhere: on the ground, on stairs, on a log. `at` is the point they
     /// sit on (the middle of a stair's lower half, the top of a slab), and they look the way it does.
     /// Otherwise it is as with `sit-down`: they get up by sneaking, and when the block they sit
     /// on goes. Fails when there is no such player or mob, or they are in another dimension.
-    sit-at: func(entity: s32, at: location) -> result<_, string>;
+    sit-at: func(entity: s32, at: location) -> result<_, error>;
     /// Have a player lie down or crawl where they are, or (none) get up again. Everybody sees it, and
     /// they see it by how low they look out. They get up by sneaking (`on-get-up` tells of it), and when
     /// they take off, get on or into something, or die. It ends with the plugin that asked for it.
     /// Fails when there is no such player, or they are dead, asleep, flying or riding.
-    set-pose: func(player: s32, pose: option<body-pose>) -> result<_, string>;
+    set-pose: func(player: s32, pose: option<body-pose>) -> result<_, error>;
     /// How a plugin has a player hold their body, if one does.
-    get-pose: func(player: s32) -> option<body-pose>;
+    /// @was: get-pose
+    pose: func(player: s32) -> option<body-pose>;
     /// The movement keys a player holds right now, for steering a vehicle of the plugin's
     /// own, a machine, a game. They are followed on both editions, in any seat and on foot, for
     /// one who is held still (`hold-still`) too. Nothing for anyone who is not online.
@@ -6229,25 +6425,25 @@ interface server {
     /// unless it is made solid (`set-structure-solid`). Its blocks do nothing by themselves
     /// until they are put down. What they hold can be reached (`structure-container`), and
     /// players can click on those that are made to take clicks (`set-structure-clicks`).
-    spawn-structure: func(blocks: list<structure-block>, at: location) -> result<s32, string>;
+    spawn-structure: func(blocks: list<structure-block>, at: location) -> result<s32, error>;
     /// Pick blocks up from the world as a moving structure, with what they hold (a chest
     /// keeps its items). They all are in `middle`'s dimension; `middle` is the block it
     /// turns round, one of them or not. Places with nothing in them are left out, and water
     /// that stood in a block stays behind. Nothing drops, but what was fixed to one of the
     /// blocks and is not picked up with it falls off as usual.
-    lift-structure: func(blocks: list<block-pos>, middle: block-pos) -> result<s32, string>;
+    lift-structure: func(blocks: list<block-pos>, middle: block-pos) -> result<s32, error>;
     /// Keep a structure moving and turning like this until it is told something else. All
     /// zeros stops it. It waits where the world ahead of it is not loaded.
-    drive-structure: func(id: s32, motion: structure-motion) -> result<_, string>;
+    drive-structure: func(id: s32, motion: structure-motion) -> result<_, error>;
     /// Send a structure to a place (of the middle of the block it turns round) and a turn,
     /// evenly and the short way round, there in `ticks` ticks; then `on-structure-arrive`
     /// comes. 0 puts it there at once, without the event.
-    move-structure: func(id: s32, to: vec3, turn: turn, ticks: u32) -> result<_, string>;
+    move-structure: func(id: s32, to: vec3, turn: turn, ticks: u32) -> result<_, error>;
     /// Put a structure's blocks back into the world where it is now, each on the nearest
     /// place and turned the nearest way it can stand, with what they hold; the structure is
     /// gone then. Grass, water and the like make way. Fails, and leaves the structure as it
     /// is, when another block is in the way of one of them.
-    land-structure: func(id: s32) -> result<_, string>;
+    land-structure: func(id: s32) -> result<_, error>;
     /// Where a structure is now. None for any other entity.
     get-structure: func(id: s32) -> option<structure>;
     /// The blocks of a structure as they were before any turn.
@@ -6258,7 +6454,7 @@ interface server {
     /// can be clicked on takes the click: a player who looks at it can't eat, place a block
     /// behind it or draw a bow, so pick the ones that do something (levers, chests, seats)
     /// over all of them where players spend time.
-    set-structure-clicks: func(id: s32, blocks: structure-clicks) -> result<_, string>;
+    set-structure-clicks: func(id: s32, blocks: structure-clicks) -> result<_, error>;
     /// Make a structure solid, or not any more: players, mobs and items stand on it, run into
     /// it and are carried along as it moves, as on a ship or a lift. It is saved with the
     /// structure. Whole blocks are solid as they are, others as the halves of a block they
@@ -6273,7 +6469,7 @@ interface server {
     /// off, ender pearls take their thrower there, and arrows and tridents stick in it and go
     /// along until they are picked up. Bobbers, and shots at a structure that is not solid, go
     /// through.
-    set-structure-solid: func(id: s32, solid: bool) -> result<_, string>;
+    set-structure-solid: func(id: s32, solid: bool) -> result<_, error>;
     /// Let hoppers, hopper carts, droppers, crafters and `insert-item` and `extract-item`
     /// reach what the blocks of a structure hold, or not any more (as it is for a new one):
     /// each block as if it stood in the place of the world that its middle is in, the way it
@@ -6281,7 +6477,7 @@ interface server {
     /// after its last look, as it moves things. `on-hopper-move` tells of it. A block of the
     /// world in the same place comes first. It is saved with the structure. Hoppers that are
     /// blocks of a structure themselves do nothing.
-    set-structure-hoppers: func(id: s32, reach: bool) -> result<_, string>;
+    set-structure-hoppers: func(id: s32, reach: bool) -> result<_, error>;
     /// Who stands on a solid structure, or has just jumped off its floor: the entity ids of
     /// players, mobs and items, lowest first.
     structure-standing: func(id: s32) -> list<s32>;
@@ -6300,23 +6496,23 @@ interface server {
     /// items out first. Players see it at once. A structure always has a block; take the
     /// entity away (`remove-entity`) to be rid of all of it. Fails for an unknown block, a
     /// place more than 512 blocks off, or more than 2048 blocks.
-    set-structure-block: func(pos: structure-pos, block: option<string>) -> result<_, string>;
+    set-structure-block: func(pos: structure-pos, block: option<string>) -> result<_, error>;
     /// The slots of a chest, barrel, hopper, furnace, plugin block or other block of a
     /// structure that hoppers can reach into. (Halves of a double chest hold their own items.)
     /// None when the block holds none.
     structure-container: func(pos: structure-pos) -> option<list<option<item-stack>>>;
     /// Set one of those slots; none empties it. Fails for what does not go in there.
-    set-structure-slot: func(pos: structure-pos, slot: u32, item: option<item-stack>) -> result<_, string>;
+    set-structure-slot: func(pos: structure-pos, slot: u32, item: option<item-stack>) -> result<_, error>;
     /// Put items into a block of a structure as `insert-item` does in the world. `side` is the
     /// block's own, before any turn. Returns what did not fit.
-    structure-insert: func(pos: structure-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, string>;
+    structure-insert: func(pos: structure-pos, item: item-stack, side: option<direction>) -> result<option<item-stack>, error>;
     /// Take items out of a block of a structure as `extract-item` does in the world.
-    structure-extract: func(pos: structure-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, string>;
+    structure-extract: func(pos: structure-pos, id: option<string>, count: u8, side: option<direction>) -> result<option<item-stack>, error>;
     /// What a block of a structure keeps, as SNBT (`block-data` for the world). None for blocks
     /// that keep nothing.
     structure-data: func(pos: structure-pos) -> option<string>;
     /// Merge SNBT into what a block of a structure keeps (`merge-block-data` for the world).
-    merge-structure-data: func(pos: structure-pos, data: string) -> result<_, string>;
+    merge-structure-data: func(pos: structure-pos, data: string) -> result<_, error>;
     /// The moving structures in the loaded world, whoever made them. (Entity ids change with
     /// a restart, `get-entity`'s uuid does not: keep that to find one again.)
     structures: func() -> list<s32>;
@@ -6327,15 +6523,15 @@ interface server {
     /// its middle at `at` (x.5 y.5 z.5 for the middle of a block), standing as `pose`
     /// says. Returns its entity id: `remove-entity` takes it away, and it is saved with
     /// the world like any entity. Fails for a model that is not this plugin's.
-    spawn-model: func(model: string, at: location, pose: model-pose) -> result<s32, string>;
+    spawn-model: func(model: string, at: location, pose: model-pose) -> result<s32, error>;
     /// Make a model stand another way, at once.
-    pose-model: func(id: s32, pose: model-pose) -> result<_, string>;
+    pose-model: func(id: s32, pose: model-pose) -> result<_, error>;
     /// Make a model spin round one of its own axes, `degrees` each tick (20 a second;
     /// negative the other way, 0 stops it where it is). Seen from the positive end of the
     /// axis (east, top or south), a positive spin turns anticlockwise. A spinning model
     /// keeps spinning by itself until told otherwise; it costs the server a packet to the
     /// Java players near it every second or so, and nothing for Bedrock players.
-    spin-model: func(id: s32, axis: model-axis, degrees: f32) -> result<_, string>;
+    spin-model: func(id: s32, axis: model-axis, degrees: f32) -> result<_, error>;
     /// Have a mob with a shape of its own play one of its animations, by the last word of
     /// its name, from the start: on top of its walking or standing, and in place of an
     /// `attack` or `hurt` it would play. One that does not loop is over at its end; others go
@@ -6343,27 +6539,28 @@ interface server {
     /// animation it does not have.
     ///
     /// A player plays one of the plugin's `player-animations`.
-    play-animation: func(entity: s32, name: string) -> result<_, string>;
+    play-animation: func(entity: s32, name: string) -> result<_, error>;
     /// Stop what `play-animation` began. Fails for a mob with no shape.
-    stop-animation: func(entity: s32) -> result<_, string>;
+    stop-animation: func(entity: s32) -> result<_, error>;
 
     // ----- blocks -----
 
     /// The block state at a position, such as `minecraft:oak_stairs[facing=east,...]`
     /// (`minecraft:air` where nothing is loaded).
-    get-block: func(pos: block-pos) -> string;
+    /// @was: get-block
+    block: func(pos: block-pos) -> string;
     /// Set a block state (`minecraft:stone`, `oak_stairs[facing=east]`). Fails for an
     /// unknown block or a position outside the world or not loaded.
-    set-block: func(pos: block-pos, block: string) -> result<_, string>;
+    set-block: func(pos: block-pos, block: string) -> result<_, error>;
     /// Set every block of a box, from one corner to the other, to the same block state, as
     /// `/fill` does, and say how many changed. At most 32,768 blocks at a time. Fails for an
     /// unknown block, and when part of the box is outside the world or not loaded (nothing is
     /// changed then).
-    fill-blocks: func(%from: block-pos, to: block-pos, block: string) -> result<u32, string>;
+    fill-blocks: func(%from: block-pos, to: block-pos, block: string) -> result<u32, error>;
     /// All the blocks of a box, from one corner to the other, with what is in its chests: to copy
     /// it, to look for something, or to put it back later. At most 1,048,576 blocks at a time
     /// (as many as 64 x 256 x 64). Fails when part of the box is outside the world or not loaded.
-    read-blocks: func(%from: block-pos, to: block-pos) -> result<block-area, string>;
+    read-blocks: func(%from: block-pos, to: block-pos) -> result<block-area, error>;
     /// Put many blocks into the world at once, each its own, and say how many changed. `at` is
     /// where the corner with the smallest x, y and z goes, turned or not. For whatever changes
     /// thousands of blocks (an editor's paste and undo, an arena that is as it was before the
@@ -6372,15 +6569,15 @@ interface server {
     /// several ticks, and the game goes on smoothly. Without `updates` no plugin is asked about each block
     /// (`on-block-change`). Fails, with nothing changed, for a block nobody knows, when the lists do
     /// not fit the size, and when part of it is outside the world or not loaded.
-    set-blocks: func(at: block-pos, area: block-area, how: area-placing) -> result<u32, string>;
+    set-blocks: func(at: block-pos, area: block-area, how: area-placing) -> result<u32, error>;
     /// A block state as it is after the area it is in was mirrored and turned: stairs that faced
     /// east face south after a quarter to the right.
-    turned-block: func(block: string, turn: template-turn, mirror: template-mirror) -> result<string, string>;
+    turned-block: func(block: string, turn: template-turn, mirror: template-mirror) -> result<string, error>;
     /// Change one property of the block at a position and leave the rest of it as it is, the
     /// items it holds included: `("lit", "true")` for a furnace or a block of the plugin's
     /// own. Fails when the block there has no such property or value, or nothing is loaded
     /// there.
-    set-block-property: func(pos: block-pos, name: string, value: string) -> result<_, string>;
+    set-block-property: func(pos: block-pos, name: string, value: string) -> result<_, error>;
     /// The places that the block at `pos` takes, its own first (`custom-block.places`), whichever of
     /// them `pos` is. Of any other block just that place.
     whole-block: func(pos: block-pos) -> list<block-pos>;
@@ -6397,7 +6594,7 @@ interface server {
     /// block that can stand in water. True when it was poured out (in the Nether water is
     /// gone in a puff of steam), false when there is no room or a source of it is there
     /// already. Fails for what is no fluid and where nothing is loaded.
-    place-fluid: func(pos: block-pos, fluid: string) -> result<bool, string>;
+    place-fluid: func(pos: block-pos, fluid: string) -> result<bool, error>;
     /// Break a block as the world does (particles and sound), with its drops or not.
     /// False when there was nothing to break.
     break-block: func(pos: block-pos, drops: bool) -> bool;
@@ -6414,19 +6611,19 @@ interface server {
     ///
     /// Fails when there is nothing to break or the player could not dig it there: another
     /// dimension, a place that is not loaded, bedrock in survival, adventure mode.
-    break-block-as: func(player: s32, pos: block-pos) -> result<_, string>;
+    break-block-as: func(player: s32, pos: block-pos) -> result<_, error>;
     /// A block entity's data as SNBT (a sign's text, a chest's items); none when the
     /// block has no data.
     block-data: func(pos: block-pos) -> option<string>;
     /// Merge SNBT into a block entity's data (what `/data merge block` does).
-    merge-block-data: func(pos: block-pos, data: string) -> result<_, string>;
+    merge-block-data: func(pos: block-pos, data: string) -> result<_, error>;
     /// The four lines on the front of a sign, or on its back, with their colours as `§` codes.
     /// None: no sign is there. (A sign that is dyed as a whole has that in its `block-data`.)
     sign-lines: func(pos: block-pos, back: bool) -> option<list<string>>;
     /// Write on a sign that is there: its first lines, and those that are missing are empty. They
     /// may have colours, by `§` codes. Its dye and its glow stay as they are. Players can write on
     /// it afterwards unless it is waxed (`{is_waxed:1b}` for `merge-block-data`).
-    set-sign-lines: func(pos: block-pos, lines: list<string>, back: bool) -> result<_, string>;
+    set-sign-lines: func(pos: block-pos, lines: list<string>, back: bool) -> result<_, error>;
     /// One thing out of the game's data (SNBT) that you were told: an item's `components`, an
     /// `entity-data`, a `block-data`. `path` says where it is, as in `/data get`: `Health`,
     /// `Items[0].id`, `custom_data.door` (a `minecraft:` in front may be left out). A text comes
@@ -6443,12 +6640,12 @@ interface server {
     /// `power`, 0 to 15, to the blocks around it, as a block of redstone gives 15. It
     /// keeps giving it until told otherwise or until the block goes. Fails for any other
     /// block.
-    set-redstone-output: func(pos: block-pos, power: u8) -> result<_, string>;
+    set-redstone-output: func(pos: block-pos, power: u8) -> result<_, error>;
     /// Make one side of such a block give `power`, 0 to 15, to the block on that side only,
     /// as a repeater gives from its front. A side given this way gives the stronger of this
     /// and what `set-redstone-output` gives; 0 takes it back. Like `set-redstone-output` it
     /// holds until told otherwise or until the block goes.
-    set-side-redstone-output: func(pos: block-pos, side: direction, power: u8) -> result<_, string>;
+    set-side-redstone-output: func(pos: block-pos, side: direction, power: u8) -> result<_, error>;
     /// The redstone power reaching a position from the block on one side of it, 0 to 15, as
     /// a repeater hears its back: what that block gives towards it (dust pointing at it,
     /// a powered block, a torch, a lever), 0 where nothing is loaded.
@@ -6457,7 +6654,7 @@ interface server {
     biome: func(pos: block-pos) -> string;
     /// Make the biome another between two corners (both included; up to 32768 blocks, as the
     /// game rule `max_block_modifications` has it). Gives how many blocks changed.
-    set-biome: func(%from: block-pos, to: block-pos, biome: string) -> result<u32, string>;
+    set-biome: func(%from: block-pos, to: block-pos, biome: string) -> result<u32, error>;
     /// How light it is at a position; none where not loaded.
     light: func(pos: block-pos) -> option<light-level>;
     /// The structures that the land was made with and that a place is in: a village, a mansion, a
@@ -6468,60 +6665,60 @@ interface server {
     /// tag (`#minecraft:village`), as `/locate` does. That can take a while, so it is done in the
     /// background while the game goes on: the answer comes to `on-place-found` with the number
     /// this returns. Up to 4 at a time.
-    find-place: func(near: block-pos, kind: place-kind, what: string) -> result<u32, string>;
+    find-place: func(near: block-pos, kind: place-kind, what: string) -> result<u32, error>;
     /// The points of interest up to so many blocks from a place (at most 128), the nearest first: all of a
     /// kind (`minecraft:home`: beds) or of a tag (`#minecraft:village`: beds, bells and workstations;
     /// `#minecraft:acquirable_job_site`: workstations; `#minecraft:bee_home`). Only those in loaded chunks;
     /// `find-place` looks farther, for one. An error says that there is no such kind.
-    points-of-interest: func(near: block-pos, radius: u32, what: string) -> result<list<point-of-interest>, string>;
+    points-of-interest: func(near: block-pos, radius: u32, what: string) -> result<list<point-of-interest>, error>;
     /// The templates the server has: the game's (`minecraft:village/plains/houses/plains_small_house_1`),
     /// the data packs' and plugins' (`structure/<name>.nbt` among a plugin's `world-files`), and those
     /// saved in this world by structure blocks and plugins.
     templates: func() -> list<string>;
     /// How large a template is, in blocks along x, y and z before it is turned.
-    template-size: func(id: string) -> result<vec3, string>;
+    template-size: func(id: string) -> result<vec3, error>;
     /// The blocks of a template as `place-template` would place them, by their way from the block
     /// it is placed at (`dimension` says nothing): for a preview with `show-blocks`. Air is among
     /// them if it is part of the template.
-    template-blocks: func(id: string, turn: template-turn, mirror: template-mirror) -> result<list<tuple<block-pos, string>>, string>;
+    template-blocks: func(id: string, turn: template-turn, mirror: template-mirror) -> result<list<tuple<block-pos, string>>, error>;
     /// Place a template. `at` is where its corner with the smallest x, y and z goes; a turned one
     /// lies round that corner, as with `/place template`. The chunks must be loaded.
-    place-template: func(id: string, at: block-pos, how: template-placing) -> result<_, string>;
+    place-template: func(id: string, at: block-pos, how: template-placing) -> result<_, error>;
     /// Keep the blocks of a box (at most 48 a side) as a template named `<plugin>:<name>`, with
     /// what lives in it if `entities` is true. It stays with the world, and structure blocks and
     /// `/place template` know it too.
-    save-template: func(name: string, %from: block-pos, to: block-pos, entities: bool) -> result<_, string>;
+    save-template: func(name: string, %from: block-pos, to: block-pos, entities: bool) -> result<_, error>;
     /// Read a building out of a file of another program: `.schem` (WorldEdit), `.litematic`
     /// (Litematica), `.schematic` (MCEdit and WorldEdit before 1.13), `.nbt` (Java's structure
     /// blocks) and `.mcstructure` (Bedrock's). The bytes of the file are enough: Flint sees which
     /// it is. What older versions of the game wrote becomes what it is today, numbered blocks
     /// included. At most 16,777,216 blocks. Works in jobs too (`start-job`), where a large one
     /// holds nobody up.
-    read-building: func(file: list<u8>) -> result<building, string>;
+    read-building: func(file: list<u8>) -> result<building, error>;
     /// The other way: a building as a file that the programs of `format` read. Works in jobs too.
-    write-building: func(what: building, format: building-format) -> result<list<u8>, string>;
+    write-building: func(what: building, format: building-format) -> result<list<u8>, error>;
     /// A piece of the world, from one corner to the other, with what lives in it if `entities` is
     /// true. At most 1,048,576 blocks. Fails when part of it is outside the world or not loaded.
-    copy-building: func(%from: block-pos, to: block-pos, entities: bool) -> result<building, string>;
+    copy-building: func(%from: block-pos, to: block-pos, entities: bool) -> result<building, error>;
     /// Put a building into the world, and say how many blocks changed. `at` is where its corner
     /// with the smallest x, y and z goes, turned or not. What lives in it comes too. At most
     /// 1,048,576 blocks at a time, as with `set-blocks`: put a larger one down in parts.
-    place-building: func(at: block-pos, what: building, how: area-placing) -> result<u32, string>;
+    place-building: func(at: block-pos, what: building, how: area-placing) -> result<u32, error>;
     /// Keep a building as a template named `<plugin>:<name>`, as `save-template` does: for
     /// structure blocks, `/place template`, saplings and `place-template`.
-    save-building: func(name: string, what: building) -> result<_, string>;
+    save-building: func(name: string, what: building) -> result<_, error>;
     /// A template as a building: the game's, a pack's or a saved one (`templates`). Works in jobs
     /// too.
-    template-building: func(id: string) -> result<building, string>;
+    template-building: func(id: string) -> result<building, error>;
     /// Throw away a template this plugin saved. False: there was none.
-    remove-template: func(name: string) -> result<bool, string>;
+    remove-template: func(name: string) -> result<bool, error>;
     /// Let something of the land grow or lie at a block, as `/place feature` does:
     /// `minecraft:cherry`, `minecraft:pile_melon`. Fails where it cannot stand.
-    place-feature: func(id: string, at: block-pos) -> result<_, string>;
+    place-feature: func(id: string, at: block-pos) -> result<_, error>;
     /// Build a whole structure in the chunk of a block, as `/place structure` does:
     /// `minecraft:igloo`. How high it stands is its own matter. The chunks it covers must be
     /// loaded.
-    place-structure: func(id: string, at: block-pos) -> result<_, string>;
+    place-structure: func(id: string, at: block-pos) -> result<_, error>;
     /// Use bone meal on a block, as a player or a dispenser would. False: nothing came of it.
     bone-meal: func(at: block-pos) -> bool;
     /// Give a block one of the turns by which crops grow, leaves fall and ice melts, and which come
@@ -6533,7 +6730,7 @@ interface server {
     /// through. None
     /// when there is none near enough: the game would build a new one there. It looks through
     /// saved land, which can take a moment, so do not ask in every tick.
-    portal-exit: func(pos: block-pos) -> result<option<block-pos>, string>;
+    portal-exit: func(pos: block-pos) -> result<option<block-pos>, error>;
     /// Whether the chunk holding a position is loaded.
     is-loaded: func(pos: block-pos) -> bool;
     /// Whether the chunk holding a position is in play: somebody is near, and its mobs and other
@@ -6561,6 +6758,13 @@ interface server {
     /// Every item there is: the game's in the order of the creative inventory, then those in no
     /// tab, then the plugins' own, plugin by plugin. It stays the same while the server runs.
     items: func() -> list<item-info>;
+    /// Lines that players of both editions read below an item's name, the game's (`minecraft:bread`)
+    /// or a plugin's, wherever they see one: below what the item itself says. They are only shown
+    /// and are not part of any stack. At most 8 of up to 128 characters, grey unless `§` codes in
+    /// them say otherwise, and with icons. An empty list takes them away, and they go with the
+    /// plugin. Whoever has the item already reads them when it is sent to them again, so say them
+    /// in `enable`. Fails for an item nobody has.
+    set-item-lines: func(item: string, lines: list<string>) -> result<_, error>;
     /// The recipes that make an item (`minecraft:stick`, `gems:ruby`), whoever brought them.
     /// Not the few that have no fixed result: fireworks, copied books and maps, banners on
     /// shields, dyed armour, armour trims, repairs in the grid.
@@ -6573,7 +6777,7 @@ interface server {
     /// `recipe-info` has them, and no `width`. It is one product or none, but for the
     /// stonecutter, which lists all there is to choose from. (What plugins do in
     /// `on-prepare-result` is not in it.) Fails when there are too many items, or one nobody knows.
-    would-make: func(place: recipe-place, items: list<option<item-stack>>, width: u8) -> result<list<product>, string>;
+    would-make: func(place: recipe-place, items: list<option<item-stack>>, width: u8) -> result<list<product>, error>;
     /// The ids a tag lists (`minecraft:logs`, a data pack's `mypack:ores`), those of the tags
     /// in it included. None when there is no such tag.
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
@@ -6585,7 +6789,7 @@ interface server {
     /// `damage_type`, `recipe`, `advancement`, `loot_table`, `painting_variant`, `jukebox_song`,
     /// `villager_profession` and the game's other registries, under the names it has for them.
     /// Fails where there is none of that name, and says which there are.
-    registry: func(name: string) -> result<list<string>, string>;
+    registry: func(name: string) -> result<list<string>, error>;
     /// Whether a tag lists an id. A block may be given as its state, as `get-block` gives it.
     /// A plugin's tool or armour piece is also in the tags of the vanilla item it works like
     /// (an axe in `minecraft:axes`).
@@ -6610,7 +6814,7 @@ interface server {
     /// ten steps, and nothing is sent in between). None takes them away; so does the block
     /// breaking or changing, and 20 seconds without a call. Only a look: breaking the block
     /// at the end is `break-block`.
-    show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
+    show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, error>;
 
     // ----- whole chunks -----
 
@@ -6629,7 +6833,7 @@ interface server {
     /// less than scattered ones. It waits until they are made. Fails outside a job, when the job's
     /// time is up, in flat and empty worlds, on land that a plugin makes, and in dimensions other
     /// than these three.
-    look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
+    look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, error>;
     /// The same for land so far away that not every block of it shows: its columns are `step` blocks
     /// apart (1, 2, 4, 8 or 16), and a chunk is as many times as wide, so with 4 the one at (1, 0) has
     /// the columns x = 64, 68, 72 and so on. It costs about as much as a single chunk, where
@@ -6637,7 +6841,7 @@ interface server {
     /// biome and the structures the real land has there, and what is loaded or saved is as it is.
     /// Trees and other plants are not the real ones: there are fewer and wider ones, that cover as
     /// much of the land.
-    look-from-farther: func(chunks: list<chunk-pos>, step: u32) -> result<list<chunk-blocks>, string>;
+    look-from-farther: func(chunks: list<chunk-pos>, step: u32) -> result<list<chunk-blocks>, error>;
     /// The parts of a dimension that were ever saved, as (x, z) of regions: squares of 32
     /// by 32 chunks (chunk coordinates divided by 32, rounded down).
     saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
@@ -6661,33 +6865,33 @@ interface server {
     /// `on-mod-message`. The games of Java players are told that it is open. Best done in
     /// `enable`, so that everyone who joins hears of it at once. Up to 32 for each plugin; those of
     /// `minecraft` and `flint` are the server's.
-    open-mod-channel: func(channel: string) -> result<_, string>;
+    open-mod-channel: func(channel: string) -> result<_, error>;
     /// The channels that the mods in a player's game say they listen to. Empty for Bedrock
     /// players, for a game without mods, and in the first moments after joining.
     mod-channels: func(player: s32) -> list<string>;
     /// Say something to the mod on a channel this plugin opened, up to 1 MiB. A game that has no
     /// such mod takes no notice. Fails for Bedrock players.
-    send-to-mod: func(player: s32, channel: string, data: list<u8>) -> result<_, string>;
+    send-to-mod: func(player: s32, channel: string, data: list<u8>) -> result<_, error>;
 
     // ----- the world -----
 
     /// The world's spawn point.
     spawn-location: func() -> location;
-    set-spawn-location: func(to: location) -> result<_, string>;
+    set-spawn-location: func(to: location) -> result<_, error>;
     /// The border of a dimension.
     get-border: func(dimension: dimension) -> option<border>;
     /// Change it. Where it goes on moving (`moves`), it does so from `size`.
-    set-border: func(dimension: dimension, border: border) -> result<_, string>;
+    set-border: func(dimension: dimension, border: border) -> result<_, error>;
     /// The border a player has for themself, if any.
     player-border: func(player: s32) -> option<border>;
     /// Give a player a border of their own in the dimension they are in: they see it, are stopped
     /// and harmed by it and cannot build past it, in place of the dimension's. In other dimensions
     /// they have those dimensions' borders. None, or leaving the server, ends it.
-    set-player-border: func(player: s32, border: option<border>) -> result<_, string>;
+    set-player-border: func(player: s32, border: option<border>) -> result<_, error>;
     /// What a loot table gives (`minecraft:chests/simple_dungeon`, `minecraft:entities/zombie`, a
     /// data pack's own), rolled as if at that place. `who`: the entity it is about (who opens
     /// the chest, or who died). The items go nowhere: that is up to the plugin.
-    roll-loot: func(table: string, at: location, who: option<s32>, luck: f32) -> result<list<item-stack>, string>;
+    roll-loot: func(table: string, at: location, who: option<s32>, luck: f32) -> result<list<item-stack>, error>;
     /// Every loot table there is, in the order of the alphabet: the game's
     /// (`minecraft:chests/simple_dungeon`, `minecraft:entities/zombie`, `minecraft:blocks/stone`),
     /// data packs' and those of plugins' blocks (`gems:blocks/ruby_ore`).
@@ -6695,7 +6899,7 @@ interface server {
     /// What a loot table can give, with the changes plugins make to it. A table in a table is
     /// looked into. Not told: what is in the block that breaks (a shulker box, a decorated pot).
     /// Fails when there is no such table.
-    loot-of: func(table: string) -> result<list<loot-line>, string>;
+    loot-of: func(table: string) -> result<list<loot-line>, error>;
     /// The loot tables that can give an item (`minecraft:saddle`, `gems:ruby`). The first call
     /// looks through all of them, which takes a moment.
     loot-with: func(item: string) -> list<string>;
@@ -6706,9 +6910,18 @@ interface server {
     /// `minecraft:wandering_trader`), or without one all there are, by trader and level.
     /// (`villager-trades` tells what one villager sells.)
     known-trades: func(trader: option<string>) -> list<known-trade>;
-    /// The time of day in ticks: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
-    time-of-day: func() -> u32;
-    set-time-of-day: func(ticks: u32);
+    /// The time of day in ticks: 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight. In a dimension that
+    /// has a clock of its own (`set-time-of-day`) it is that one's, and in all others, as without
+    /// one, the server's.
+    time-of-day: func(dimension: option<dimension>) -> u32;
+    /// How many days have gone by on that clock: 0 on the first day, and one more at each sunrise. The moon
+    /// goes by it, on both editions: with `day % 8` it is full at 0, a half moon at 2, new at 4 and a half moon at 6.
+    day: func(dimension: option<dimension>) -> u64;
+    /// Set the clock. With a dimension, that one has a clock of its own from then on, whatever time it is
+    /// elsewhere: its sky, its mobs, its beds and its daylight sensors go by it. It stands still
+    /// where the game rule `advance_time` is off, which a dimension can have for itself (`set-game-rule`).
+    /// Without `ticks`, the dimension goes by the server's clock again. The world remembers it.
+    set-time-of-day: func(ticks: option<u32>, dimension: option<dimension>) -> result<_, error>;
     /// Ticks the world has been running.
     game-time: func() -> u64;
     /// The looks there are for the biomes of this world, whoever brought them. A look is a file among
@@ -6726,11 +6939,14 @@ interface server {
     /// within some seconds. It lasts until told otherwise or until the plugin stops; the last word
     /// of several plugins counts. An error if a biome or a look is unknown or they do not go
     /// together; nothing is changed then.
-    set-biome-looks: func(looks: list<tuple<string, option<string>>>) -> result<_, string>;
-    /// The world's own weather. (`weather-at` tells of a place.)
-    get-weather: func() -> weather;
-    /// Change the weather for `duration` ticks (none: for as long as vanilla would pick).
-    set-weather: func(weather: weather, duration: option<u32>);
+    set-biome-looks: func(looks: list<tuple<string, option<string>>>) -> result<_, error>;
+    /// The server's weather, or that of a dimension. (`weather-at` tells of a place.)
+    get-weather: func(dimension: option<dimension>) -> weather;
+    /// Change the weather for `duration` ticks (none: for as long as vanilla would pick). With a
+    /// dimension, that one has a weather of its own from then on: it stays as you say for `duration`
+    /// ticks, or without one for good, and then goes by the server's again, as it does at once
+    /// without `weather`. The world remembers it. Areas (`set-weather-areas`) come before it.
+    set-weather: func(weather: option<weather>, duration: option<u32>, dimension: option<dimension>) -> result<_, error>;
     /// Say where in a dimension it rains and thunders, in place of what this plugin said before. From
     /// then on the world's weather does nothing there: rain falls in these areas and nowhere else,
     /// and all goes by it. It puts out fires, wets farmland, fills cauldrons, lays snow where it is cold
@@ -6741,50 +6957,62 @@ interface server {
     /// gives the dimension back to the world's weather, as the end of the plugin does.
     /// At most 256 areas of one plugin in a dimension. In one without weather, such as the Nether,
     /// nothing comes of it.
-    set-weather-areas: func(dimension: dimension, areas: option<list<weather-area>>) -> result<_, string>;
+    set-weather-areas: func(dimension: dimension, areas: option<list<weather-area>>) -> result<_, error>;
     /// How strong the rain and the thunder are over a place: in the areas that plugins laid out, or
     /// the world's weather. (Whether it can rain there at all is the biome's and the roof's say.)
     weather-at: func(at: location) -> sky-strength;
-    /// A game rule's value as text (`true`, `3`): `keep_inventory`, `mob_griefing`.
-    game-rule: func(name: string) -> option<string>;
-    set-game-rule: func(name: string, value: string) -> result<_, string>;
-    /// An explosion (4 is TNT), with fire and block damage or not.
-    explode: func(at: location, power: f32, fire: bool, break-blocks: bool);
+    /// A game rule's value as text (`true`, `3`): `keep_inventory`, `mob_griefing`. For a dimension
+    /// that has it for itself (`set-game-rule`) it is that one's.
+    game-rule: func(name: string, dimension: option<dimension>) -> option<string>;
+    /// Change a game rule: for all of the server, or for one dimension only, whatever it is elsewhere.
+    /// Without a value, a dimension goes by the server's again (and the server by the game's
+    /// own). The world remembers it. Fails for a dimension if the rule is about the server as a whole:
+    /// `advance_weather` and those about commands.
+    set-game-rule: func(name: string, value: option<string>, dimension: option<dimension>) -> result<_, error>;
+    /// How hard the game is: for all of the server, or in a dimension.
+    get-difficulty: func(dimension: option<dimension>) -> difficulty;
+    /// Change it: for all of the server, or for one dimension only, whatever it is elsewhere.
+    /// Without a difficulty, a dimension goes by the server's again. Peaceful takes the monsters there
+    /// away. The world remembers it. A hardcore world stays on hard.
+    set-difficulty: func(difficulty: option<difficulty>, dimension: option<dimension>) -> result<_, error>;
+    /// An explosion (4 is TNT), with fire and block damage or not. `by`: the player or mob whose
+    /// doing it is, as if they had lit the TNT. They get the credit for whom it kills.
+    explode: func(at: location, power: f32, fire: bool, break-blocks: bool, by: option<s32>) -> result<_, error>;
     /// A lightning bolt; `effect-only` bolts start no fire and hurt nothing.
-    strike-lightning: func(at: location, effect-only: bool);
+    strike-lightning: func(at: location, effect-only: bool) -> result<_, error>;
     /// Make a noise that only sculk hears, and wardens: one of the game's events by its name, such
     /// as `minecraft:explode`, `minecraft:step`, `minecraft:block_place` or `minecraft:resonate_7`. How
     /// far it is heard and what a calibrated sensor makes of it go by the event. `by` is who makes it:
     /// a warden is angry with them, and nothing is heard of who sneaks where the game says so. An error
     /// for an event the game does not have.
-    make-vibration: func(at: location, event: string, by: option<s32>) -> result<_, string>;
+    make-vibration: func(at: location, event: string, by: option<s32>) -> result<_, error>;
     /// Play a sound (`minecraft:entity.experience_orb.pickup`, or one of a plugin's own,
-    /// `gems:chime`) at a point for everyone near, or for `only` this player. A volume above
+    /// `gems:chime`) at a point for everyone near, or for `only` these players. A volume above
     /// 1 carries further and is no louder; the pitch goes from 0.5 to 2, and changes how long
     /// it takes too.
-    play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<list<s32>>) -> result<_, error>;
     /// `play-sound` by a volume slider of your choice. (Otherwise the game's sounds go by the master
     /// slider alone, and your own by theirs.) For the echo of a sound that `on-sounds` told you of, say.
-    play-sound-as: func(category: sound-category, sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    play-sound-as: func(category: sound-category, sound: string, at: location, volume: f32, pitch: f32, only: option<list<s32>>) -> result<_, error>;
     /// Have a say in what this player hears from now on (`on-sounds`), or no more. It ends when they
     /// leave. What they hear waits for the end of the tick then. An error if they are not online.
-    shape-sounds: func(player: s32, on: bool) -> result<_, string>;
+    shape-sounds: func(player: s32, on: bool) -> result<_, error>;
     /// Stop a sound for a player, wherever it came from, or all there are.
-    stop-sound: func(player: s32, sound: option<string>);
+    stop-sound: func(player: s32, sound: option<string>) -> result<_, error>;
     /// Show `count` particles (`minecraft:flame`, `minecraft:heart`, or one of a plugin's
     /// own, `gems:spark`) around a point, spread out by `spread` blocks, for everyone near
-    /// or for `only` this player. They fly any way, about `speed` blocks a tick; a count of
+    /// or for `only` these players. They fly any way, about `speed` blocks a tick; a count of
     /// 0 shows one that flies the way `spread` points, that times `speed` blocks a tick.
     /// Some take options after their name, written like in `/particle`: a plugin's own take
     /// a colour that theirs is multiplied with, and how much larger they are:
     /// `gems:spark{color:[1.0,0.3,0.3],scale:2.0}`. A player is shown at most 64 of a
     /// plugin's own at once from one call. One that comes from a file (`custom-particle.file`)
     /// starts there and goes on as the file says: use a count of 1.
-    spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
+    spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<list<s32>>) -> result<_, error>;
     /// The same for players up to 512 blocks away, where `spawn-particle` ends at 32: the smoke of
     /// a volcano, a signal. Those who play with fewer particles see all of them, too, as with
     /// `/particle ... force`. Let there be few and large ones: each player far around is told of each.
-    spawn-particle-far: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
+    spawn-particle-far: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<list<s32>>) -> result<_, error>;
     /// From now on these blocks give this off by themselves, wherever they stand and whoever put
     /// them there: the flame of a torch, the smoke of a chimney, the hum of a machine. Players
     /// near them see and hear it, on both editions, each at other moments.
@@ -6799,7 +7027,7 @@ interface server {
     /// ends it, and so does the end of the plugin. Players are shown at most 12 such effects a
     /// tick, of blocks at most 32 blocks away. The blocks of moving structures do the same where
     /// they are; those that only one player is shown give nothing off.
-    set-block-effects: func(blocks: string, effects: list<block-effect>) -> result<_, string>;
+    set-block-effects: func(blocks: string, effects: list<block-effect>) -> result<_, error>;
 
     // ----- commands -----
 
@@ -6808,7 +7036,7 @@ interface server {
     /// those of operator level 2 (the levels `function-permission-level` and command blocks
     /// have). There the game's own command goes first where a plugin's has the same name;
     /// `/<plugin>:<name>` always is the plugin's.
-    register-command: func(spec: command-spec) -> result<_, string>;
+    register-command: func(spec: command-spec) -> result<_, error>;
     /// The commands of the server by name, the game's own and all plugins': those a player may
     /// use, or without one all there are. None for a player who is not here.
     commands: func(player: option<s32>) -> list<known-command>;
@@ -6827,7 +7055,7 @@ interface server {
     /// The names both editions show for a part of a command that takes a `name` out of this
     /// list (lowercase letters, digits, `-` and `_`): the warps there are, the kits. Tell the
     /// whole list again when it changes. At most 1,000 names of 64 characters.
-    set-command-names: func(name-list: string, names: list<string>) -> result<_, string>;
+    set-command-names: func(name-list: string, names: list<string>) -> result<_, error>;
     /// Run a vanilla (or plugin) command as the console; returns what it printed. A plugin's
     /// command and `/plugins` run once this call into the plugin is over: the log has what they
     /// print. When plugins' commands run each other on and on, the 33rd in a row is not run, and
@@ -6838,14 +7066,14 @@ interface server {
     /// tells why not, also what the game itself keeps silent about (behind `execute as`). When a
     /// command is run for several, it worked if it did for one. A plugin's command and `/plugins`,
     /// which run later, count as done.
-    run-quietly: func(line: string) -> result<list<string>, string>;
+    run-quietly: func(line: string) -> result<list<string>, error>;
     /// Run a command as a player, with their permissions; its feedback goes to them.
-    run-command-as: func(player: s32, line: string);
+    run-command-as: func(player: s32, line: string) -> result<_, error>;
 
     // ----- permissions -----
 
     /// Declare a permission the plugin uses (again: replace its description and default).
-    register-permission: func(spec: permission-spec) -> result<_, string>;
+    register-permission: func(spec: permission-spec) -> result<_, error>;
     /// Whether a player has a permission: what the server's owner gave the player, their
     /// groups and the group `default`, else the permission's default level. Any node can
     /// be asked about (another plugin's too); one nobody declared needs operator level 4.
@@ -6857,30 +7085,32 @@ interface server {
     groups: func() -> list<player-group>;
     /// Make a group, or change it to this; one that says nothing is not kept. An error says what is
     /// wrong with it.
-    set-group: func(group: player-group) -> result<_, string>;
+    set-group: func(group: player-group) -> result<_, error>;
     /// Take a group away, and everyone out of it. False: there is no such group.
-    remove-group: func(name: string) -> result<bool, string>;
+    remove-group: func(name: string) -> result<bool, error>;
     /// What the owner said about a player, who may be away: their groups, permissions and values.
     /// Empty for someone nothing was said about.
-    get-member: func(uuid: string) -> group-member;
+    /// @was: get-member
+    member: func(uuid: string) -> group-member;
     /// Change that to this. (Groups nobody has said anything about yet are fine.) An empty name
     /// leaves the name as it is. What they had for a while and still have ends when it did.
-    set-member: func(member: group-member) -> result<_, string>;
+    set-member: func(member: group-member) -> result<_, error>;
     /// What a player has only for a while (`set-ending`, `/perm player Steve group add vip for 30d`)
     /// and when it is taken from them, in seconds since 1970.
     endings: func(uuid: string) -> list<tuple<grant, u64>>;
     /// Have a group a player is in, or a permission of their own, be taken from them by itself, at a
     /// time in seconds since 1970, which also comes while the server is off or they are away. None:
     /// they keep it. An error: they don't have it, or the owner forbids it.
-    set-ending: func(uuid: string, what: grant, at: option<u64>) -> result<_, string>;
+    set-ending: func(uuid: string, what: grant, at: option<u64>) -> result<_, error>;
     /// What is said about a player under a name such as `prefix`: about them, or else about the
     /// first of their groups that has something to say (or of those it takes over from), `default`
     /// last. None: nothing.
-    get-value: func(uuid: string, name: string) -> option<string>;
+    /// @was: get-value
+    value: func(uuid: string, name: string) -> option<string>;
     /// Say something about a player under a name; none: nothing any more, and their groups' value
     /// counts again. An error says what is wrong with it: names are lowercase letters, digits, `-`,
     /// `_` and dots, values one line of up to 1024 bytes.
-    set-value: func(uuid: string, name: string, value: option<string>) -> result<_, string>;
+    set-value: func(uuid: string, name: string, value: option<string>) -> result<_, error>;
 
     // ----- words that stand for something -----
 
@@ -6899,7 +7129,7 @@ interface server {
     /// SDKs' `fill_in` does those as well.
     fill-in: func(text: string, player: option<s32>) -> string;
     /// Have `on-word` asked for a word, from now on (again: replace its description). Up to 256.
-    register-word: func(spec: word-spec) -> result<_, string>;
+    register-word: func(spec: word-spec) -> result<_, error>;
     /// The words that can be filled in just now, the game's own first.
     known-words: func() -> list<word-spec>;
 
@@ -6914,7 +7144,7 @@ interface server {
     ///
     /// For events with an `outcome` or the like as their answer. The rest is told because the
     /// plugin asked for it (`on-timer`, `on-form-response`, `on-command`): those can't be stopped here.
-    hear: func(event: string, hears: bool) -> result<_, string>;
+    hear: func(event: string, hears: bool) -> result<_, error>;
     /// Hear of an event only when a player has one of these items in their hand: a plugin with a wand
     /// of its own needs to know of clicks with that wand, and the hundreds of others cost it nothing
     /// then. For `on-interact`, `on-item-release` and `on-consume` it is the item that is used; for
@@ -6925,7 +7155,7 @@ interface server {
     /// them back, those with empty hands too. A plugin that stopped hearing of the event (`hear`, or
     /// `unhandled` as an answer) hears of it again with this. An error says what is wrong, such as an
     /// item the game does not have, and leaves all as it was.
-    hear-with: func(event: string, items: list<string>) -> result<_, string>;
+    hear-with: func(event: string, items: list<string>) -> result<_, error>;
     /// Hear of an event only when it is about one of these blocks: a plugin with a machine of its own
     /// needs to know of clicks on that machine, and the hundreds on other blocks cost it nothing
     /// then. For `on-interact` (clicks on no block are left out too), `on-block-hit` and `on-block-break`.
@@ -6935,7 +7165,7 @@ interface server {
     /// block. For the rest this is as `hear-with`: each call takes the place of the one before for that
     /// event, an empty list takes it back, the event comes again if the plugin had stopped it, and an
     /// error leaves all as it was.
-    hear-on: func(event: string, blocks: list<string>) -> result<_, string>;
+    hear-on: func(event: string, blocks: list<string>) -> result<_, error>;
 
     // ----- time -----
 
@@ -6960,11 +7190,11 @@ interface server {
     /// an hour later, one that comes twice in autumn counts the first time. What the server slept
     /// through or was not running for is not made up for. Fails if one of them is no such time (it
     /// says which), or there are none or more than 256.
-    schedule-at: func(times: list<string>) -> result<u32, string>;
+    schedule-at: func(times: list<string>) -> result<u32, error>;
 
     /// When one of these times comes next, written as for `schedule-at`: in seconds since 1970. None: they
     /// are all over. Fails as `schedule-at` does.
-    next-time: func(times: list<string>) -> result<option<u64>, string>;
+    next-time: func(times: list<string>) -> result<option<u64>, error>;
 
     // ----- work on other cores -----
 
@@ -6982,14 +7212,14 @@ interface server {
     /// `translate`, `name-of`, and what is known of items, recipes, tags, loot tables and trades.
     /// The plugin's folder is there too. There is no game to ask or to change anything in: other
     /// calls find nobody and nothing, or say that they cannot.
-    start-job: func(name: string, input: list<u8>) -> result<u32, string>;
+    start-job: func(name: string, input: list<u8>) -> result<u32, error>;
     /// Stop a job, or take it off the list of those that wait. It is not heard of again. False
     /// when it was over already.
     cancel-job: func(job: u32) -> bool;
     /// In a job: tell the plugin how far it is, or a part of what it found (up to 64 MiB), which
     /// gets it with `on-job-progress`. Waits while more than a few are still on their way. An
     /// error anywhere else.
-    job-progress: func(data: list<u8>) -> result<_, string>;
+    job-progress: func(data: list<u8>) -> result<_, error>;
     /// Ticks since the server started.
     current-tick: func() -> u64;
 
@@ -7002,7 +7232,7 @@ interface server {
 
     storage-get: func(key: string) -> option<string>;
     /// Fails when the store is full (8 MiB of keys and values).
-    storage-set: func(key: string, value: string) -> result<_, string>;
+    storage-set: func(key: string, value: string) -> result<_, error>;
     storage-delete: func(key: string);
     /// The keys that start with `prefix` (empty: all), sorted.
     storage-keys: func(prefix: string) -> list<string>;
@@ -7012,11 +7242,12 @@ interface server {
     // along, `/clone` copies it) and is gone when it is. Each plugin has keys of its own.
 
     /// What this plugin keeps there under a key. None when there is nothing.
-    get-data: func(on: data-holder, key: string) -> option<string>;
+    /// @was: get-data
+    data: func(on: data-holder, key: string) -> option<string>;
     /// Keep something there; none takes it away. Fails where no data can be kept, where
     /// nothing is loaded, for a key longer than 256 bytes, and when all this plugin keeps
     /// there would be more than 64 KiB.
-    set-data: func(on: data-holder, key: string, value: option<string>) -> result<_, string>;
+    set-data: func(on: data-holder, key: string, value: option<string>) -> result<_, error>;
     /// The keys of what this plugin keeps there, sorted.
     data-keys: func(on: data-holder) -> list<string>;
 
@@ -7041,13 +7272,13 @@ interface server {
     /// Run one statement that changes something (`INSERT`, `UPDATE`, `DELETE`, `CREATE
     /// TABLE`, `BEGIN`, `COMMIT`), with a value for each `?` in it. Returns how many rows
     /// it changed.
-    db-execute: func(sql: string, params: list<db-value>) -> result<u64, string>;
+    db-execute: func(sql: string, params: list<db-value>) -> result<u64, error>;
     /// Run one statement and get its rows (`SELECT`, or a change with `RETURNING`), with
     /// a value for each `?` in it. Fails when the rows together are bigger than 4 MiB:
     /// ask for fewer with `LIMIT`.
-    db-query: func(sql: string, params: list<db-value>) -> result<db-rows, string>;
+    db-query: func(sql: string, params: list<db-value>) -> result<db-rows, error>;
     /// Run several statements separated by `;`, without values: a schema, a migration.
-    db-batch: func(sql: string) -> result<_, string>;
+    db-batch: func(sql: string) -> result<_, error>;
     /// The row id of the last row this plugin inserted (0 before the first).
     db-last-insert-id: func() -> s64;
 
@@ -7069,7 +7300,7 @@ interface server {
     /// requests of this plugin are already under way. Answers bigger than 4 MiB and
     /// redirects to another address are not followed: a redirect comes back as the
     /// answer it is (status 301, 302 and so on, with its `location` header).
-    http-send: func(request: http-request) -> result<u32, string>;
+    http-send: func(request: http-request) -> result<u32, error>;
     /// Whether the owner allowed this plugin to send requests to this address, to open a web
     /// socket to it, or a TCP line (`tcp://db.example.org:3306`).
     http-allowed: func(url: string) -> bool;
@@ -7083,33 +7314,33 @@ interface server {
     /// seconds). It does not open a line again that broke off: do that in `on-socket`, after a
     /// while (`schedule`). Sockets close when the plugin stops, also for a reload or a live
     /// update of the server; `enable` is the place to open them.
-    socket-open: func(url: string, headers: list<tuple<string, string>>) -> result<u32, string>;
+    socket-open: func(url: string, headers: list<tuple<string, string>>) -> result<u32, error>;
     /// Send a message through a socket, at most 1 MiB. Those sent before it is open go out then.
     /// Fails when it is closed or 256 messages wait already.
-    socket-send: func(socket: u32, message: socket-message) -> result<_, string>;
+    socket-send: func(socket: u32, message: socket-message) -> result<_, error>;
     /// Close a socket, once what was sent before is out: with 1000 for a normal end, or a code
     /// of the service's from 3000 to 4999, and a reason of at most 123 bytes. `on-socket` tells
     /// when it is closed. One that is gone already is no error.
-    socket-close: func(socket: u32, code: u16, reason: string) -> result<_, string>;
+    socket-close: func(socket: u32, code: u16, reason: string) -> result<_, error>;
     /// Open a TCP line to a service that speaks a protocol of its own (a database, the console of
     /// another server), and give its number. `tls`: encrypted, with a certificate that is checked.
     /// It connects in the background; `on-tcp` tells when it is through, what comes and when it is
     /// over, also if it never came about. Fails at once when the owner did not allow that host with
     /// that port for this plugin (`mydb = ["db.example.org:3306"]`), or 64 lines are open already.
     /// Lines close when the plugin stops, also for a reload or a live update of the server.
-    tcp-connect: func(host: string, port: u16, tls: bool) -> result<u32, string>;
+    tcp-connect: func(host: string, port: u16, tls: bool) -> result<u32, error>;
     /// Listen on a port of this machine for whoever calls, at most 4 of them. Each call is a line
     /// of its own (`on-tcp`, `caller`). Fails when the owner did not allow it for this plugin
     /// (`votes = ["listen 8192"]`, or `"listen 127.0.0.1:8192"` for this machine alone) or something
     /// else has the port. Whoever can reach the machine can call: believe nobody who does not prove
     /// who they are. With 64 lines open, the caller who was quiet for the longest is hung up on
     /// when somebody else calls.
-    tcp-listen: func(port: u16) -> result<_, string>;
+    tcp-listen: func(port: u16) -> result<_, error>;
     /// Nobody can call this port any more. Lines that are open stay so.
     tcp-stop-listening: func(port: u16);
     /// Send bytes through a line, at most 1 MiB at a time. Those sent before it is open go out
     /// then. Fails when it is closed or 256 pieces wait already.
-    tcp-send: func(line: u32, data: list<u8>) -> result<_, string>;
+    tcp-send: func(line: u32, data: list<u8>) -> result<_, error>;
     /// Hang up, once what was sent before is out. `on-tcp` tells when it is closed.
     tcp-close: func(line: u32);
 
@@ -7131,17 +7362,17 @@ interface server {
     /// Show the files under `folder` (in the plugin's own folder) at `path`: with
     /// `/tiles` and `web/tiles`, the file `web/tiles/a/b.png` is at `/tiles/a/b.png`. Files
     /// may come, change and go at any time. Names that start with a dot are not shown.
-    web-folder: func(path: string, folder: string) -> result<_, string>;
+    web-folder: func(path: string, folder: string) -> result<_, error>;
     /// Set the page at `path` (`/`, `/app.js`, `/live.json`) to this text or data, or take
     /// it away (`body` none). It comes before a file at the same path. At most 16 MiB of
     /// pages in all.
-    web-page: func(path: string, content-type: string, body: option<list<u8>>) -> result<_, string>;
+    web-page: func(path: string, content-type: string, body: option<list<u8>>) -> result<_, error>;
 
     // ----- other plugins -----
 
     /// Send a message to every other plugin's `on-message` event, once this call into
     /// the plugin returns. `topic` says what it is about (`economy:paid`).
-    publish: func(topic: string, payload: string);
+    publish: func(topic: string, payload: string) -> result<_, error>;
     /// Ask another plugin something and have its answer at once: the economy for a player's
     /// balance, whoever looks after land whether somebody may build here. `who` is a plugin's
     /// id, or something plugins offer (`plugin-info.offers`): then the first that has an answer
@@ -7151,26 +7382,26 @@ interface server {
     /// those this plugin needs run already), or it does not know this question. An error is
     /// that plugin's refusal, or says that it waits for an answer itself (one it asks cannot
     /// ask it back). What the other plugin's answer takes does not count as this plugin's time.
-    ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
+    ask: func(who: string, question: string, details: string) -> result<option<string>, error>;
 }
 
-/// Events the server tells a plugin about. Each returns an `outcome`; events that can be
-/// cancelled say so.
+/// Events the server tells a plugin about. One that can be cancelled or changed answers with an
+/// `outcome` or a type of its own; one that only tells of something answers `heard`.
 interface events {
-    use types.{body-pose, heard-sound, hearer, sounds-outcome, splash, splash-outcome, offers-outcome, trade-offer, counted, inventory-change, picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{heard, body-pose, heard-sound, hearer, sounds-outcome, splash, splash-outcome, offers-outcome, trade-offer, counted, inventory-change, picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
     /// Someone is logging in (they are not in the world yet). Can be denied.
     on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
     /// A player finished joining.
-    on-join: func(player: player) -> outcome;
+    on-join: func(player: player) -> heard;
     /// The game of a player who joined shows the world now: a moment after `on-join`, on a slow device
     /// many seconds. What is to be seen from its beginning (a title, a scene, a sound) is best shown
     /// here. Told once for each time they join (right after `on-join` if they are `carried-over`).
-    on-ready: func(player: player) -> outcome;
+    on-ready: func(player: player) -> heard;
     /// A player left (they are still in `online-players` during this call).
-    on-quit: func(player: player) -> outcome;
+    on-quit: func(player: player) -> heard;
 
     /// The server is about to tell everyone that a player joined, left or died: `message`
     /// is the line. Can be cancelled (nothing is said) or given another text. A join is
@@ -7209,7 +7440,7 @@ interface events {
     /// A player clicked on a block that only they are shown (`show-blocks`), to hit it or dig it
     /// (`attack`), or with the button that uses things. `block` is what they see there. The click
     /// is over with this: nothing happens in the world, and no other event is told.
-    on-shown-block-click: func(player: player, pos: block-pos, block: string, attack: bool) -> outcome;
+    on-shown-block-click: func(player: player, pos: block-pos, block: string, attack: bool) -> heard;
     /// A player is placing a block, or pours out a bucket: `block` is then water or lava (which
     /// servers before API 0.96 told nobody of). Can be cancelled (the item stays in their hand).
     /// `face` is the side of the clicked block it goes against: `up` for one put on the
@@ -7226,11 +7457,11 @@ interface events {
     /// every movement packet, so keep it quick.
     on-move: func(player: player, %from: location, to: location) -> outcome;
     /// A player started or stopped sneaking.
-    on-toggle-sneak: func(player: player, sneaking: bool) -> outcome;
+    on-toggle-sneak: func(player: player, sneaking: bool) -> heard;
     /// A player jumped: they left the ground upwards.
-    on-jump: func(player: player) -> outcome;
+    on-jump: func(player: player) -> heard;
     /// A player started or stopped sprinting.
-    on-toggle-sprint: func(player: player, sprinting: bool) -> outcome;
+    on-toggle-sprint: func(player: player, sprinting: bool) -> heard;
     /// A player who may fly takes off (they press jump twice), or stops flying in the air. Can be
     /// cancelled: they go on as they were. With `set-flight` anybody may fly, so a plugin that
     /// lets them and cancels the take-off knows of a second jump in the air.
@@ -7240,13 +7471,13 @@ interface events {
     /// A player whom a plugin had lie down or crawl (`set-pose`) got up again by themselves: they
     /// sneaked, took off, got on or into something. Not told when a plugin has them get up, or when
     /// they die or leave.
-    on-get-up: func(player: player, pose: body-pose) -> outcome;
+    on-get-up: func(player: player, pose: body-pose) -> heard;
     /// A player's armour or off hand is another item than before (`was`), whichever way it came
     /// to be; that an item only wore down does not count. Told once a tick. What they wear as
     /// they join is not told: `inventory` says it.
-    on-wear: func(player: player, slot: equipment-slot, item: option<item-stack>, was: option<item-stack>) -> outcome;
+    on-wear: func(player: player, slot: equipment-slot, item: option<item-stack>, was: option<item-stack>) -> heard;
     /// Something a player held or wore is worn out and gone. `item` is what it was.
-    on-item-break: func(player: player, item: item-stack) -> outcome;
+    on-item-break: func(player: player, item: item-stack) -> heard;
     /// Something a player holds or wears is about to wear by `amount` (what Unbreaking spares it is
     /// taken off already). It breaks when that is `left` or more. Can be cancelled (it does not
     /// wear), or changed. Told once a tick for each item, for all of that tick. What plugins wear
@@ -7260,7 +7491,7 @@ interface events {
     on-effect: func(player: player, effect: effect, source: option<s32>) -> outcome;
     /// An effect of a player's ran out or was taken away (`minecraft:speed`). Not told of those
     /// who die.
-    on-effect-end: func(player: player, effect: string) -> outcome;
+    on-effect-end: func(player: player, effect: string) -> heard;
     /// A player who is hurt is about to get `amount` half hearts back. Can be cancelled or
     /// changed. Health a plugin gives does not ask.
     on-heal: func(player: player, amount: f32, cause: heal-cause) -> heal-outcome;
@@ -7285,11 +7516,11 @@ interface events {
     /// is `held`, or a bow, a trident, a shield, a meal they did not finish. `finished` says
     /// that it ended by itself (`held-spec.lasts`). It does not come when they turn to
     /// another item instead. Plugins only hear of it.
-    on-item-release: func(player: player, item: item-stack, hand: hand, ticks: u32, finished: bool) -> outcome;
+    on-item-release: func(player: player, item: item-stack, hand: hand, ticks: u32, finished: bool) -> heard;
     /// A player's game mode is changing. Can be cancelled.
     on-game-mode-change: func(player: player, mode: game-mode) -> outcome;
     /// A player arrived in another dimension.
-    on-change-dimension: func(player: player, %from: dimension) -> outcome;
+    on-change-dimension: func(player: player, %from: dimension) -> heard;
     /// A player is lying down in a bed, and could sleep in it. Can be cancelled (they stay up;
     /// their spawn point is set as usual).
     on-sleep: func(player: player, bed: block-pos) -> outcome;
@@ -7307,28 +7538,28 @@ interface events {
     on-pick-item: func(player: player, what: picked, data: bool) -> outcome;
     /// A player got up from a bed: in the morning, because they chose to, or because something
     /// woke them.
-    on-wake: func(player: player, bed: block-pos) -> outcome;
+    on-wake: func(player: player, bed: block-pos) -> heard;
     /// A player is about to be somewhere else at once (portals: `on-portal`). Can be cancelled
     /// (they stay where they are). A teleport by a plugin does not ask.
     on-teleport: func(player: player, to: location, cause: teleport-cause) -> outcome;
     /// A player turned to another slot of their hotbar (0 to 8). The item they now hold is that
     /// slot of `inventory`.
-    on-hold-slot: func(player: player, slot: u32, was: u32) -> outcome;
+    on-hold-slot: func(player: player, slot: u32, was: u32) -> heard;
     /// A player struck a blow, at somebody or at nothing. (Not for digging or using a block or
     /// an item.) What it did is done: `on-entity-damage` and `on-damage` came before.
-    on-blow: func(player: player, blow: blow) -> outcome;
+    on-blow: func(player: player, blow: blow) -> heard;
     /// A player's experience level changed. Told once a tick.
-    on-level-change: func(player: player, level: u32, was: u32) -> outcome;
+    on-level-change: func(player: player, level: u32, was: u32) -> heard;
     /// A player is about to get hungrier: `food` is what they would have left. Can be cancelled.
     /// Eating is `on-consume`.
     on-hunger: func(player: player, food: u32) -> outcome;
     /// A player crafted something, in a crafting grid or a stonecutter or at a smithing table:
     /// once for each time the recipe was used. `recipe` is its id (`minecraft:stick`,
     /// `gems:ruby_sword`).
-    on-craft: func(player: player, item: item-stack, recipe: string) -> outcome;
+    on-craft: func(player: player, item: item-stack, recipe: string) -> heard;
     /// A player enchanted an item at an enchanting table for this many levels: `item` is what
     /// came out.
-    on-enchant: func(player: player, item: item-stack, levels: u32) -> outcome;
+    on-enchant: func(player: player, item: item-stack, levels: u32) -> heard;
     /// An enchanting table (`pos`; none for one a plugin opened) with this many `bookshelves` round
     /// it is about to offer a player something for `item`: `offers` are its three buttons. Can be
     /// cancelled (nothing is offered) or changed, also for things the game does not enchant:
@@ -7341,7 +7572,7 @@ interface events {
     /// stand what went in on top, then the bottles as they were; the fuel is not told), and
     /// `made` what came of it (for a crafter also what is left over, such as empty buckets).
     /// Told once for each time a recipe was used.
-    on-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> outcome;
+    on-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> heard;
     /// A machine is about to make something: as `on-make`, which comes after it, but this can be
     /// cancelled (nothing is made; a furnace, a campfire or a brewing stand starts over, a crafter
     /// fails) or changed. Of a changed list a furnace takes the first (what does not fit on what
@@ -7355,7 +7586,7 @@ interface events {
     /// it is, and asks again after five seconds. 0 is as cancelled.
     on-fuel: func(pos: block-pos, block: string, fuel: item-stack, lasts: u32) -> amount-outcome;
     /// A player bought something from a villager or a wandering trader.
-    on-trade: func(player: player, trader: entity, item: item-stack) -> outcome;
+    on-trade: func(player: player, trader: entity, item: item-stack) -> heard;
     /// A piglin has looked at the gold it was given for long enough and is about to throw `items` for it,
     /// to `player` (none: it sees nobody). `paid` is the ingot. Of a changed list it throws all; cancelled,
     /// it keeps the gold and gives nothing.
@@ -7371,7 +7602,7 @@ interface events {
     on-mend: func(player: player, item: item-stack, points: u32) -> amount-outcome;
     /// A player finished an advancement (`minecraft:story/mine_stone`). `title` is what the
     /// screen calls it, in English; one that is not on the screen has none (recipes).
-    on-advancement: func(player: player, advancement: string, title: option<string>) -> outcome;
+    on-advancement: func(player: player, advancement: string, title: option<string>) -> heard;
     /// A chest, a barrel, a cart or another container that came with a loot table is looked into for
     /// the first time, or broken, or reached into by a hopper, and `items` are what the table gives
     /// this time. `player` is who opened it. It is still empty now; what the answer has goes into its
@@ -7389,7 +7620,7 @@ interface events {
     /// after the tick, all of it at once; ways and times, which are counted all the while, once a
     /// second. Say with `hear-statistics` which ones, as few as you need: otherwise it is all.
     /// What plugins set (`set-statistic`) is not told.
-    on-statistics: func(player: player, counted: list<counted>) -> outcome;
+    on-statistics: func(player: player, counted: list<counted>) -> heard;
     /// The sounds of a tick, just before the players who have theirs shaped (`shape-sounds`) hear
     /// them: once a tick for all of them, after everything else in it, and not at all when there is
     /// nothing to hear. Can be changed for each player: another sound, from elsewhere, softer, several or
@@ -7405,14 +7636,14 @@ interface events {
     /// There is something else in some of a player's slots than before, whatever the reason: they
     /// picked it up, made, moved, used or lost it, or a plugin gave it. Told after the tick, for
     /// all of the tick; an item that wears is another one too. When they join, nothing is told.
-    on-inventory-change: func(player: player, changes: list<inventory-change>) -> outcome;
+    on-inventory-change: func(player: player, changes: list<inventory-change>) -> heard;
     /// A player is about to look into something: a chest, a furnace, a crafting table, a cart
     /// with a chest, a villager's trades. `screen` is the kind of screen by the game's name for
     /// it (`minecraft:generic_9x3`), and `block` or `entity` is what holds it. Can be cancelled
     /// (no screen opens). A plugin's own menus and `open-workstation` do not ask.
     on-open-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
     /// A player closed such a screen, or it was closed for them.
-    on-close-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> outcome;
+    on-close-container: func(player: player, screen: string, block: option<block-pos>, entity: option<s32>) -> heard;
     /// A player is about to move items on a screen of the game's: with a click, a drag, a key, the
     /// recipe book, or by enchanting. `changes` are all the slots that will hold something else,
     /// and `dropped` is what they throw out of the screen. Their own inventory is a screen too
@@ -7439,7 +7670,7 @@ interface events {
     /// wands and tools that work at a distance; `raycast` finds what they look at. A swing that
     /// meets a block is `on-block-hit`, one that meets a mob or a player comes as damage.
     /// Told once a tick at most, and not for a jab with a spear.
-    on-swing: func(player: player, item: option<item-stack>) -> outcome;
+    on-swing: func(player: player, item: option<item-stack>) -> heard;
     /// A player finished writing on a sign (`front` or back side; `lines` are the four
     /// lines). Can be cancelled (the sign keeps its text) or given other lines.
     on-sign-change: func(player: player, pos: block-pos, front: bool, lines: list<string>) -> sign-outcome;
@@ -7491,9 +7722,9 @@ interface events {
     /// dragon and armor stands.
     on-dying: func(entity: entity, cause: string, attacker: option<s32>, totem: option<item-stack>) -> dying-outcome;
     /// A player died, with the death message shown to everyone.
-    on-death: func(player: player, message: string) -> outcome;
+    on-death: func(player: player, message: string) -> heard;
     /// A player came back to life.
-    on-respawn: func(player: player) -> outcome;
+    on-respawn: func(player: player) -> heard;
 
     // ----- entities -----
 
@@ -7507,9 +7738,9 @@ interface events {
     /// cancelled or changed.
     on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
     /// A mob died (players have `on-death`).
-    on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
+    on-entity-death: func(entity: entity, killer: option<s32>) -> heard;
     /// A player tamed an animal, which is theirs now.
-    on-tame: func(player: player, entity: entity) -> outcome;
+    on-tame: func(player: player, entity: entity) -> heard;
     /// A player is about to put something on a lead (`to` is that player), to tie what they lead to a
     /// fence or to another mob, or to take the lead off (none), with shears too. Can be cancelled.
     /// Leads that snap or whose holder goes away are not told.
@@ -7558,19 +7789,19 @@ interface events {
     on-splash: func(splash: splash) -> splash-outcome;
     /// Two animals had a young one (or laid eggs: no `child`). `player` fed them, if they are
     /// here. To keep the young one out of the world, cancel its `on-entity-spawn`.
-    on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> outcome;
+    on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> heard;
     /// A player or a mob is about to sit down on something: a boat, a horse, a cart, a mob. Can
     /// be cancelled.
     on-mount: func(rider: entity, vehicle: entity) -> outcome;
     /// A player or a mob got off what it sat on (`vehicle` none: that is gone). Not told of a
     /// rider who dies, leaves or goes to another dimension.
-    on-dismount: func(rider: entity, vehicle: option<entity>) -> outcome;
+    on-dismount: func(rider: entity, vehicle: option<entity>) -> heard;
     /// A mob goes after someone now. Can be cancelled: it leaves them alone, and is asked about
     /// the same one again only five seconds later.
     on-target: func(mob: entity, target: entity) -> outcome;
     /// A mob or a person is where `walk-to` sent it, or at a place of its rounds (`patrol-task`).
     /// `there` is false when it gave up because it came no nearer.
-    on-arrive: func(mob: entity, place: vec3, there: bool) -> outcome;
+    on-arrive: func(mob: entity, place: vec3, there: bool) -> heard;
     /// Somebody shot or threw a projectile: an arrow, a trident, a snowball, a potion, a fishing
     /// bobber, a ghast's fireball. `shooter` is a player (as a `minecraft:player` entity whose id
     /// is their player id) or a mob. It is on its way when this comes, so its speed and its data
@@ -7631,7 +7862,7 @@ interface events {
     /// something of what was thrown in. `pos` is the block of it that their feet are in or that
     /// they touch, `eyes` says whether their eyes are under, too. A player comes as a
     /// `minecraft:player` entity whose id is their player id. Spectators touch nothing.
-    on-fluid-touch: func(entity: entity, pos: block-pos, fluid: string, eyes: bool) -> outcome;
+    on-fluid-touch: func(entity: entity, pos: block-pos, fluid: string, eyes: bool) -> heard;
     /// A bell is about to ring: `by` clicked on it or shot at it, or is a villager who warns of a raid
     /// (a player comes as a `minecraft:player` entity whose id is their player id), or none for
     /// redstone. Cancel: it does not, and nobody hears it.
@@ -7653,12 +7884,12 @@ interface events {
     on-suspicion: func(player: player, what: suspicion, details: string, times: u32, prevents: bool) -> suspicion-outcome;
     /// Somebody was banned, or their ban was lifted (`lifted`): by a command, a plugin (this one
     /// too) or a tool that manages the server. Not when a ban's time is up.
-    on-ban: func(ban: ban, lifted: bool) -> outcome;
+    on-ban: func(ban: ban, lifted: bool) -> heard;
     /// Somebody was put on the allow list (whitelist), or taken off it.
-    on-allow: func(who: known-player, allowed: bool) -> outcome;
+    on-allow: func(who: known-player, allowed: bool) -> heard;
     /// Somebody became an operator or is one of another level now; with level 0 they are none any
     /// more. `was` is the level they had, 0 for none.
-    on-operator: func(who: operator, was: u8) -> outcome;
+    on-operator: func(who: operator, was: u8) -> heard;
     /// The weather is about to turn: by itself, by a command or after a night's sleep. Can be
     /// cancelled (it stays as it is, and tries again later).
     on-weather-change: func(weather: weather) -> outcome;
@@ -7686,32 +7917,32 @@ interface events {
     on-dispense: func(pos: block-pos, item: item-stack) -> outcome;
     /// A chunk came into play because a player came near: its mobs and other entities
     /// are in the world again (`new`: it was just generated).
-    on-chunk-load: func(chunk: chunk-pos, new: bool) -> outcome;
+    on-chunk-load: func(chunk: chunk-pos, new: bool) -> heard;
     /// A chunk left play because no player is near it any more: its entities were put
     /// away.
-    on-chunk-unload: func(chunk: chunk-pos) -> outcome;
+    on-chunk-unload: func(chunk: chunk-pos) -> heard;
     /// The redstone signal a block of a plugin's own receives changed: it now gets
     /// `power` (0 to 15) and got `was`. A lever or a button next to it, dust leading to
     /// it, or a powered block beside it changed. It is heard when something next to the
     /// block changes, as vanilla's blocks hear it, so a block placed where there is power
     /// already hears nothing until then: ask `redstone-power` in `on-block-place`. What a
     /// plugin's own calls bring about is told at its next turn, a tick later at most.
-    on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> outcome;
+    on-redstone: func(pos: block-pos, block: string, power: u8, was: u8) -> heard;
     /// The items in a block of a plugin's own (`custom-block.holds`) changed: a hopper, a
     /// player or a command put something in or took something out. It comes at the end of
     /// the tick, once for each block however much changed; `container` says what it holds
     /// now. What plugins change themselves is not told. It also comes when a chunk with
     /// such a block with items in it comes into play, after a restart too, so that a
     /// machine can go on with its work.
-    on-contents-change: func(pos: block-pos, block: string) -> outcome;
+    on-contents-change: func(pos: block-pos, block: string) -> heard;
     /// A moving structure got to where `move-structure` sent it. After a restart or a time
     /// in which its place was not loaded it goes on its way by itself, and this still comes
     /// when it is there: the moment to put it down (`land-structure`).
-    on-structure-arrive: func(id: s32) -> outcome;
+    on-structure-arrive: func(id: s32) -> heard;
     /// A player clicked on a block of a moving structure that can be clicked on
     /// (`set-structure-clicks`). Nothing else comes of the click, so there is nothing to
     /// cancel. Every plugin hears of every structure's: look at `target.pos.structure`.
-    on-structure-click: func(player: player, click: structure-click) -> outcome;
+    on-structure-click: func(player: player, click: structure-click) -> heard;
     /// A projectile (an arrow, trident, snowball, potion, fireball, wind charge...) hit a block
     /// of a solid moving structure (`set-structure-solid`); `shooter` is the entity id of who
     /// shot or threw it. Can be cancelled: it flies on, through all of that structure. A target
@@ -7720,34 +7951,34 @@ interface events {
     on-structure-shot: func(projectile: entity, shooter: option<s32>, hit: structure-hit) -> outcome;
     /// Chunks this plugin asked for (`hold-chunks`, with the same list) are all there. Only
     /// that plugin hears of it.
-    on-chunks-ready: func(chunks: list<chunk-pos>) -> outcome;
+    on-chunks-ready: func(chunks: list<chunk-pos>) -> heard;
     /// Land this plugin wanted back as it was (`renew-land`, which gave the number) is there: so
     /// many of its blocks were others before. Or it is not, and why: then some of it may be back.
     /// Only that plugin hears of it.
-    on-land-renewed: func(number: u32, changed: result<u32, string>) -> outcome;
+    on-land-renewed: func(number: u32, changed: result<u32, string>) -> heard;
     /// Blocks this plugin follows (`follow-blocks`) came, went or turned, or the land they are
     /// in came into play or left it. Told at the beginning of the next tick, before timers, as
     /// things are then: a block that came and went within a tick is not among them. Only that
     /// plugin hears of it.
-    on-followed-blocks: func(blocks: list<followed-block>) -> outcome;
+    on-followed-blocks: func(blocks: list<followed-block>) -> heard;
     /// The owner changed settings of this plugin while it runs, in the game or in the file: the
     /// names of those that are not what they were. For a plugin that did something with them when
     /// it started; whoever asks `get-setting` each time needs none of this. Only that plugin hears
     /// of it.
-    on-settings-change: func(settings: list<string>) -> outcome;
+    on-settings-change: func(settings: list<string>) -> heard;
 
     // ----- forms -----
 
     /// A player answered a form this plugin showed them (`form` is the number
     /// `show-form` returned). Only the plugin that showed the form hears of it.
-    on-form-response: func(player: player, form: u32, response: form-response) -> outcome;
+    on-form-response: func(player: player, form: u32, response: form-response) -> heard;
     /// A player picked something of this plugin's in the server's menu (`server.set-menu-entry`).
     /// Only that plugin hears of it.
-    on-menu-entry: func(player: player, entry: string) -> outcome;
+    on-menu-entry: func(player: player, entry: string) -> heard;
     /// A player clicked a slot of an item menu this plugin showed them (`menu` is the
     /// number `show-menu` returned; `slot` counts from 0 at the top left). Nothing moves:
     /// what the click does is up to the plugin.
-    on-menu-click: func(player: player, menu: u32, slot: u32, click: menu-click) -> outcome;
+    on-menu-click: func(player: player, menu: u32, slot: u32, click: menu-click) -> heard;
     /// A player is about to take what is in a slot of the kind `take` of an item menu this
     /// plugin showed them. Use up what it costs here, with `set-menu-item`: the item is the
     /// player's as this returns, unless the outcome is `cancel`. (Work out the next result in
@@ -7756,31 +7987,31 @@ interface events {
     /// A player changed what is in open slots of an item menu this plugin showed them:
     /// these. It comes with the plugins' next turn, once for all that was done until then;
     /// `menu-items` says what is there now. What the plugin itself changes is not told.
-    on-menu-change: func(player: player, menu: u32, slots: list<u32>) -> outcome;
+    on-menu-change: func(player: player, menu: u32, slots: list<u32>) -> heard;
     /// An item menu this plugin showed is gone from the player's screen: they closed
     /// it, another screen took its place, the plugin closed it, or they left the server
     /// (then this comes before `on-quit`). `items` is what its open slots held; whose they
     /// are now, the menu's `keeping` says.
-    on-menu-close: func(player: player, menu: u32, items: list<menu-item>) -> outcome;
+    on-menu-close: func(player: player, menu: u32, items: list<menu-item>) -> heard;
     /// A player took an offer of the trade screen this plugin opened with `open-trades`: `menu` is
     /// the number that call returned, `offer` its place in the list (from 0). They have paid and
     /// have what they bought by then. Told once for each time.
-    on-offer-taken: func(player: player, menu: u32, offer: u32) -> outcome;
+    on-offer-taken: func(player: player, menu: u32, offer: u32) -> heard;
 
     // ----- plugins -----
 
     /// A task from `schedule` is due.
-    on-timer: func(task: u32) -> outcome;
+    on-timer: func(task: u32) -> heard;
     /// Another plugin published a message (`from` is that plugin's id).
-    on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    on-message: func(%from: string, topic: string, payload: string) -> heard;
     /// Another plugin (`id`) stopped while this one goes on: let go of what it told this one, or
     /// has here. If it `restarts`, this comes before it does, so that it can tell all of it again.
     /// (A plugin that `needs` the other one is stopped and started with it, and does not hear this
     /// of it, unless the other one `failed`. When all plugins stop nobody hears it.)
-    on-plugin-stop: func(id: string, why: plugin-end) -> outcome;
+    on-plugin-stop: func(id: string, why: plugin-end) -> heard;
     /// A mod in a Java player's game says something on a channel this plugin opened
     /// (`open-mod-channel`). It is whatever that game sent: check it as anything from outside.
-    on-mod-message: func(player: player, channel: string, data: list<u8>) -> outcome;
+    on-mod-message: func(player: player, channel: string, data: list<u8>) -> heard;
     /// Another plugin asks this one something with `ask` (`from` is that plugin's id), and waits
     /// for the answer. Nothing else happens in the game meanwhile, so be quick.
     on-ask: func(%from: string, question: string, details: string) -> reply;
@@ -7792,20 +8023,20 @@ interface events {
     /// A request this plugin sent with `http-send` is over (`request` is the number
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).
-    on-http-response: func(request: u32, response: result<http-response, string>) -> outcome;
+    on-http-response: func(request: u32, response: result<http-response, string>) -> heard;
     /// A skin that this plugin gave a player with `set-skin` is on them now, or cannot be had:
     /// `problem` says why, and they look as before.
-    on-skin: func(player: player, skin: npc-skin, problem: option<string>) -> outcome;
+    on-skin: func(player: player, skin: npc-skin, problem: option<string>) -> heard;
     /// What this plugin looked for with `find-place` (`request` is the number that call
     /// returned); none: there is no such place near enough.
-    on-place-found: func(request: u32, found: option<found-place>) -> outcome;
+    on-place-found: func(request: u32, found: option<found-place>) -> heard;
     /// News from a web socket this plugin opened (`socket` is the number `socket-open` gave):
     /// it is open, a message came, or it is closed. Messages come in the order they were sent, up
     /// to 4 MiB each.
-    on-socket: func(socket: u32, event: socket-event) -> outcome;
+    on-socket: func(socket: u32, event: socket-event) -> heard;
     /// News from a TCP line, by its number: one this plugin opened (`tcp-connect`), or one that
     /// somebody opened to a port it listens on (`tcp-listen`).
-    on-tcp: func(line: u32, event: tcp-event) -> outcome;
+    on-tcp: func(line: u32, event: tcp-event) -> heard;
 
     // ----- work on other cores -----
 
@@ -7817,9 +8048,9 @@ interface events {
     /// A job is over (`job` is the number `start-job` returned): what came out of it, or why
     /// nothing did (what `run-job` said, or that it took too long, or crashed, which stops the job
     /// alone and not the plugin).
-    on-job-done: func(job: u32, name: string, end: result<list<u8>, string>) -> outcome;
+    on-job-done: func(job: u32, name: string, end: result<list<u8>, string>) -> heard;
     /// A job says how far it is (`job-progress`). All of it comes before `on-job-done`, in order.
-    on-job-progress: func(job: u32, name: string, data: list<u8>) -> outcome;
+    on-job-progress: func(job: u32, name: string, data: list<u8>) -> heard;
 
     // ----- land -----
 

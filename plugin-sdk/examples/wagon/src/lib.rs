@@ -27,14 +27,14 @@ struct Way {
 
 impl Way {
     fn of(wagon: i32) -> Option<Way> {
-        let said = server::get_data(DataHolder::Entity(wagon), "way")?;
+        let said = server::data(DataHolder::Entity(wagon), "way")?;
         let mut words = said.split(' ');
         let to = words.next().and_then(|name| Direction::ALL.into_iter().find(|d| d.name() == name))?;
         let mut number = || words.next()?.parse().ok();
         Some(Way { to, far: number()?, home: Vec3::new(number()?, number()?, number()?) })
     }
 
-    fn write(&self, wagon: i32) -> Result<(), String> {
+    fn write(&self, wagon: i32) -> Result<(), Error> {
         let Vec3 { x, y, z } = self.home;
         server::set_data(DataHolder::Entity(wagon), "way", Some(&format!("{} {} {x} {y} {z}", self.to.name(), self.far)))
     }
@@ -51,7 +51,7 @@ fn long(a: Vec3, b: Vec3) -> f64 {
 
 /// Something written on a wagon that is either there or not.
 fn marked(wagon: i32, key: &str) -> bool {
-    server::get_data(DataHolder::Entity(wagon), key).is_some()
+    server::data(DataHolder::Entity(wagon), key).is_some()
 }
 fn mark(wagon: i32, key: &str, on: bool) {
     let _ = server::set_data(DataHolder::Entity(wagon), key, on.then_some("yes"));
@@ -85,7 +85,8 @@ fn build(p: &Player, far: f64) -> Result<(), String> {
     let wagon = server::spawn_structure(&blocks, at)?;
     server::set_structure_solid(wagon, true)?;
     server::set_structure_hoppers(wagon, true)?;
-    Way { home: at.into(), to, far }.write(wagon)
+    Way { home: at.into(), to, far }.write(wagon)?;
+    Ok(())
 }
 
 /// The wagon next to a player goes, and what it carries stays there.
@@ -135,7 +136,7 @@ impl Plugin for Wagons {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         let mut waits = HashMap::new();
         for wagon in server::structures() {
             let Some(way) = Way::of(wagon) else { continue };
@@ -148,7 +149,6 @@ impl Plugin for Wagons {
             }
         }
         self.waits = waits;
-        Outcome::Allow
     }
 
     fn on_structure_shot(&mut self, projectile: Entity, _shooter: Option<i32>, hit: StructureHit) -> Outcome {
@@ -166,7 +166,7 @@ impl Plugin for Wagons {
                 go_on(wagon, &way);
             }
             let at = Location { x: hit.at.x, y: hit.at.y, z: hit.at.z, ..projectile.location };
-            server::play_sound("minecraft:block.bell.use", at, 1.0, if stop { 0.8 } else { 1.2 }, None);
+            _ = server::play_sound("minecraft:block.bell.use", at, 1.0, if stop { 0.8 } else { 1.2 }, None);
         }
         Outcome::Allow
     }

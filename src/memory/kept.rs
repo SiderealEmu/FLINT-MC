@@ -24,9 +24,21 @@ pub struct Kept<T: 'static> {
 /// How often [`put_away`] was called.
 static ROUND: AtomicU32 = AtomicU32::new(0);
 
+/// Which round it is, for those who note when something was last of use.
+#[inline]
+pub fn round() -> u32 {
+    ROUND.load(Ordering::Relaxed)
+}
+
+/// From now on `k` is asked, too, whenever things are put away.
+pub fn know(k: &'static (dyn PutAway + Sync)) {
+    ALL.lock().push(k);
+}
+
 static ALL: Mutex<Vec<&'static (dyn PutAway + Sync)>> = Mutex::new(Vec::new());
 
-trait PutAway {
+/// What [`put_away`] goes through.
+pub trait PutAway {
     fn put_away(&self, now: u32);
 }
 
@@ -50,9 +62,9 @@ impl<T: Send> Kept<T> {
 
     #[inline]
     pub fn put(&'static self, t: T) {
-        self.free.lock().push((ROUND.load(Ordering::Relaxed), t));
+        self.free.lock().push((round(), t));
         if !self.known.load(Ordering::Relaxed) && !self.known.swap(true, Ordering::Relaxed) {
-            ALL.lock().push(self);
+            know(self);
         }
     }
 

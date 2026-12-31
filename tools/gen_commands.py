@@ -16,9 +16,9 @@ out = sys.argv[1]
 root = os.path.join(os.path.dirname(__file__), '..')
 tree = json.load(open(os.path.join(out, 'commands_dedicated.json')))
 blob = json.dumps(tree, separators=(',', ':')).encode()
-open(os.path.join(root, 'assets/commands.json.z'), 'wb').write(zlib.compress(blob, 9))
+open(os.path.join(root, 'src/assets/commands.json.z'), 'wb').write(zlib.compress(blob, 9))
 
-fx = os.path.join(root, 'tests/fixtures')
+fx = os.path.join(root, 'src/test_data')
 for lvl in (0, 2, 4):
     shutil.copy(os.path.join(out, f'commands_level{lvl}.bin'), os.path.join(fx, f'commands_level{lvl}.bin'))
 print(f'tree {len(blob)} bytes')

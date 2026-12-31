@@ -873,7 +873,7 @@ impl Sim {
             Act::Particles { particle, at, speed, scale } => {
                 let Some(e) = self.ent(id) else { return };
                 let v = self.known_motion(id);
-                let mut place = |p: &ef::Place, at: f64, mid: f64, span: f64| {
+                let place = |p: &ef::Place, at: f64, mid: f64, span: f64| {
                     let base = if p.in_box { mid + (fastrand::f64() - 0.5) * (span as f32 * p.scale) as f64 } else { at };
                     base + p.offset as f64
                 };

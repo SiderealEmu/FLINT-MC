@@ -119,14 +119,14 @@ function partsOf(command, name, where, names) {
   }
   const cooldown = more.cooldown === undefined ? 0 : ticks(more.cooldown, `${where}.cooldown`)
   delete more.cooldown
-  let [left, last, times] = [{}, [], new Set()]
+  let [left, last, times, completes] = [{}, [], new Set(), {}]
   // (`args: '<to:player> <amount:1..64>'` says it as `forms` does.)
   if (forms === undefined && typeof more.args === 'string') {
     forms = more.args
     delete more.args
   }
   if (forms === undefined && more.args !== null && typeof more.args === 'object') {
-    ;({ forms, left, last } = formsOfArgs(more.args, `${where}.args`))
+    ;({ forms, left, last, completes } = formsOfArgs(more.args, `${where}.args`))
     delete more.args
   }
   // (The server knows how one with forms is used.)
@@ -144,9 +144,9 @@ function partsOf(command, name, where, names) {
   if (Object.hasOwn(none, 'player') && /\bplayer\b/.test(takes) && !/\b(given|args)\b/.test(takes)) {
     globalThis.__flint_odd?.push(`${where}: \`player\` in \`run({ player })\` is who runs the command, and not the <player> they name: call that another way, as in <target:player>`)
   }
-  const [forPlayer, completesFor] = [who === 'player', complete && paramsOf(complete)[0] === 'player']
+  const forPlayer = who === 'player'
   const whole = !typed && /^(args|argv|params)$/.test(what)
-  const parts = names.map(words => ({ words, run, forPlayer, whole, complete, completesFor, typed, forms: spec.forms, fixed, none, left, last, times, opLevel, permission, cooldown, called: names[0] }))
+  const parts = names.map(words => ({ words, run, forPlayer, whole, complete, completes, typed, forms: spec.forms, fixed, none, left, last, times, opLevel, permission, cooldown, called: names[0] }))
   const ways = typed ? spec.forms : run ? [[], [rest]] : [[]]
   const all = names.flatMap(words => ways.map(way => [...words.map(word), ...way]))
   for (const [name, one] of inner) {

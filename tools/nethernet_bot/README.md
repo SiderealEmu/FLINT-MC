@@ -30,7 +30,7 @@ With `DUMP=<file>`, `join` and `lanjoin` also record every packet (one line each
 sender, packet id, length, payload in hex). From such a dump of Mojang's server,
 `./nethernet_bot blocks <dump> <out>` writes StartGame's block definitions and
 `./nethernet_bot payload <dump> <id> <out>` the first payload of a packet; Flint's
-`assets/bedrock_block_definitions.bin` and `assets/bedrock_biome_definitions.bin` come
+`src/assets/bedrock_block_definitions.bin` and `src/assets/bedrock_biome_definitions.bin` come
 from these.
 
 With `DIG=<ticks>` the bot also breaks the block under its feet over that many ticks, sending

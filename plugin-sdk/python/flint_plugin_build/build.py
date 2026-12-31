@@ -115,13 +115,15 @@ class Built:
 LOOKS = ["looking_at", "target_block", "target_entity"]
 STANDS = ["npc(", "hologram("]
 CLICKS = ["click", "clickEvent", "click_event", "hover", "hoverEvent", "hover_event", "MessagePart"]
-BEHIND: dict[str, list[str]] = {"broadcast_parts": CLICKS, "send_parts": CLICKS, "create_world": [], "eye_location": LOOKS, "get_block": ["on_use", "on_interact"], "spawn_npc": ["npc("], "set_equipment": ["npc("], "spawn_entity": ["hologram("], "merge_entity_data": ["hologram("], "set_saved": STANDS, "is_in_play": STANDS, "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
+BEHIND: dict[str, list[str]] = {"broadcast_parts": CLICKS, "send_parts": CLICKS, "create_world": [], "eye_location": LOOKS, "block": ["on_use", "on_interact"], "spawn_npc": ["npc("], "set_equipment": ["npc("], "spawn_entity": ["hologram("], "merge_entity_data": ["hologram("], "set_saved": STANDS, "is_in_play": STANDS, "http_send": ["fetch"], "inventory": ["equipment"], "player_by_uuid": ["get_player"], "raycast": LOOKS, "set_inventory": ["clear_inventory"], "set_slot": ["set_equipment"], "show_form": ["ask"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"], "turned_block": []}
 
 
 def named_in(folder: Path) -> Callable[[str], bool]:
     """Whether the plugin in this folder calls something of the server, by the call's name in Python: its
     file asks for no more than that. Whoever puts names together (`getattr(server, name)`) asks for everything."""
-    own = {name for file in SDK.glob("*.py") for name in re.findall(r"\bserver\.(\w+)\(", file.read_text("utf-8"))}
+    # (What the SDK itself calls. A call that it only speaks of, in a text, is none.)
+    called = (node.func for file in SDK.glob("*.py") for node in ast.walk(ast.parse(file.read_text("utf-8"))) if isinstance(node, ast.Call))
+    own = {name.attr for name in called if isinstance(name, ast.Attribute) and isinstance(name.value, ast.Name) and name.value.id == "server"}
     own |= {"get_entity", "get_player"}  # (An `EntityId` asks them.)
     words: set[str] = set()
     asked: set[str] = set()
@@ -137,8 +139,10 @@ def named_in(folder: Path) -> Callable[[str], bool]:
                 words.update(re.findall(r"(?<!\.)\b(?:npc|hologram)\(", text))
                 asked.update(re.findall(r"\.\s*(\w+)\s*\(", text))  # (`mob.remove()` is `server.remove_entity(mob)`.)
                 if re.search(r"\binteract\([^)]*\bblock\s*=", text):
-                    words.add("get_block")  # (Which block that is, is asked of the server: flint_plugin/on.py.)
-    return lambda name: name in words or briefly(name) != name and briefly(name) in asked or (any(word in words for word in BEHIND[name]) if name in BEHIND else name in own)
+                    words.add("block")  # (Which block that is, is asked of the server: flint_plugin/on.py.)
+    before = {snake(call.name): [snake(was) for was in call.was] for call in api().functions if call.was}
+    is_named = lambda name: name in words or briefly(name) != name and briefly(name) in asked
+    return lambda name: any(map(is_named, [name, *before.get(name, ())])) or (any(word in words for word in BEHIND[name]) if name in BEHIND else name in own)
 
 
 def own_files(folder: Path) -> list[Path]:
@@ -198,6 +202,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
     theirs = {of: {brief: snake(call.name) for brief, call in asked.items()} for of, asked in asked_of_them(read, defaults()).items()}
 
     there = {snake(call.name) for call in read.functions if is_there(call)}
+    before = {snake(was) for call in read.functions for was in call.was}
     getters = {snake(call.name) for call in read.functions if call.result and not call.params}
     spots, places = runpy.run_path(str(SDK / "_spots.py")), {of: type(of, (), {}) for of in ("Location", "BlockPos")}
     spots["give"](*places.values(), None)
@@ -207,8 +212,12 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             meant_by = spots["OTHERWISE"].get(what.lower().replace("_", ""))
             # (`block.type`: it is only where one is.)
             if sort == "BlockPos" and what in ("type", "block", "block_type", "name", "id", "kind", "material", "state", "data"):
-                return f"server.get_block({name}) says what stands there"
+                return f"server.block({name}) says what stands there"
             return "" if hasattr(places[sort], what) else meant_by and f"did you mean {name}.{meant_by}?"
+        if sort == "Never":
+            return set(meant["NEVER"])
+        if sort == "Said":
+            return meant["only_said"](what, name)
         if sort == "Inventory":
             return meant["of_inventory"](what, [*theirs["Player"], "clear_inventory"], calls, lambda one: f"{name}.{one}({'' if one == 'clear_inventory' else '...'})")
         if (own := theirs.get(sort)) is None:
@@ -280,7 +289,7 @@ def unknown_in(folder: Path, known: list[str], blocks: list[tuple[str, str, str]
             call = node.func if isinstance(node, ast.Call) else None
             if not isinstance(call, ast.Attribute) or not isinstance(call.value, ast.Name) or call.value.id != "server":
                 continue
-            if call.attr not in known and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
+            if call.attr not in known and call.attr not in before and not re.search(rf"[\"']{re.escape(call.attr)}[\"']", text):
                 said = meant["belongs"](call.attr) or meant["hint"](call.attr, known, calls)
                 odd.append((file, node.lineno, f"there is no server.{call.attr}" + (f": {said}" if said else "")))
     # (`item.id == "ruby"`)

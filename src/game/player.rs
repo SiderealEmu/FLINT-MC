@@ -107,6 +107,16 @@ pub struct PlayedOn {
     pub controls: crate::plugin::Controls,
 }
 
+/// Who sees a player all the same that a plugin has hidden.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SeenBy {
+    Nobody,
+    /// Those with a permission.
+    Holders(String),
+    /// These, wherever they are.
+    Only(Vec<uuid::Uuid>),
+}
+
 pub struct Player {
     pub snap: PlayerSnapshot,
     /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
@@ -165,11 +175,11 @@ pub struct Player {
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
     /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
-    pub boots: super::sim::enchant_effects::Boots,
+    pub(crate) boots: super::sim::enchant_effects::Boots,
     /// What the data packs' enchantments on this player are at (sim/enchant_fx.rs).
     pub fx: Option<Box<super::enchant_fx::Worn>>,
     /// The spear's jab and charge (sim/spear.rs).
-    pub spear: super::sim::spear::SpearState,
+    pub(crate) spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
     /// What the client knows of the mount's effects (sim/rider_news.rs).
@@ -234,6 +244,9 @@ pub struct Player {
     pub late_dig: Option<Dig>,
     /// A plugin's block took the last click, which a Java client does not know.
     pub answered: Option<Answered>,
+    /// The tick in which a click of the main hand did something, which ends the press
+    /// (`sim/press.rs`).
+    pub main_did: Option<u64>,
     /// Items whose rest a Java client has yet to be told the end of, and the tick of it.
     pub resting: Vec<(std::borrow::Cow<'static, str>, u64)>,
     pub using: Option<Using>,
@@ -370,7 +383,7 @@ pub struct Player {
     pub(in crate::game) watching: Option<Box<super::sim::watch::Watching>>,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
-    pub hidden: Option<Option<String>>,
+    pub hidden: Option<SeenBy>,
     /// Whose games do not show their body, and nothing else is different (a plugin's doing). Sorted.
     pub out_of_view_of: Vec<uuid::Uuid>,
     /// Who and what takes no notice of them (a plugin's doing).
@@ -807,6 +820,7 @@ impl Player {
             dug: Default::default(),
             late_dig: None,
             answered: None,
+            main_did: None,
             resting: Vec::new(),
             using: None,
             meal: Default::default(),

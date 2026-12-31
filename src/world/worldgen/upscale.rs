@@ -192,7 +192,6 @@ pub fn plan(mode: Mode, cell: i32, out_min: i32, out_size: i32, mut out_step: i3
 #[derive(Debug)]
 pub struct Upscaler {
     mode: [Mode; 3],
-    count: [usize; 3],
     stride_y: usize,
     stride_z: usize,
     stride_x: usize,
@@ -207,7 +206,6 @@ impl Upscaler {
         let count = [mode[0].count() as usize, mode[1].count() as usize, mode[2].count() as usize];
         Self {
             mode,
-            count,
             stride_y: 1,
             stride_z: count[1],
             stride_x: count[2] * count[1],

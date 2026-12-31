@@ -1,8 +1,8 @@
 //! Java block states spelled out as Bedrock names them (`{name, states, version}`), for the
-//! packets that do not take the network id. From `assets/bedrock_states.z`
+//! packets that do not take the network id. From `src/assets/bedrock_states.z`
 //! (tools/gen_bedrock_state_names.py).
 
-use super::{blocks::registry, java_to_bedrock};
+use super::{blocks::registry, bedrock_blocks};
 use crate::nbt::{Compound, Tag};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -73,9 +73,9 @@ fn table() -> &'static (Vec<Block>, HashMap<u32, (u16, u16)>) {
     static T: OnceLock<(Vec<Block>, HashMap<u32, (u16, u16)>)> = OnceLock::new();
     T.get_or_init(|| {
         let mut s = String::new();
-        flate2::read::ZlibDecoder::new(&include_bytes!("../../assets/bedrock_states.z")[..]).read_to_string(&mut s).expect("bedrock_states.z");
+        flate2::read::ZlibDecoder::new(&include_bytes!("../assets/bedrock_states.z")[..]).read_to_string(&mut s).expect("bedrock_states.z");
         let text: &'static str = s.leak();
-        let wanted: HashSet<u32> = java_to_bedrock().iter().copied().collect();
+        let wanted: HashSet<u32> = bedrock_blocks().iter().copied().collect();
         let mut ids = HashMap::with_capacity(wanted.len());
         let mut blocks = Vec::new();
         for line in text.lines() {
@@ -121,7 +121,7 @@ pub fn named(state: u16) -> Option<Compound> {
         r.block_of(state).name.to_string()
     } else {
         let (blocks, ids) = table();
-        let &(b, i) = ids.get(&java_to_bedrock()[state as usize])?;
+        let &(b, i) = ids.get(&bedrock_blocks()[state as usize])?;
         let b = &blocks[b as usize];
         for (p, v) in b.props.iter().zip(b.state(i as usize)) {
             states.insert(p.name, v.clone());
@@ -221,7 +221,7 @@ mod tests {
         let r = registry();
         let unknown = 0xffff_fffe;
         for s in 0..r.vanilla_states {
-            assert!(named(s as u16).is_some() || java_to_bedrock()[s as usize] == unknown, "{}", r.block_of(s as u16).name);
+            assert!(named(s as u16).is_some() || bedrock_blocks()[s as usize] == unknown, "{}", r.block_of(s as u16).name);
         }
         let log = r.state("oak_log", |k| (k == "axis").then_some("x")).unwrap();
         let c = named(log).unwrap();
@@ -241,7 +241,7 @@ mod tests {
         let r = registry();
         let id = |name: &str, props: &[(&str, &str)]| {
             let s = r.block(name).unwrap().default;
-            java_to_bedrock()[props.iter().fold(s, |s, (k, v)| r.with_prop(s, k, v)) as usize]
+            bedrock_blocks()[props.iter().fold(s, |s, (k, v)| r.with_prop(s, k, v)) as usize]
         };
         let is = |name: &str, states: &[(&str, &str)]| closest(&format!("minecraft:{name}"), states);
         let stairs = [("facing", "west"), ("half", "bottom"), ("shape", "straight")];

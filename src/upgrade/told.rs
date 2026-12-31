@@ -102,7 +102,7 @@ impl Told {
         let r = blocks::registry();
         let looks = data::biome_looks::files().iter().enumerate().map(|(i, l)| format!("{}#{}", l.id, data::biome_looks::bedrock_id(i)));
         add("biome", r.biomes.iter().filter(|b| b.1 >= blocks::FIRST_BEDROCK_PACK_BIOME).map(|(n, id)| format!("{n}#{id}")).chain(looks).collect());
-        let hashes = data::java_to_bedrock();
+        let hashes = data::bedrock_blocks();
         add("block", (r.vanilla_states..r.state_count()).map(|s| format!("{}#{:x}", r.block_of(s as u16).name, hashes[s])).collect());
         // Which type each is of; Bedrock's numbers for them go by their order. (Vanilla's three
         // stand in the world's settings, where packs can patch them.)
@@ -116,6 +116,7 @@ impl Told {
         add("dimension_type", heights.filter(|_| start_files::ids("dimension_type").next().is_some()).into_iter().collect());
         if let Some(c) = content::get() {
             add("item", c.items.iter().map(|it| format!("{}#{}", it.id, it.bedrock_id)).collect());
+            add("block look", c.block_looks.iter().flat_map(|l| &l.blocks).map(|(id, says)| format!("{id}#{:x}", hash(says))).collect());
             let shapes = crate::plugin::mobs::shapes_of(c.mobs()).map(|s| (&s.actor, s.rid));
             let actors = c.models.iter().filter(|m| m.leads()).map(|m| (&m.id, m.rid)).chain(shapes).chain(c.paintings().iter().map(|p| (&p.actor, p.rid)));
             add("entity", actors.map(|(id, rid)| format!("{id}#{rid}")).collect());

@@ -813,7 +813,7 @@ impl<'a> Found<'a> {
         if notes.len() > 5 {
             log::warn!("plugins: and {} more like these", notes.len() - 5);
         }
-        let mut drawn = |all: Vec<(String, Node<Option<u16>>)>| all.into_iter().map(|(id, node)| (id, node.map(&mut |n| now[(*n)? as usize]))).collect();
+        let drawn = |all: Vec<(String, Node<Option<u16>>)>| all.into_iter().map(|(id, node)| (id, node.map(&mut |n| now[(*n)? as usize]))).collect();
         (looks.definitions, looks.of_the_games) = (drawn(read_all), drawn(read_own));
         looks.about = SAYS.map(str::to_string).into();
         looks.definitions.values().chain(looks.of_the_games.values()).for_each(|node| node.about(&mut looks.about));

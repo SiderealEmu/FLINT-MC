@@ -29,7 +29,8 @@ export default {
 ```
 
 That is a whole plugin: `/plugins` lists it, and it can do all that others can. Its id is the file's name, so that is
-lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. While you
+lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. Its parts can
+be exported one by one as well: `export const commands = { ... }`, `export function onJoin(player) { ... }`. While you
 work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
 in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
 is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
@@ -146,7 +147,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 | `Option<String>`: `None` | `undefined`, or left out |
 | `Vec<u8>`, `include_bytes!` | a `Uint8Array`, `import ruby from './ruby.png'`, a text, or an object, which becomes JSON |
 | a list of pairs, `&[("a", 1)]` | an object, `{ a: 1 }`, a `Map` or a list of pairs |
-| `Result<T, String>` | the `T`; what cannot be done throws an `Error` that says why |
+| `Result<T, Error>` | the `T`; what cannot be done throws a `ServerError` that says why, with a [`kind`](../guide/events.md#when-a-call-fails): `error.kind === 'not-loaded'`. For somebody who has left, calls that answer nothing else answer `false` and throw nothing |
 | `i64`, `u64` | told to you as a `bigint` (`20n`); you may give a plain number |
 
 - Where a player or an entity is asked for, give the object or its `id`.
@@ -181,6 +182,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   of an item, a title, what a command answers. In a message a click can do something, too: `[yes, ' or ', no]` with
   `{ text: '[yes]', color: 'green', click: '/yes', hover: 'Off we go' }`, or with the game's own `click_event`. A list of plain texts is so many lines.
 - A colour is a name of the chat's or a dye's, `'#ff8800'` or `0xff8800`: `player.fadeScreen('black', 10, 20, 10)`, `{ id: 'leather_boots', color: 'red' }`.
+  In a text `§#ff8800` stands before what has it, and `gradient('Welcome', '#ff0000', '#ffff00')` goes from one to the other.
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
   So can its traits, `{ name: 'bun', texture, lore: 'Still warm', rarity: 'rare' }`, and a recipe can look as in the game's files:
@@ -204,7 +206,7 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawnEntity('zombie', at, { name: '§cBoss', health: 200, scale: 2, baby: false,
   equipment: { hand: 'iron_sword' } })`, or `{ block_state: 'stone' }` for a `block_display`.
 - What a block drops, or a chest holds, can be just named: `drops: 'ruby'`, `drops: ['ruby', { item: 'stick', chance: 0.5 }]`.
-- Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or
+- Where a place is asked for, any place will do: `server.block(player.location)`, `server.block([1, 64, 3])` or
   `[1, 64, 3, 'nether']`, and whoever is there: `server.spawnEntity('minecraft:pig', player)`. Without a `dimension` it is
   the overworld.
 - The places you are told can be asked themselves: `player.location.distance(spawn)` is how many blocks it is to there (`Infinity` in
@@ -283,7 +285,7 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 After a wait the world has moved on: a player may have left, and `server.getPlayer(player.id)` is `undefined` then.
 It finds players by their `uuid` and by their name as well.
 
-`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it. A script can be no more
+`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` or `task.cancel()` ends it. A script can be no more
 than that: `every('10m', () => server.broadcast('Vote for us!'))` is a whole one.
 `setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.
 
@@ -448,6 +450,8 @@ commands: {
   },
 }
 ```
+
+With `args` (below), each part can say what could stand there by itself: `args: { name: { type: 'text', complete: ({ player }) => homesOf(player) } }`.
 
 `reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`
 (a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
@@ -662,7 +666,8 @@ as with any object: after `homes[uuid] = mine`, `mine.cave = player.location` is
 A single thing is kept by its name, `storage.round = (storage.round ?? 0) + 1`, and what is changed in it is kept as in a table:
 `storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. That can stand at the top of the file as well,
 `const wins = (storage.wins ??= {})`. (A script can look at all that it kept there, and set up its database. The file of a plugin that is
-built is read as it is built, where nobody knows yet what was kept: what looks at it belongs in `enable`.) `storage: { wins: {} }`
+built is read as it is built, where nobody knows yet what was kept: what looks at it belongs in `enable`. `db.run` and `db.batch` can stand
+at its top, too: they are done each time it starts.) `storage: { wins: {} }`
 beside the plugin's name says once for all what is there to begin with. There are `storage.get(name, otherwise)`,
 `storage.set(name, value)`, `has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
 together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
@@ -732,7 +737,7 @@ Packages from npm work as long as they need neither Node.js nor a browser.
 ## What it costs
 
 JavaScript is interpreted here, so it is a good deal slower than Rust. On the machine this was
-written on, a call such as `server.getBlock` takes about 10 microseconds and a loop of a million
+written on, a call such as `server.block` takes about 10 microseconds and a loop of a million
 steps some 80 milliseconds. That is plenty for commands, menus, shops, claims and most games. For work on
 every block of a chunk, use the calls that do many at once (`Area`, `server.fillBlocks`, `server.readChunk`), or Rust.
 

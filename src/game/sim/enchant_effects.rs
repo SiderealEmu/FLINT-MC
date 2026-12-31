@@ -30,6 +30,7 @@ fn frost_radius(level: u8) -> i32 {
 
 /// Kinds of damage after which vanilla runs `doPostAttackEffects`. (Thrown balls see to it
 /// themselves: only those that do damage.)
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 fn strikes(kind: DamageKind) -> bool {
     use crate::game::damage::kinds::*;
     matches!(kind, PlayerAttack | MaceSmash | Spear | MobAttack | MobAttackNoAggro | Sting | Arrow | Trident | MobProjectile | Spit | Fireball | WitherSkull | WindCharge)
@@ -42,6 +43,7 @@ fn thorny(m: &Mob) -> impl Iterator<Item = (usize, u8)> + '_ {
 
 /// The same for what flies and is no arrow or trident: nothing else happens between the hurt
 /// and what data packs' enchantments do about it. (Blows see to it themselves.)
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 fn thrown(kind: DamageKind) -> bool {
     use crate::game::damage::kinds::*;
     matches!(kind, MobProjectile | Spit | Fireball | UnattributedFireball | WitherSkull | WindCharge)

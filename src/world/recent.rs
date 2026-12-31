@@ -116,13 +116,11 @@ impl Changes {
         self.watched.get().is_some_and(|w| w[at].load(Ordering::Relaxed) & bit != 0)
     }
 
-    /// `watched_changes` tells of this block from now on.
-    pub fn watch(&self, [x, y, z]: [i32; 3]) {
+    /// `watched_changes` tells of this block from now on. Whether it did not before.
+    pub fn watch(&self, [x, y, z]: [i32; 3]) -> bool {
         let (at, bit) = bit(key(x, y, z));
         let w = &self.watched.get_or_init(|| Box::new([const { AtomicU64::new(0) }; 1024]))[at];
-        if w.load(Ordering::Relaxed) & bit == 0 {
-            w.fetch_or(bit, Ordering::Relaxed);
-        }
+        w.load(Ordering::Relaxed) & bit == 0 && w.fetch_or(bit, Ordering::Relaxed) & bit == 0
     }
 
     /// No block is watched any more.

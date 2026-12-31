@@ -15,7 +15,7 @@ import net.minecraft.world.level.material.Fluids;
 
 /**
  * Dumps per-block-state face and fluid facts used by world generation into
- * assets/block_faces.bin (raw deflate of the table below).
+ * src/assets/block_faces.bin (raw deflate of the table below).
  *
  *   u32 state_count, then per state (little-endian):
  *   u32 faces: bits 0-5 isFaceSturdy FULL, 6-11 CENTER, 12-17 RIGID (Direction order down, up,

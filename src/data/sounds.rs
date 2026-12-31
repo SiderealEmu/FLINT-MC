@@ -1,15 +1,14 @@
 //! Block sound sets (`BlockSoundSet`, data-driven since 26.x): which set each block state uses
-//! comes from the vanilla code (tools/extractor/SoundDump.java -> assets/block_sounds.bin); the
+//! comes from the vanilla code (tools/extractor/SoundDump.java -> src/assets/block_sounds.bin); the
 //! sets themselves (volume, pitch, sound events) from the data pack's `block_sound_set` folder.
 
 use super::reloaded::Reloaded;
 use std::sync::OnceLock;
 
-static RAW: &[u8] = include_bytes!("../../assets/block_sounds.bin");
+static RAW: &[u8] = include_bytes!("../assets/block_sounds.bin");
 
 /// One block sound set. Sound events are Java names without `minecraft:`, "" when absent.
-#[derive(Debug, Default)]
-#[allow(dead_code)] // break, place, hit and fall sounds: for block sounds next
+#[derive(Clone, Debug, Default)]
 pub struct BlockSounds {
     pub name: &'static str,
     pub volume: f32,

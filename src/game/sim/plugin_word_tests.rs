@@ -55,7 +55,7 @@ fn the_games_own_words() {
     ] {
         assert_eq!(fill(&mut s, text, about), says, "{text}");
     }
-    Host::set_time_of_day(&mut *s, 7750);
+    Host::set_time_of_day(&mut *s, Some(7750), None).unwrap();
     assert_eq!(fill(&mut s, "{server.time}", None), "13:45");
     s.console_command("scoreboard objectives add kills dummy", false);
     s.console_command("scoreboard players set Anna kills 7", false);
@@ -77,7 +77,7 @@ fn owners_say_things_about_groups_and_players() {
     let (mut s, [(anna, _ra), (bodo, _rb)]) = world("words_groups", &[]).unwrap();
     s.plugins.enabled = true;
     s.plugins.perms = Permissions::load(s.cmd.admin.dir());
-    let mut perm = |s: &mut Sim, line: &str| s.console_command(&format!("perm {line}"), false).join("\n");
+    let perm = |s: &mut Sim, line: &str| s.console_command(&format!("perm {line}"), false).join("\n");
     assert!(perm(&mut s, "group vip set prefix \"&6[VIP] \"").contains("The prefix of group vip is"));
     perm(&mut s, "group default set prefix &7");
     perm(&mut s, "player Anna group add vip");

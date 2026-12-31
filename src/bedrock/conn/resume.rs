@@ -120,6 +120,10 @@ pub struct Record {
     pictures: String,
     /// A plugin held the player still: the client leaves its walking keys alone until it is told.
     held_still: bool,
+    /// The player was in bed: the game woke it, but the client could not be told any more.
+    abed: bool,
+    /// How big the client knows its player to be, if not as big as any.
+    scale: Option<f32>,
     /// A plugin had the camera.
     in_scene: bool,
     other_angle: bool,
@@ -356,6 +360,7 @@ impl Conn {
         self.radius = rec.radius.clamp(2, (self.cfg.max_view() as i32).max(2));
         self.gamemode = rec.gamemode;
         self.sneaking = rec.sneaking;
+        self.own_scale = rec.scale.unwrap_or(1.0);
         self.loading_screen = rec.loading_screen;
         self.next_stack_id = rec.next_stack_id;
         self.own_body.shown = !rec.own_body_off;
@@ -432,6 +437,7 @@ impl Conn {
         actors.extend(self.steps.left().map(|i| i as i64));
         actors.extend(self.mirror_actors().map(|i| i as i64));
         actors.extend(self.heads.actors());
+        actors.extend(self.menu_cart().map(i64::from));
         if playing {
             actors.extend(self.others.keys().map(|&id| id as i64));
         }
@@ -492,6 +498,8 @@ impl Conn {
             own_hull: if self.own_hull { super::super::hull::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
+            abed: self.abed,
+            scale: (self.own_scale != 1.0).then_some(self.own_scale),
             in_scene: self.in_scene,
             other_angle: self.other_angle,
         }
@@ -605,6 +613,14 @@ impl Conn {
         if rec.playing {
             self.stage = Stage::Playing;
             self.spawn_sent = true;
+            if rec.abed {
+                // (Beside the bed, where the game saved it.)
+                self.sleeping(self.id, None);
+                self.teleport(self.pos);
+            } else {
+                // (Versions up to 0.9.0 left who had slept as small as in bed.)
+                self.own_size(0.6, 1.8);
+            }
         } else {
             // Still loading in: the client's own requests bring the rest, as on a join.
             self.stage = Stage::Spawning;

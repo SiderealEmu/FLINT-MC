@@ -140,7 +140,7 @@ fn taken_apart(said: &str) -> (Vec<Place>, Vec<String>) {
                     return (places, lines);
                 }
             }
-            (Some(BEGINS | NUMBERED | ENDS), None) => {}
+            (Some(NUMBERED | ENDS), None) => {}
             (Some(c), None) => since.push(c),
         }
     }

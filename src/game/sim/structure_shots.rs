@@ -78,7 +78,7 @@ impl Sim {
             // The place in front of that face is the one the shot is in.
             let front = [pos[0] + x as f64 * 0.01, pos[1] + y as f64 * 0.01, pos[2] + z as f64 * 0.01].map(|v| v.floor() as i32);
             let aboard = Aboard { structure: id, at: met.at, face: met.face, far: way * met.t };
-            first = Some(BlockHit { pos, block: [front[0] - x, front[1] - y, front[2] - z], face, inside: false, border: false, aboard: Some(aboard) });
+            first = Some(BlockHit { pos, block: [front[0] - x, front[1] - y, front[2] - z], face, border: false, aboard: Some(aboard) });
         }
         first
     }
@@ -99,7 +99,7 @@ impl Sim {
             distance: on.far,
         };
         let projectile = self.api_mob(m);
-        self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
+        self.plugins.hitting = Some((m.id, m.custom_data.as_deref().cloned().unwrap_or_default()));
         let stops = self.with_plugins(|rt, h| rt.on_structure_shot(h, &projectile, shooter, &hit)).unwrap_or(true);
         self.plugins.hitting = None;
         if !stops {

@@ -43,6 +43,7 @@ use super::hung;
 use super::in_hand;
 use super::liquids;
 use super::mobs::{self, OwnMob};
+use super::item_boards;
 use super::menu_pictures;
 use super::moving;
 use super::models::{self, Model};
@@ -50,7 +51,7 @@ use super::pieces;
 use super::languages::{Line, Names};
 use super::leaves::Leaves;
 use super::plants::Plants;
-use super::item_looks;
+use super::{block_looks, item_looks};
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::arts::{self, Painting};
@@ -59,7 +60,7 @@ use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
 use super::sparks::{self, Kind};
 use super::worn;
-use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree, Vec3};
+use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree};
 use super::fonts;
 use super::whole;
 use super::zip::Zip;
@@ -541,6 +542,7 @@ pub struct Registry {
     /// By id: the `k`th is the `k`th plugin block of the block registry.
     pub blocks: Vec<Block>,
     /// What entities hold to be the looks of blocks on Java (`Block::look_apart`), by name.
+    #[allow(dead_code)] // for tests
     pub looks: Vec<String>,
     /// The tint of the cracks in each block that has such a look (`cracks::tint`), by its place in
     /// `blocks`.
@@ -553,6 +555,8 @@ pub struct Registry {
     pub icons: Vec<Icon>,
     /// For item menus, by id.
     menu_pictures: Vec<menu_pictures::Own>,
+    /// Places for items on drawn screens, by id.
+    item_boards: Vec<item_boards::Own>,
     /// By id.
     pub models: Vec<Model>,
     /// Whether the Java pack draws pictures on the screen (`plugin::pictures`).
@@ -590,6 +594,7 @@ pub struct Registry {
     own_spawns: OnceLock<Option<Vec<spawn::Told>>>,
     /// The items of resource packs of Java's that look like none of the game's.
     pub item_looks: Option<item_looks::Looks>,
+    pub block_looks: Option<block_looks::Looks>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
@@ -1156,6 +1161,8 @@ pub struct Declared {
     pub icons: Vec<(String, CustomIcon)>,
     /// Checked on their own (`plugin::menu_pictures`).
     pub menu_pictures: Vec<(String, super::MenuPicture)>,
+    /// Checked on their own (`plugin::item_boards`).
+    pub item_boards: Vec<(String, super::ItemBoard)>,
     /// Checked on their own (`plugin::recipes`), once the items are known.
     pub recipes: Vec<(String, CustomRecipe)>,
     /// Checked on their own (`plugin::loot`), once the items are known.
@@ -1217,6 +1224,7 @@ pub struct Checked {
     blocks: Vec<(String, CustomBlock)>,
     icons: Vec<(String, CustomIcon)>,
     menu_pictures: Vec<menu_pictures::Own>,
+    item_boards: Vec<item_boards::Own>,
     models: Vec<Model>,
     pictures: bool,
     own_body: bool,
@@ -1554,7 +1562,8 @@ pub fn check(mut declared: Declared) -> Checked {
         m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
     }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, plants, looks_of_players, views, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
+    let item_boards = item_boards::check(declared.item_boards, &mut left_out);
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, item_boards, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, plants, looks_of_players, views, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1631,6 +1640,7 @@ impl Checked {
             && self.blocks.is_empty()
             && self.icons.is_empty()
             && self.menu_pictures.is_empty()
+            && self.item_boards.is_empty()
             && self.models.is_empty()
             && self.sounds.is_empty()
             && self.mobs.is_empty()
@@ -1770,7 +1780,7 @@ pub const FIRST_BLOCK_ID: i32 = 10_000;
 /// The Bedrock item id of the plugin block at `k`. The game finds a block's item by the
 /// block's number, not by its name: every block above 255 has the item `255 - block_id`.
 /// A client that is told of a block and finds no item there leaves while it joins.
-fn block_item_id(k: usize) -> i16 {
+pub fn block_item_id(k: usize) -> i16 {
     (255 - FIRST_BLOCK_ID - k as i32) as i16
 }
 
@@ -1787,7 +1797,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, plants, looks_of_players, views, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, item_boards, mut models, pictures: on_screen, own_body, toasts, leaves, plants, looks_of_players, views, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         let mut extra = extra;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
@@ -2040,12 +2050,13 @@ impl Registry {
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
         let coats = coats::make(&mut extra);
         let fonts = fonts::make(&mut extra, FIRST_ICON..FIRST_ICON + icons.len() as u32, &in_texts, &item_looks::games());
+        let block_looks = block_looks::make(&mut extra, FIRST_BLOCK_ID + blocks.len() as i32);
         let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && views.is_empty() && extra.bedrock.is_empty());
         let item_looks = item_looks::make(&mut extra, &skins, first_bedrock_id as i32 + items.len() as i32, sent);
         if bare && views.is_empty() && item_looks.is_none() && extra.is_empty() {
             return None;
         }
-        let (java, earlier) = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), plants.as_deref(), &translated, &extra.java);
+        let (java, earlier) = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, &item_boards, on_screen, toasts, leaves.as_deref(), plants.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && (super::helmet_view::any(&items) || !views.is_empty());
         let bedrock = bedrock_pack(own_body, leaves.as_deref(), plants.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &views, &translated, &extra.bedrock);
         // The pictures and sounds are in the packs now, and nobody needs them a second time.
@@ -2068,6 +2079,7 @@ impl Registry {
             earlier,
             icons,
             menu_pictures,
+            item_boards,
             models,
             pictures: on_screen,
             own_body,
@@ -2088,6 +2100,7 @@ impl Registry {
             names: translated,
             own_spawns: OnceLock::new(),
             item_looks,
+            block_looks,
             mob_settings: crate::world::dimtype::PerType::new(),
             by_id,
             block_by_id,
@@ -2277,6 +2290,11 @@ impl Registry {
     /// A plugin block by its id (`gems:ruby_block`).
     pub fn block(&self, id: &str) -> Option<&Block> {
         self.block_by_id.get(id).map(|&i| &self.blocks[i])
+    }
+
+    /// The places for items on drawn screens, by id.
+    pub fn item_boards(&self) -> &[item_boards::Own] {
+        &self.item_boards
     }
 
     /// The pictures for item menus, by id.
@@ -2528,6 +2546,7 @@ impl Registry {
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
         self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.fonts == other.fonts && self.mob_changes == other.mob_changes && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
+            && self.block_looks == other.block_looks
     }
 
     /// What is not in the packs: how blocks and items behave.
@@ -2935,7 +2954,7 @@ fn raised_spyglass(zip: &mut Zip) {
         "fallback": { "type": "minecraft:empty" },
     } });
     zip.file("assets/flint/items/spyglass_raised.json", &json(look));
-    zip.file("assets/flint/textures/misc/spyglass_rim.png", include_bytes!("../../assets/looks/spyglass_rim.png"));
+    zip.file("assets/flint/textures/misc/spyglass_rim.png", include_bytes!("../assets/looks/spyglass_rim.png"));
 }
 
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),
@@ -2962,6 +2981,7 @@ fn java_pack(
     paintings: &[Painting],
     particles: &[Arc<Kind>],
     behind_menus: &[menu_pictures::Own],
+    boards: &[item_boards::Own],
     on_screen: bool,
     toasts: bool,
     leaves: Option<&Leaves>,
@@ -3315,6 +3335,10 @@ fn java_pack(
     arts::java_files(paintings, &mut zip);
     sparks::java_files(particles, &mut zip);
     menu_pictures::java_files(behind_menus, &mut zip);
+    // (Plants lie flat in an inventory.)
+    let plants: HashSet<usize> = blocks.iter().filter(|b| matches!(b.shape, blocks::Shape::Plant | blocks::Shape::TallPlant)).map(|b| b.item).collect();
+    let own_items = items.iter().zip(item_art).enumerate().map(|(i, (it, art))| (it.id.as_str(), art.is_none().then(|| !plants.contains(&i))));
+    item_boards::java_files(boards, own_items, &mut zip);
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.
@@ -3685,6 +3709,7 @@ fn bedrock_pack(
 
 #[cfg(test)]
 pub mod tests {
+    use super::super::runtime::bindings::flint::plugin::types::Vec3;
     use super::*;
 
     /// A one-colour square PNG (what a plugin would `include_bytes!`).

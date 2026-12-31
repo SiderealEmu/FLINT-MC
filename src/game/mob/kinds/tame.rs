@@ -202,10 +202,3 @@ pub fn update_anger(m: &mut Mob, cx: &mut Cx, stay_angry_if_target_present: bool
     }
 }
 
-/// `NeutralMob.playerDied`: with forgive_dead_players, a dead player is forgiven.
-pub fn player_died(m: &mut Mob, player: Uuid, forgive: bool) {
-    if forgive && m.angry_at == Some(player) {
-        stop_being_angry(m);
-    }
-}
-

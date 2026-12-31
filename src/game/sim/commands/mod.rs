@@ -81,7 +81,6 @@ pub(in crate::game::sim) use scoreboard::{Objective, Team};
 pub(in crate::game::sim) use score_map::begins_with_sign;
 pub(in crate::game::sim) use scores::{READ_ONLY, valid_criteria};
 pub(super) mod select;
-pub(in crate::game::sim) use select::mob_name;
 pub(in crate::game) use functions::template as macro_template;
 pub(in crate::game) use lootworld::{copy_data, loot_float, loot_int};
 pub(crate) use select::item_name;
@@ -164,7 +163,6 @@ pub struct CmdSettings {
     /// Players may link their Java and Bedrock accounts to have one save (`game/links.rs`).
     pub cross_save: bool,
     pub log_ips: bool,
-    pub accepts_transfers: bool,
     /// Vanilla `pause-when-empty-seconds` (0: never pause).
     pub pause_when_empty_seconds: i32,
     /// Vanilla `max-world-size`: the world border's edges stay this close to 0.
@@ -208,7 +206,6 @@ impl Default for CmdSettings {
             bug_report_link: String::new(),
             cross_save: true,
             log_ips: true,
-            accepts_transfers: false,
             pause_when_empty_seconds: 60,
             max_world_size: border::ABSOLUTE_MAX,
             allow_flight: false,
@@ -229,6 +226,8 @@ pub(super) struct CmdState {
     pub control: Arc<Control>,
     /// The view and simulation distances set since the start, as they were asked for.
     pub distances: Option<[i32; 2]>,
+    /// The view distance of the two, if that was among what was set.
+    pub view_set: Option<i32>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
     /// That command was typed on the console: its feedback goes to the log at once, so that it
@@ -420,6 +419,7 @@ impl CmdState {
             admin,
             control,
             distances: None,
+            view_set: None,
             out: Vec::new(),
             typed: false,
             failed: false,

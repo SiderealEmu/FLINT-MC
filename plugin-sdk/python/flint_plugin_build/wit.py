@@ -59,6 +59,12 @@ class Function:
     doc: list[str]
     params: list[Member]
     result: Type | None
+    was: list[str] = field(default_factory=list)  # what it was called before
+
+    @property
+    def fails(self) -> bool:
+        """Whether it can fail with an error of the API's own, which says of what kind it is."""
+        return self.result is not None and self.result.kind == "result" and self.result.of[1] == Type("named", "error")
 
 
 class Api:
@@ -145,7 +151,9 @@ class _Reader:
             self.expect(":")
             params.append(Member(param, [], self.type()))
             self.given(",")
-        return Function(name, doc, params, self.type() if self.given("->") else None)
+        # (What it was called before is no part of what is said about it.)
+        was = [line.removeprefix("@was: ") for line in doc if line.startswith("@was: ")]
+        return Function(name, [line for line in doc if not line.startswith("@was: ")], params, self.type() if self.given("->") else None, was)
 
     def members(self, kind: str) -> list[Member]:
         """What stands between `{` and `}`, one after another."""

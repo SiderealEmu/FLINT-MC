@@ -7,7 +7,7 @@
 //! empty, so that nobody waits for it for good, and never saved, so that it is made after all
 //! once the plugin can.
 
-use super::aquifer::{AIR, SOLID};
+use super::aquifer::AIR;
 use super::biome::{BiomeId, NoiseBiomes, Source};
 use super::df::Loader;
 use super::layers::Layers;

@@ -7,6 +7,7 @@ use crate::game::mob::decor::display::ITEM_CONTEXTS;
 use crate::plugin::in_hand::{Mat, apply, turn};
 use crate::plugin::models::{Face, FaceTex};
 use crate::plugin::trims::MATERIALS;
+use crate::plugin::{java_pack, moving};
 use crate::plugin::whole::{Seen, drawn, lies};
 use crate::skin::image::Image;
 use serde_json::{Map, Value as Json, json};
@@ -18,6 +19,8 @@ const MOST_BOXES: usize = 1024;
 /// How wide one of a model's pictures is on Bedrock at most, and how high all of them are.
 const WIDEST: u32 = 256;
 const HIGHEST: u32 = 4096;
+/// The largest side of a block's picture.
+const LARGEST_TILE: u32 = 512;
 /// How many models a model may be made from, one from the other.
 const DEEPEST: usize = 32;
 
@@ -128,6 +131,32 @@ impl<'a> Files<'a> {
         Some(image)
     }
 
+    /// A picture as a block of Bedrock's gets it (`moving::Tiles::add`): square, in this colour, and with all that it moves
+    /// through if the packs say how.
+    pub fn tile(&self, id: &str, colour: Option<[u8; 3]>) -> Option<Vec<u8>> {
+        let dyed = |image: Image| match colour {
+            Some(colour) => tinted(image, colour),
+            None => image,
+        };
+        let moving = || {
+            let path = Self::path("textures", id, ".png")?;
+            let about = serde_json::from_slice(self.packs.get(&format!("{path}.mcmeta"))?).ok()?;
+            let how = java_pack::moves(&about).filter(|how| moving::problem(Some(how)).is_none())?;
+            let column = dyed(Image::decode_png_within(self.packs.get(&path)?, moving::MAX_HEIGHT).ok()?);
+            moving::with_column(&column.encode_png(), &how)?.ok()
+        };
+        moving().or_else(|| {
+            let image = dyed(self.picture(id)?);
+            let side = image.w.max(image.h).min(LARGEST_TILE);
+            if (image.w, image.h) == (side, side) {
+                return Some(image.encode_png());
+            }
+            let mut out = Image::new(side, side);
+            out.blit(&image, [0, 0, image.w, image.h], [0, 0, side, side], false);
+            Some(out.encode_png())
+        })
+    }
+
     fn by_other_name(&self, id: &str) -> Option<Image> {
         if let Some(file) = self.renamed.get(id) {
             return self.file(file);
@@ -208,13 +237,13 @@ impl Lies {
 }
 
 /// One box, in sixteenths of a block.
-#[derive(Clone, Debug)]
-struct Part {
-    from: [f32; 3],
-    to: [f32; 3],
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub from: [f32; 3],
+    pub to: [f32; 3],
     /// How far it is turned round each axis (first round x, then y, then z), and round which point.
-    turned: Option<([f32; 3], [f32; 3])>,
-    faces: Vec<(Face, FaceTex)>,
+    pub turned: Option<([f32; 3], [f32; 3])>,
+    pub faces: Vec<(Face, FaceTex)>,
 }
 
 #[derive(Clone, Debug)]
@@ -246,8 +275,84 @@ struct Whole {
     elements: Option<Json>,
     display: Map<String, Json>,
     light: Option<String>,
+    /// Whether its corners are darker where blocks meet, if it says.
+    corners: Option<bool>,
     flat: bool,
     handheld: bool,
+}
+
+impl Whole {
+    /// The picture behind a name of its own (`#side`), or of this name.
+    fn picture(&self, key: &str) -> Option<String> {
+        let mut key = key;
+        for _ in 0..DEEPEST {
+            match key.strip_prefix('#') {
+                Some(other) => key = self.textures.get(other)?,
+                None => return Some(full(key)),
+            }
+        }
+        None
+    }
+
+    /// The faces of one of its boxes that have a picture: that, the colour it is taken times (`tintindex`), which part of it,
+    /// and how far that is turned.
+    fn faces<'a>(&'a self, element: &'a Json, from: [f32; 3], to: [f32; 3]) -> impl Iterator<Item = (Face, String, Option<i64>, [f32; 4], u16)> + 'a {
+        element["faces"].as_object().into_iter().flatten().filter_map(move |(side, f)| {
+            let (face, said) = (Face::named(side)?, f["texture"].as_str()?);
+            // (A key may be written without its `#`.)
+            let of = self.picture(said).filter(|_| said.starts_with('#')).or_else(|| self.picture(&format!("#{said}"))).or_else(|| self.picture(said))?;
+            let given = f["uv"].as_array().filter(|a| a.len() == 4).map(|a| [0, 1, 2, 3].map(|i| a[i].as_f64().unwrap_or(0.0) as f32));
+            let uv = given.unwrap_or_else(|| face.default_uv(from, to)).map(|v| v.clamp(0.0, 16.0));
+            let rotation = (f["rotation"].as_i64().unwrap_or(0).rem_euclid(360) / 90 * 90) as u16;
+            Some((face, of, f["tintindex"].as_i64(), uv, rotation))
+        })
+    }
+}
+
+/// A block's model: its boxes, and what is on them by name.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Boxes {
+    pub parts: Vec<Part>,
+    /// The pictures its faces name, each with the colour it is taken times (`tintindex`).
+    pub pictures: Vec<(String, Option<i64>)>,
+    /// That of the bits that fly when it breaks.
+    pub bits: Option<String>,
+    /// Darker in its corners where blocks meet.
+    pub corners: bool,
+}
+
+impl Boxes {
+    /// The model `id` of a block.
+    pub fn read(id: &str, files: &Files) -> Result<Boxes, String> {
+        let w = whole(id, files)?;
+        let elements = w.elements.as_ref().and_then(Json::as_array).map_or(&[][..], Vec::as_slice);
+        if elements.len() > MOST_BOXES {
+            return Err(format!("its model \"{id}\" has more than {MOST_BOXES} boxes"));
+        }
+        let mut out = Boxes { bits: w.picture("#particle"), corners: w.corners.unwrap_or(true), ..Boxes::default() };
+        for e in elements {
+            let (Some(from), Some(to)) = (three(&e["from"]), three(&e["to"])) else { continue };
+            let mut faces = Vec::new();
+            // (In one order, so that two that say the same are the same.)
+            let mut said: Vec<_> = w.faces(e, from, to).collect();
+            said.sort_by_key(|f| f.0 as u8);
+            for (face, of, tint, uv, rotation) in said {
+                let one = (of, tint.filter(|t| *t >= 0));
+                let key = out.pictures.iter().position(|p| *p == one).unwrap_or_else(|| {
+                    out.pictures.push(one);
+                    out.pictures.len() - 1
+                });
+                faces.push((face, FaceTex { key, uv, rotation }));
+            }
+            out.parts.push(Part { from, to, turned: None, faces }.turned(&e["rotation"]));
+        }
+        Ok(out)
+    }
+
+    /// Whether both are drawn alike. (Of the game's own not all is known of the bits.)
+    pub fn is_like(&self, o: &Boxes) -> bool {
+        self.parts == o.parts && self.pictures == o.pictures && self.corners == o.corners && (self.bits == o.bits || self.bits.is_none() || o.bits.is_none())
+    }
 }
 
 /// The game's own tools, which are held as such.
@@ -310,6 +415,8 @@ fn known(id: &str, files: &Files) -> Option<Json> {
                 ["down", "up", "north", "south", "west", "east"].map(|f| (f.to_string(), json!({ "texture": format!("#{f}") }))).into_iter().collect();
             json!({ "parent": "block/block", "elements": [{ "from": [0, 0, 0], "to": [16, 16, 16], "faces": faces }] })
         }
+        // (Nearly the next ones: with some of the pictures turned or mirrored.)
+        "block/cube_mirrored_all" | "block/cube_column_horizontal" if let Some(model) = read(name) => model,
         "block/cube_all" | "block/cube_mirrored_all" => sides("#all", "#all", "#all", "#all", "#all", "#all"),
         "block/cube_column" | "block/cube_column_horizontal" => sides("#end", "#end", "#side", "#side", "#side", "#side"),
         "block/cube_bottom_top" => sides("#bottom", "#top", "#side", "#side", "#side", "#side"),
@@ -361,6 +468,7 @@ fn whole(id: &str, files: &Files) -> Result<Whole, String> {
             out.display.entry(place.clone()).or_insert_with(|| how.clone());
         }
         out.light = out.light.or_else(|| model["gui_light"].as_str().map(str::to_string));
+        out.corners = out.corners.or_else(|| model["ambientocclusion"].as_bool());
         match model["parent"].as_str() {
             Some(parent) => id = full(parent),
             None => return Ok(out),
@@ -397,16 +505,6 @@ impl Shape {
             });
         }
         let w = whole(id, files)?;
-        let name = |key: &str| {
-            let mut key = key;
-            for _ in 0..DEEPEST {
-                match key.strip_prefix('#') {
-                    Some(other) => key = w.textures.get(other)?,
-                    None => return Some(full(key)),
-                }
-            }
-            None
-        };
         let tint = |index: i64| usize::try_from(index).ok().and_then(|i| tints.get(i)).copied().filter(|t| *t != [255; 3]);
         let display: BTreeMap<String, Lies> = w.display.iter().map(|(place, how)| (place.clone(), Lies::read(how))).collect();
         let front = w.light.as_deref() == Some("front");
@@ -420,7 +518,8 @@ impl Shape {
             for i in 0.. {
                 let key = format!("layer{i}");
                 let Some(said) = w.textures.get(&key) else { break };
-                let picture = name(said)
+                let picture = w
+                    .picture(said)
                     .and_then(|name| files.picture(&name))
                     .ok_or_else(|| format!("there is no picture \"{said}\", which its model \"{id}\" names"))?;
                 layers.push(match tint(i) {
@@ -440,12 +539,8 @@ impl Shape {
         for e in elements {
             let (Some(from), Some(to)) = (three(&e["from"]), three(&e["to"])) else { continue };
             let mut faces = Vec::new();
-            for (side, f) in e["faces"].as_object().into_iter().flatten() {
-                let (Some(face), Some(said)) = (Face::named(side), f["texture"].as_str()) else { continue };
-                // (A key may be written without its `#`.)
-                let of = name(said).filter(|_| said.starts_with('#')).or_else(|| name(&format!("#{said}"))).or_else(|| name(said));
-                let Some(of) = of else { continue };
-                let colour = f["tintindex"].as_i64().and_then(tint);
+            for (face, of, index, uv, rotation) in w.faces(e, from, to) {
+                let colour = index.and_then(tint);
                 let key = match seen.iter().position(|s| s.0 == of && s.1 == colour) {
                     Some(k) => k,
                     None => {
@@ -458,9 +553,6 @@ impl Shape {
                         seen.len() - 1
                     }
                 };
-                let given = f["uv"].as_array().filter(|a| a.len() == 4).map(|a| [0, 1, 2, 3].map(|i| a[i].as_f64().unwrap_or(0.0) as f32));
-                let uv = given.unwrap_or_else(|| face.default_uv(from, to)).map(|v| v.clamp(0.0, 16.0));
-                let rotation = (f["rotation"].as_i64().unwrap_or(0).rem_euclid(360) / 90 * 90) as u16;
                 faces.push((face, FaceTex { key, uv, rotation }));
             }
             parts.push(Part { from, to, turned: None, faces }.turned(&e["rotation"]));

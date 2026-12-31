@@ -87,9 +87,29 @@ final class Memory {
     }
 
     static ServerError error(int at, long mark) {
-        String why = string(at);
+        ErrorKind kind = ErrorKind.ALL[u8(at)];
+        String why = string(at + 4);
         release(mark);
-        return new ServerError(why);
+        return new ServerError(kind, why);
+    }
+
+    /** False if the call was for somebody who is not there. Everything else is thrown. */
+    static boolean gone(int at, long mark) {
+        ServerError error = error(at, mark);
+        if (error.kind() != ErrorKind.GONE) throw error;
+        return false;
+    }
+
+    static int[] ids(HasId... of) {
+        return of == null ? null : ids(java.util.Arrays.asList(of));
+    }
+
+    static int[] ids(java.util.Collection<? extends HasId> of) {
+        if (of == null) return null;
+        int[] out = new int[of.size()];
+        int i = 0;
+        for (HasId one : of) out[i++] = one.id();
+        return out;
     }
 
     /** A value that has to be there. */

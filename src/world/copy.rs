@@ -4,7 +4,7 @@
 use super::dim::Dim;
 use super::datafix;
 use super::region::RegionStore;
-use crate::nbt::{self, Compound, Tag};
+use crate::nbt::{self, Tag};
 use std::collections::HashSet;
 use std::io;
 use std::path::Path;
@@ -106,6 +106,7 @@ fn splitmix(n: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nbt::Compound;
 
     #[test]
     fn copied_entities_are_others() {

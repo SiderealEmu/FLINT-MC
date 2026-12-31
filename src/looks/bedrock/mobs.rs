@@ -10,14 +10,14 @@ use super::{Files, Sources, plain, text};
 use serde_json::{Value, json};
 
 const ILLUSIONER: [(&str, &str); 2] = [
-    ("animations/flint_illusioner.json", include_str!("../../../assets/looks/java_on_bedrock/animations/flint_illusioner.json")),
-    ("animation_controllers/flint_illusioner.json", include_str!("../../../assets/looks/java_on_bedrock/animation_controllers/flint_illusioner.json")),
+    ("animations/flint_illusioner.json", include_str!("../../assets/looks/java_on_bedrock/animations/flint_illusioner.json")),
+    ("animation_controllers/flint_illusioner.json", include_str!("../../assets/looks/java_on_bedrock/animation_controllers/flint_illusioner.json")),
 ];
 const STAND: [(&str, &str); 2] = [
-    ("animations/flint_stand.json", include_str!("../../../assets/looks/java_on_bedrock/animations/flint_stand.json")),
-    ("render_controllers/flint_stand.json", include_str!("../../../assets/looks/java_on_bedrock/render_controllers/flint_stand.json")),
+    ("animations/flint_stand.json", include_str!("../../assets/looks/java_on_bedrock/animations/flint_stand.json")),
+    ("render_controllers/flint_stand.json", include_str!("../../assets/looks/java_on_bedrock/render_controllers/flint_stand.json")),
 ];
-const RENDER: &str = include_str!("../../../assets/looks/java_on_bedrock/render_controllers/flint_mobs.json");
+const RENDER: &str = include_str!("../../assets/looks/java_on_bedrock/render_controllers/flint_mobs.json");
 
 /// The controllers of `flint_mobs.json` alone, so that a part that is left out names nothing.
 fn render(name: &str) -> Result<(String, Vec<u8>), String> {

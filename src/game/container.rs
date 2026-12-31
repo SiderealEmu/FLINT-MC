@@ -365,7 +365,7 @@ pub fn settle_items(ty: &'static str, c: &mut Compound) {
     if ty == "beacon" {
         c.remove("Levels"); // counted, never read
         // Only what a beacon can give is kept (`BeaconBlockEntity.loadEffect`).
-        if let Some(mut m) = Machine::load(ty, c) {
+        if let Some(m) = Machine::load(ty, c) {
             m.save(c);
         }
     }

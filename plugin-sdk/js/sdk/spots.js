@@ -68,6 +68,6 @@ export function spotsWith(asPlace, dimensionId) {
 /** What others call them, for who reads a plugin's code. */
 export const otherwise = {
   add: 'offset(0, 1, 0)', plus: 'offset(0, 1, 0)', subtract: 'offset(0, -1, 0)', translate: 'offset(0, 1, 0)', relative: 'offset(0, 1, 0)', above: "next('up')", below: "next('down')",
-  up: "next('up')", down: "next('down')", north: "next('north')", south: "next('south')", east: "next('east')", west: "next('west')", distanceto: 'distance(to)', distancesquared: 'distance(to)',
+  up: "next('up')", down: "next('down')", north: "next('north')", south: "next('south')", east: "next('east')", west: "next('west')", distanceto: 'distance(there)', distancesquared: 'distance(there)',
   getblock: 'block()', toblock: 'block()', toblocklocation: 'block()', blockpos: 'block()', floor: 'block()', getdirection: 'direction()', lookat: 'facing(to)', tocenterlocation: 'center()', middle: 'center()',
 }

@@ -29,7 +29,7 @@ const WIDE_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.custom"}}"
 const SLIM_PATCH: &str = r#"{"geometry":{"default":"geometry.humanoid.customSlim"}}"#;
 /// The standard player models (wide and slim arms) and the cape, for skins that come without
 /// a model of their own: Java skins and the built-in one.
-const PLAYER_GEOMETRY: &str = include_str!("../../assets/bedrock_player_geometry.json");
+const PLAYER_GEOMETRY: &str = include_str!("../assets/bedrock_player_geometry.json");
 /// Animation type 1: the face (blinking eyes) of a character creator skin.
 const ANIMATION_FACE: u32 = 1;
 

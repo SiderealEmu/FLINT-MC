@@ -7,6 +7,7 @@ item. It is an original drawing, not Mojang's flint texture.
 |---|---|
 | [`flint-logo.svg`](flint-logo.svg) / [`.png`](flint-logo.png) | Mark and wordmark, for light backgrounds |
 | [`flint-logo-dark.svg`](flint-logo-dark.svg) / [`.png`](flint-logo-dark.png) | Mark and wordmark, for dark backgrounds |
+| [`flint-logo-animated.svg`](flint-logo-animated.svg) / [`flint-logo-animated-dark.svg`](flint-logo-animated-dark.svg) | The logo with blinking sparks, as on [flintmc.app](https://flintmc.app), for light and dark backgrounds. The sparks stay still for people who have reduced motion turned on |
 | [`flint-mark.svg`](flint-mark.svg) / [`flint-mark-512.png`](flint-mark-512.png) | The flint alone on its 16 × 16 grid, for light backgrounds |
 | [`flint-mark-dark.svg`](flint-mark-dark.svg) | The flint alone with a one-pixel halo, for dark backgrounds |
 | [`flint-icon.svg`](flint-icon.svg) / [`flint-icon-512.png`](flint-icon-512.png) | The flint on a light rounded tile: avatars, app and favicon use |
@@ -23,6 +24,7 @@ pixel stays sharp.
 |---|---|
 | Flint, light to dark | `#B3B8BE` `#80858C` `#575B61` `#3F4247` `#303237` `#25262A` `#1A1B1D` |
 | Outline | `#0C0D0E` |
+| Sparks of the animated logo | `#F0420B`, and one in the outline's colour (`#B3B8BE` on dark backgrounds) |
 | Halo on dark backgrounds | `#3A3F47` |
 | Wordmark on light backgrounds | `#1C2128` |
 | Wordmark on dark backgrounds | `#F1F3F6` |

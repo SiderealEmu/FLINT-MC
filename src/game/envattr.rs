@@ -58,7 +58,6 @@ macro_rules! attributes {
     ($($id:ident $name:literal $kind:ident $range:expr, $default:expr;)*) => {
         #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
         enum Place { $($id),* }
-        #[allow(dead_code)] // some only mean something to clients
         impl Attr { $(pub const $id: Attr = Attr(Place::$id as u8);)* }
         pub const ATTRIBUTES: &[Def] = &[$(Def { name: $name, kind: Kind::$kind, range: $range, positional: !matches!(Place::$id, Place::SKY_LIGHT_LEVEL | Place::FAST_LAVA), default: || $default }),*];
     };
@@ -762,16 +761,15 @@ pub struct Now {
 
 impl Now {
     pub fn of(dim: Dim, time: &Time) -> Now {
-        let c = &time.clocks;
-        // (Where it only rains here and there, the place would have to be known.)
-        let weather = dim.has_weather() && time.skies.of(dim).is_none();
-        Now {
-            dim,
-            clocks: [c[0].total, c[1].total],
-            more: (c.len() > 2).then(|| c[2..].iter().map(|c| c.total).collect()),
-            rain: if weather { time.rain_level() } else { 0.0 },
-            thunder: if weather { time.thunder_level() } else { 0.0 },
-        }
+        let clock = |i: usize| time.clock_in(dim, i).total;
+        let (rain, thunder) = match time.skies.everywhere(dim) {
+            _ if !dim.has_weather() => (0.0, 0.0),
+            Some((rain, thunder)) => (rain, rain * thunder),
+            None if time.skies.of(dim).is_none() => (time.rain_level(), time.thunder_level()),
+            // (Where it only rains here and there, the place would have to be known.)
+            None => (0.0, 0.0),
+        };
+        Now { dim, clocks: [clock(0), clock(1)], more: (time.clocks.len() > 2).then(|| (2..time.clocks.len()).map(clock).collect()), rain, thunder }
     }
 
     /// A fair day, `day_time` ticks into the world.

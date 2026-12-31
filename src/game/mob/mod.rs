@@ -11,6 +11,7 @@ pub mod at_rest;
 pub mod attrs;
 pub mod blocks;
 pub mod body;
+mod boxes;
 pub mod brain;
 pub mod combat;
 pub mod consume;

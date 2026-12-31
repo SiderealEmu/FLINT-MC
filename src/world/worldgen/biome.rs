@@ -326,7 +326,7 @@ impl RTree {
 pub fn preset(name: &str) -> Option<Arc<RTree>> {
     static PRESETS: OnceLock<HashMap<String, Arc<RTree>>> = OnceLock::new();
     let p = PRESETS.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../../assets/biome_params.bin");
+        static RAW: &[u8] = include_bytes!("../../assets/biome_params.bin");
         let mut data = Vec::new();
         flate2::read::ZlibDecoder::new(RAW).read_to_end(&mut data).unwrap();
         let mut i = 0usize;
@@ -886,7 +886,6 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
 #[derive(Clone, Debug, Default)]
 pub struct BiomeData {
     pub temperature: f32,
-    pub downfall: f32,
     pub precipitation: bool,
     pub frozen: bool,
     pub carvers: Vec<String>,
@@ -924,7 +923,6 @@ impl BiomeData {
     pub fn climate_of(j: &serde_json::Value) -> BiomeData {
         BiomeData {
             temperature: j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
-            downfall: j.get("downfall").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
             precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
             frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
             ..Default::default()
@@ -1090,7 +1088,6 @@ pub fn cold_enough_now(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> bo
     temperature_in(climate_now(b), x, y, z, sea_level) < 0.15
 }
 
-#[allow(dead_code)]
 fn _unused(_: &Sampler) {}
 
 #[cfg(test)]

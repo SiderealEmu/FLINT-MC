@@ -15,11 +15,12 @@ export { job } from './jobs.js'
 export { Dice, Noise } from './land.js'
 export { tcp } from './lines.js'
 export { openMenu } from './menus.js'
-export { server } from './server.js'
+export { server, ServerError } from './server.js'
 export { settings } from './settings.js'
 export { after, cancel, every, sleep } from './time.js'
 export { text, utf8 } from './text.js'
 export { fillIn } from './words.js'
+export { gradient } from './parts.js'
 export const apiVersion = version
 
 /** Nothing but its argument: it is there for editors, which then know what belongs in it. */
@@ -80,8 +81,12 @@ const early = {
 export function askedInVain() {
   for (const [name, error] of asked) if (!begun.has(name)) throw error
 }
+// `db.run('CREATE TABLE ...')` at the top of such a plugin: done as it is enabled, each time.
+const statements = []
+const change = run => (canKeep() ? run() : void statements.push(run))
 /** The plugin runs in a server now. */
 export function nowKept() {
+  for (const run of statements.splice(0)) run()
   const isObject = value => value !== null && typeof value === 'object'
   for (const [name, given] of begun) {
     const now = (asked.has(name) || looked.has(name)) && kept.known(name) ? store.get(name) : undefined
@@ -143,9 +148,12 @@ export const db = {
   /** The first row, or `undefined`. */
   get: (sql, ...values) => db.all(sql, ...values)[0],
   /** Changes something; returns how many rows. */
-  run: (sql, ...values) => Number(server.dbExecute(sql, placed(sql, values))),
+  run(sql, ...values) {
+    const given = placed(sql, values)
+    return change(() => Number(server.dbExecute(sql, given)))
+  },
   /** Several statements at once, such as those that make the tables. */
-  batch: sql => server.dbBatch(sql),
+  batch: sql => change(() => server.dbBatch(sql)),
 }
 Object.assign(things, { storage, db })
 

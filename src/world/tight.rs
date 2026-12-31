@@ -8,7 +8,7 @@
 //! systems", 2013). Light is told the same way, level by level.
 //!
 //! How likely everything is was learnt from natural land once and for all (`learn`, below) and lies
-//! in the program (`assets/likely.bin`). So nothing has to be learnt anew for each chunk, and
+//! in the program (`src/assets/likely.bin`). So nothing has to be learnt anew for each chunk, and
 //! nothing written down with it. Four blocks at once and no learning also make it four times as fast
 //! as it was with either: 0.3 ms a chunk, in half the room deflate needs. What people built is less
 //! likely and takes more, but never more than by LZ4. The rest of a chunk goes through deflate.
@@ -48,7 +48,7 @@ struct Share {
     parts: u16,
 }
 
-/// What `assets/likely.bin` says: for each situation where each of the sixteen begins (the first at 0), for each
+/// What `src/assets/likely.bin` says: for each situation where each of the sixteen begins (the first at 0), for each
 /// question how many parts are a yes. Two bytes each, the lower one first. The test `learn` makes it.
 struct Likely {
     shares: [[Share; 16]; SITUATIONS],
@@ -58,7 +58,7 @@ struct Likely {
 }
 
 static LIKELY: Likely = {
-    let file = include_bytes!("../../assets/likely.bin");
+    let file = include_bytes!("../assets/likely.bin");
     assert!(file.len() == (SITUATIONS * 16 + QUESTIONS) * 2, "it was learnt for other situations");
     let mut all = Likely { shares: [[Share { start: 0, parts: 0 }; 16]; SITUATIONS], most: [0; SITUATIONS], yes: [0; QUESTIONS] };
     let mut i = file.len() / 2;
@@ -846,7 +846,7 @@ mod tests {
     }
 
     impl Learner {
-        /// `assets/likely.bin`: everything has a chance, however small.
+        /// `src/assets/likely.bin`: everything has a chance, however small.
         fn file(&self) -> Vec<u8> {
             let mut file = Vec::new();
             for ones in &self.ones {
@@ -882,7 +882,7 @@ mod tests {
         view(dim, seed, radius).into_values().map(settled).collect()
     }
 
-    /// Learns from land what is how likely and writes `assets/likely.bin`:
+    /// Learns from land what is how likely and writes `src/assets/likely.bin`:
     /// `cargo test --release world::tight::tests::learn -- --ignored --nocapture`.
     /// (Whoever changes a situation or a question above has to run it again.)
     #[test]
@@ -895,7 +895,7 @@ mod tests {
                 split(&raw(&c), c.sections.len(), &mut l, &mut tools(), &mut Vec::new());
             }
         }
-        let to = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/likely.bin");
+        let to = concat!(env!("CARGO_MANIFEST_DIR"), "/src/assets/likely.bin");
         std::fs::write(to, l.file()).unwrap();
         eprintln!("written: {to}");
     }

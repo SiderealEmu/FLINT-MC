@@ -334,6 +334,12 @@ impl<T: Copy + PartialEq> Layers<T> {
         }
     }
 
+    /// The section with that number as an array, which it is made if it isn't one.
+    pub fn array_of(&mut self, section: usize) -> &mut [T; PART] {
+        self.layer(section * 16);
+        self.plain(section).unwrap()
+    }
+
     /// One layer, if its section is an array.
     #[inline]
     pub fn plain_layer(&self, layer: usize) -> Option<&[T; 256]> {

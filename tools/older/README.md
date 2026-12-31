@@ -1,14 +1,14 @@
 # Tools for older Java versions
 
 How players on older versions join is in [older-java.md](../../docs/older-java.md), and the code
-in `src/java/older/`. What each version numbers and names in its own way is in `assets/older.z`,
+in `src/java/older/`. What each version numbers and names in its own way is in `src/assets/older.z`,
 which `gen.py` makes from what vanilla says of itself. Mojang's files stay outside the
 repository.
 
 ```sh
 python3 tools/older/fetch.py /tmp/v                 # jars and names of all versions, 1.5 GB
 for v in 1.20.1 ... 26.4.1; do TOOLS=/tmp/t bash tools/older/prepare.sh /tmp/v $v; done
-python3 tools/older/gen.py /tmp/v                   # writes assets/older.z
+python3 tools/older/gen.py /tmp/v                   # writes src/assets/older.z
 ```
 
 `gen.py` prints what a version has nothing for. What stands in for a block, an item, a mob or a

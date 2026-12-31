@@ -59,8 +59,16 @@ pub struct Noted {
 
 pub struct Follow {
     kinds: Arc<Kinds>,
-    noted: Mutex<Noted>,
+    noted: Mutex<Notes>,
     some: AtomicBool,
+}
+
+/// The same while it is noted.
+#[derive(Default)]
+struct Notes {
+    /// Each with the area it was changed by (`World::area`): they have their turns side by side.
+    places: Vec<(u16, [i32; 3])>,
+    chunks: Vec<(i32, i32)>,
 }
 
 impl Default for Follow {
@@ -92,11 +100,11 @@ impl Follow {
         self.kinds.states[state as usize >> 6].load(Ordering::Relaxed) >> (state & 63) & 1 != 0
     }
 
-    /// A block has become another one.
+    /// A block has become another one, in the turn of an area (or of none: 0).
     #[inline]
-    pub(super) fn changed(&self, place: [i32; 3], prev: u16, state: u16) {
+    pub(super) fn changed(&self, area: impl FnOnce() -> usize, place: [i32; 3], prev: u16, state: u16) {
         if self.any() && (self.has(prev) || self.has(state)) {
-            self.noted.lock().places.push(place);
+            self.noted.lock().places.push((area() as u16, place));
             self.some.store(true, Ordering::Release);
         }
     }
@@ -113,10 +121,15 @@ impl Follow {
         self.some.load(Ordering::Acquire)
     }
 
+    /// What was noted since the last time. It does not tell which areas had their turns on other
+    /// cores: what each of them did is in its order, one area after the other.
     pub fn take(&self) -> Noted {
         let mut noted = self.noted.lock();
         self.some.store(false, Ordering::Release);
-        std::mem::take(&mut noted)
+        let Notes { mut places, chunks } = std::mem::take(&mut *noted);
+        drop(noted);
+        places.sort_by_key(|p| p.0);
+        Noted { places: places.into_iter().map(|p| p.1).collect(), chunks }
     }
 }
 
@@ -149,21 +162,27 @@ mod tests {
     fn a_world_notes_only_what_is_followed() {
         let f = Follow::default();
         let beside = f.beside();
-        f.changed([1, 2, 3], 7, 9);
+        f.changed(|| 0, [1, 2, 3], 7, 9);
         assert!(!f.some());
         let mut states = States::default();
         [9, 64, 65_000].into_iter().for_each(|s| states.add(s));
         f.follow(&states);
-        f.changed([1, 2, 3], 7, 8);
+        f.changed(|| 0, [1, 2, 3], 7, 8);
         assert!(!f.some());
-        f.changed([1, 2, 3], 7, 9);
-        f.changed([1, 2, 4], 64, 0);
-        beside.changed([5, 5, 5], 65_000, 0);
+        f.changed(|| 0, [1, 2, 3], 7, 9);
+        f.changed(|| 0, [1, 2, 4], 64, 0);
+        beside.changed(|| 0, [5, 5, 5], 65_000, 0);
         assert_eq!(f.take().places, [[1, 2, 3], [1, 2, 4]]);
         assert!(!f.some() && beside.some());
         f.follow(&States::default());
-        beside.changed([5, 5, 6], 65_000, 0);
+        beside.changed(|| 0, [5, 5, 6], 65_000, 0);
         assert_eq!(beside.take().places, [[5, 5, 5]]);
+        // Areas side by side: whoever was quicker, it comes out the same.
+        f.follow(&states);
+        for order in [[(2, 7), (1, 8), (2, 5), (0, 9), (1, 6)], [(0, 9), (1, 8), (1, 6), (2, 7), (2, 5)]] {
+            order.into_iter().for_each(|(area, x)| f.changed(|| area, [x, 0, 0], 0, 9));
+            assert_eq!(f.take().places.iter().map(|p| p[0]).collect::<Vec<_>>(), [9, 8, 6, 7, 5]);
+        }
         let mut less = States::default();
         less.add(64);
         let left = states.without(&less);

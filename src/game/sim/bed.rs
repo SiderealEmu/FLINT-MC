@@ -706,7 +706,9 @@ impl Sim {
     pub(super) fn sleeper_read(&mut self, id: i32) {
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
         let Some(bed) = mob::sleep::bed(m) else { return };
-        if let Some(h) = mob::sleep::sleep_height(&mob::view::Region::new(&self.world), bed) {
+        let view = mob::view::Region::new(&self.world);
+        if let Some(h) = mob::sleep::sleep_height(&view, bed) {
+            mob::sleep::face(m, &view);
             m.pos = [bed[0] as f64 + 0.5, bed[1] as f64 + h + 0.125, bed[2] as f64 + 0.5];
             return;
         }
@@ -869,7 +871,10 @@ impl Sim {
             return;
         }
         if self.rules.bool("advance_time") {
-            if let Some(clock) = dimtype::get(d).clock {
+            if self.time.own_clock(d).is_some() {
+                self.time.move_own_to_marker(d, "wake_up_from_sleep");
+                self.tell_time_in(d);
+            } else if let Some(clock) = dimtype::get(d).clock {
                 self.move_clock_to(clock, "wake_up_from_sleep");
             }
         }
@@ -879,7 +884,8 @@ impl Sim {
         for id in sleepers {
             self.stop_sleep_in_bed(id, false, false);
         }
-        if self.rules.bool("advance_weather") && self.is_raining() {
+        // (Weather that plugins say there is stays as they have it.)
+        if self.rules.bool("advance_weather") && self.is_raining() && self.time.skies.of(d).is_none() {
             let was = self.time.weather;
             self.time.reset_weather_cycle();
             self.plugin_weather(was);

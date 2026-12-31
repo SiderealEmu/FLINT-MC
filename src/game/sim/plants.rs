@@ -113,7 +113,6 @@ enum VineKind {
 struct Names {
     table: Vec<Plant>,
     vines: Vec<Vines>,
-    farmland: u16,
     dirt: u16,
     netherrack: u16,
     water: u16,
@@ -122,7 +121,6 @@ struct Names {
     cactus: u16,
     cactus_flower: u16,
     bamboo: u16,
-    bamboo_sapling: u16,
     torchflower: u16,
     pumpkin: u16,
     melon: u16,
@@ -198,7 +196,6 @@ fn names() -> &'static Names {
         Names {
             table,
             vines,
-            farmland: idx("farmland"),
             dirt: idx("dirt"),
             netherrack: idx("netherrack"),
             water: idx("water"),
@@ -207,7 +204,6 @@ fn names() -> &'static Names {
             cactus: idx("cactus"),
             cactus_flower: idx("cactus_flower"),
             bamboo: idx("bamboo"),
-            bamboo_sapling: idx("bamboo_sapling"),
             torchflower: idx("torchflower"),
             pumpkin: idx("pumpkin"),
             melon: idx("melon"),
@@ -277,7 +273,7 @@ fn random_dir() -> u8 {
 }
 
 /// From this many chunks on the cores go through their random ticks side by side.
-const MANY: usize = if cfg!(test) { 2 } else { 1024 };
+const MANY: usize = if cfg!(test) { 2 } else { 320 };
 /// How many chunks a core takes at a time.
 const PIECE: usize = 16;
 /// The most random ticks a section gets in a tick: sixteen for each of its blocks, after which

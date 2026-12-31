@@ -37,6 +37,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Fewer mobs than this are not worth waking anybody for. (Tests want to see it at work.)
 const LEAST: usize = if cfg!(test) { 1 } else { 32 };
+/// For so many more thoughts another helper is woken.
+const THOUGHTS_EACH: usize = 16;
 /// The most that are thought ahead at once.
 const MOST: usize = 8192;
 /// So many in vain in a row, and the others are thought again.
@@ -157,6 +159,11 @@ impl Worth {
 
     /// Mobs' turns shorter than this on one core are left to it.
     const LEAST_NS: u64 = 4_000_000;
+    /// The same where many players make a long tick of many short parts.
+    const LEAST_NS_IN_COMPANY: u64 = 500_000;
+    /// How many players that takes. (With fewer the tick is short anyway, and what the other cores do more
+    /// is a large part of all the server does.)
+    const COMPANY: usize = 10;
     /// Turns that take this long on one core are a good part of the 50 ms a tick has.
     const LONG_NS: u64 = 12_000_000;
     /// Both ways take turns, so that whatever else the computer is at slows both down.
@@ -238,6 +245,11 @@ impl Luck {
     /// How long the turns of so many mobs took.
     pub fn took(&mut self, time: std::time::Duration, mobs: usize) {
         self.worth.took(time.as_nanos() as u64, mobs);
+    }
+
+    /// How many players there are on the level.
+    pub fn in_company(&mut self, players: usize) {
+        self.worth.least = if players < Worth::COMPANY { Worth::LEAST_NS } else { Worth::LEAST_NS_IN_COMPANY };
     }
 
     /// A tick begins: who helps to think ahead in it, if that is worth it.
@@ -363,11 +375,13 @@ impl Ahead {
             return;
         }
         let was_new = jobs.iter().filter(|j| j.new).count();
+        let jobs_left = jobs.len() - was_new;
         let held = AtomicUsize::new(0);
         {
             let scene = &*scene;
             let shares = Shares::new(crew.helpers() + 1, &mut jobs, |j| j.id);
-            crew.run(&|me| {
+            // (To see that a thought still holds is a small part of thinking.)
+            crew.run_by(1 + (jobs_left + was_new / 16) / THOUGHTS_EACH, &|me| {
                 let (region, mut known) = (Region::new(look.world), Known::default());
                 shares.work(me, |_, piece| {
                     for j in piece {
@@ -568,7 +582,7 @@ mod tests {
     }
 
     /// A world with a bit of everything that walks, flies, swims, fights, shoves and trades.
-    fn zoo(name: &str, never: bool, patient: bool) -> (Vec<String>, [u64; 4]) {
+    fn zoo(name: &str, never: bool, patient: bool, rest: bool) -> (Vec<String>, [u64; 4]) {
         use super::super::redstone_tests::sim;
         const KINDS: [&str; 24] = [
             "pig", "cow", "sheep", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "iron_golem", "wolf", "cat", "bee", "slime", "llama",
@@ -577,6 +591,7 @@ mod tests {
         fastrand::seed(11);
         let mut s = sim(name);
         (s.mobs.luck.never, s.mobs.luck.patient) = (never, patient);
+        s.mobs.list.rest.never = !rest;
         // (When mobs begin to spawn in a chunk depends on how fast the disk is.)
         s.rules.set("spawn_mobs", 0);
         let mut rng = mob::Rng::seeded(5);
@@ -618,23 +633,28 @@ mod tests {
     /// The same world, ticked by one thread and by many, is the same world.
     #[test]
     fn many_threads_come_to_the_same_world_as_one() {
-        let (one, [made, _, early, _]) = zoo("ahead-one", true, false);
+        let (one, [made, _, early, _]) = zoo("ahead-one", true, false, true);
         let same = |one: &[String], other: &[String]| {
             for (a, b) in one.iter().zip(other) {
                 let odd: Vec<_> = a.lines().zip(b.lines()).filter(|(a, b)| a != b).take(4).collect();
                 assert!(odd.is_empty(), "{}: {odd:#?}", a.lines().next().unwrap());
             }
         };
-        let (again, _) = zoo("ahead-one-again", true, false);
+        let (again, _) = zoo("ahead-one-again", true, false, true);
         same(&one, &again);
         assert_eq!((made, early), (0, 0));
-        let (many, [made, used, ..]) = zoo("ahead-many", false, false);
+        let (many, [made, used, ..]) = zoo("ahead-many", false, false, true);
+        same(&one, &many);
+        eprintln!("{used} of {made} thoughts were of use with armor stands at rest");
+        // (Armor stands at rest think nothing. Their thoughts are nearly always of use, and others that are
+        // less often take their places.)
+        let (many, [made, used, ..]) = zoo("ahead-restless", false, false, false);
         same(&one, &many);
         // Most thoughts were of use.
         eprintln!("{used} of {made} thoughts were of use");
         assert!(made > 10_000 && used * 3 > made, "{used} of {made}");
         // Also if all are thought before the first block has its turn.
-        let (many, [.., early, held]) = zoo("ahead-early", false, true);
+        let (many, [.., early, held]) = zoo("ahead-early", false, true, true);
         same(&one, &many);
         eprintln!("{held} of {early} still held when their turns came");
         assert!(early > 10_000 && held * 2 > early && held < early, "{held} of {early}");

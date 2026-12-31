@@ -53,16 +53,16 @@ impl Sim {
             ClientAsk::GameMode(g) => log::warn!("Player {name} tried to change game mode to {} without required permissions", gamemode_key(g)),
             ClientAsk::Difficulty(d) if master => {
                 if !self.cmd.admin.settings.difficulty_locked {
-                    self.s.difficulty = if self.cmd.admin.settings.hardcore { 3 } else { d };
+                    self.set_difficulty_of_all(if self.cmd.admin.settings.hardcore { 3 } else { d });
                     crate::config::save_setting("difficulty", &crate::config::toml_string(crate::config::DIFFICULTIES[d as usize & 3]));
                     self.tell_difficulty();
                 } else if bedrock {
-                    self.tell_asker(id, CmdEvent::Difficulty { difficulty: self.s.difficulty, locked: true });
+                    self.tell_asker(id, CmdEvent::Difficulty { difficulty: self.difficulty_of_all(), locked: true });
                 }
             }
             ClientAsk::Difficulty(_) if bedrock => {
                 let locked = self.cmd.admin.settings.difficulty_locked;
-                self.tell_asker(id, CmdEvent::Difficulty { difficulty: self.s.difficulty, locked });
+                self.tell_asker(id, CmdEvent::Difficulty { difficulty: self.difficulty_of_all(), locked });
             }
             ClientAsk::Difficulty(_) => log::warn!("Player {name} tried to change difficulty without required permissions"),
             ClientAsk::LockDifficulty(on) => {
@@ -84,7 +84,7 @@ impl Sim {
             }
             ClientAsk::RuleValues if master => {
                 let features = self.s.features;
-                let list = RULES.iter().filter(|r| enabled(r.0, features)).map(|r| (r.0, show_rule(r.1, self.rules.get(r.0)))).collect();
+                let list = RULES.iter().filter(|r| enabled(r.0, features)).map(|r| (r.0, show_rule(r.1, self.rules.server(r.0)))).collect();
                 self.tell_asker(id, CmdEvent::RuleValues(list));
             }
             ClientAsk::RuleValues => log::warn!("Player {name} tried to request game rule values without required permissions"),
@@ -92,7 +92,7 @@ impl Sim {
                 for (rule, value) in list {
                     let done = self.set_rule_from_menu(rule, &value, bedrock);
                     if let (false, true, Some(r)) = (done, bedrock, RULES.get(rule as usize)) {
-                        self.tell_asker(id, CmdEvent::GameRule { rule: r.0.into(), value: self.rules.get(r.0) });
+                        self.tell_asker(id, CmdEvent::GameRule { rule: r.0.into(), value: self.rules.server(r.0) });
                     }
                 }
             }
@@ -147,8 +147,7 @@ impl Sim {
     /// `sendDifficultyUpdate` to everyone.
     pub(in crate::game::sim) fn tell_difficulty(&mut self) {
         self.rules.may_monsters_come();
-        let (difficulty, locked) = (self.s.difficulty, self.cmd.admin.settings.difficulty_locked);
-        self.broadcast_all(Event::Cmd(Arc::new(CmdEvent::Difficulty { difficulty, locked })));
+        self.tell_difficulty_of_all();
     }
 
     /// `handleSpectatorAction`: a spectator clicked on `target` to see through its eyes.
@@ -232,7 +231,7 @@ impl Sim {
         if enabled(name, self.s.features) {
             if !self.set_rule(name, v) {
                 // (The screens show what they were set to.)
-                self.rule_changed(name, self.rules.get(name));
+                self.rule_changed(name, self.rules.server(name));
                 return true;
             }
         } else {

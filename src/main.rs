@@ -158,6 +158,8 @@ fn main() {
     // flint [flint.toml] [--safeMode | --check-plugins | --measure | --backup...]
     let mut args = args;
     let backups = if test.is_none() { backup::shell::take_args(&mut args) } else { None };
+    let import = if test.is_none() { world::crossing::shell::take_args(&mut args) } else { None };
+    let export = if test.is_none() { world::crossing::shell::take_export_args(&mut args) } else { None };
     args.retain(|a| a != playtest::PLAY_ARG);
     let start = start::read(&args[1..]).unwrap_or_else(|e| {
         eprintln!("{e}\n`flint --help` lists what there is.");
@@ -218,6 +220,21 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
+    let world_folder = std::path::Path::new(&cfg.world);
+    let crossed = import.map(|w| w.and_then(|w| world::crossing::shell::run(w, world_folder)));
+    let crossed = crossed.or_else(|| export.map(|w| w.and_then(|w| world::crossing::shell::export(w, world_folder))));
+    if let Some(done) = crossed {
+        std::process::exit(match done {
+            Ok(said) => {
+                println!("{said}");
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        });
+    }
     if start.measure {
         std::process::exit(machine::measure_again(&cfg));
     }
@@ -249,6 +266,12 @@ fn main() {
         && let Err(e) = backup::restore::go_on(world_dir)
     {
         log::error!("cannot finish taking \"{}\" back to a backup: {e}", cfg.world);
+        std::process::exit(1);
+    }
+    if !upgrade::taking_over()
+        && let Err(e) = world::crossing::shell::at_start(world_dir)
+    {
+        log::error!("cannot take over the world: {e}");
         std::process::exit(1);
     }
     if !upgrade::taking_over()
@@ -321,7 +344,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         level_type: cfg.level_type.clone(),
         seed: cfg.seed.clone(),
         threads: cfg.generation_threads,
-        far: cfg.far_terrain.options(),
+        far: cfg.far(),
         generator_settings: Some(generator_settings),
     };
     if start.demo {
@@ -381,6 +404,8 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             return 1;
         }
     };
+    // (Whoever asks the settings hears how far players see in this world.)
+    cfg.far_terrain.enabled &= world.far_options().is_some();
     world.bury(cfg.plain_buried_rock);
     world.plain_high_air(cfg.java.plain_high_air);
     // A new world's spawn is looked for while the rest starts; the game waits for it.
@@ -410,7 +435,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     });
     let settings = game::Settings {
         max_players: cfg.max_players,
-        view_distance: cfg.real_view() as i32,
+        view_distance: cfg.view_distance as i32,
         simulation_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
         gamemode: cfg.gamemode_id(),
         difficulty: cfg.difficulty_id(),

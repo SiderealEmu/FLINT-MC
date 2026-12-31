@@ -9,7 +9,6 @@
 use super::plugins::{api_stack, game_stack};
 use super::*;
 use crate::game::menu::{Filter, Menu, Rule, Store, View};
-use crate::nbt::Tag;
 use crate::plugin::{self as pl, News, stash};
 use std::collections::BTreeSet;
 
@@ -38,7 +37,8 @@ impl Sim {
         if self.plugin_menu(id).is_none_or(|(_, by)| by != plugin) || self.plugin_shop(id) {
             return Err("the plugin is not showing that player a menu".into());
         }
-        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
+        let along = self.players.get(&id).and_then(|p| self.goes_along(id, p.menu.kind));
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let mut rest = ItemStack::EMPTY;
         if p.snap.edition == Edition::Bedrock {
             // It has to close its screen first, with nothing on the cursor.
@@ -50,11 +50,11 @@ impl Sim {
             p.send(Event::ScreenClosed { window: p.menu.window });
             p.menu.window = p.next_window();
         }
-        let (window, kind, title) = (p.menu.window, p.menu.kind, Tag::String(title));
+        let (window, kind, title) = (p.menu.window, p.menu.kind, Text::plain(title).0);
         if !pictures.is_empty() {
             p.send(Event::MenuPictures(pictures));
         }
-        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: None });
+        p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: along });
         if let Some(open) = self.plugins.screens.menus.get_mut(&id) {
             (open.window, open.title) = (window, title);
         }

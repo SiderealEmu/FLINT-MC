@@ -20,7 +20,7 @@ use super::*;
 use crate::game::crew::{Crew, Later, crew};
 use crate::game::mob::poi::Poi;
 use crate::game::mob::view::Region;
-use crate::game::mob::{self, Mob, Scene};
+use crate::game::mob::{Mob, Scene};
 use parking_lot::{Mutex, RwLock};
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::{Deref, DerefMut};
@@ -28,6 +28,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 /// So many mobs are thought at a time: the helpers look for other work after each lot.
 const LOT: usize = 8;
+/// About so many a helper gets through until the mobs have their turns.
+const MOBS_EACH: usize = 48;
 
 /// What is out on loan.
 struct Out {
@@ -113,7 +115,7 @@ impl Loans {
         *round.out.write() = Some(out);
         round.stop.store(false, Ordering::Relaxed);
         self.any.store(true, Ordering::Relaxed);
-        let later = crew.soon(left, {
+        let later = crew.soon_by((left * LOT).div_ceil(MOBS_EACH), left, {
             let round = round.clone();
             move |_| round.go_on()
         });
@@ -175,6 +177,7 @@ impl Sim {
         // (Of a tick that went no further.)
         drop(self.thought_meanwhile());
         let mobs = self.mobs.list.busy_ones();
+        self.mobs.luck.in_company(self.players.len());
         let Some(crew) = self.mobs.luck.begin(mobs) else { return };
         let env = self.mob_env();
         let mut kept = self.lend_picture();

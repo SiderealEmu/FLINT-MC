@@ -10,7 +10,7 @@ use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
 use super::gameevent::GameEvent;
 use super::envattr::{self, Attr, Now, Val};
-use super::player::{self, Dig as DigState, Player, Using};
+use super::player::{self, Dig as DigState, Player, SeenBy, Using};
 use super::Answers;
 use super::*;
 use crate::game::kind::{self, Kind};
@@ -22,7 +22,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::{Clock, Containers};
-pub(super) use commands::admin::admin_dir;
+pub(crate) use commands::admin::admin_dir;
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -216,6 +216,8 @@ mod plugin_yield_tests;
 mod plugin_word_tests;
 #[cfg(test)]
 mod plugin_world_tests;
+#[cfg(test)]
+mod own_rules_tests;
 #[cfg(test)]
 mod plugin_score_tests;
 #[cfg(test)]
@@ -492,6 +494,7 @@ mod plugin_building_tests;
 mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
+mod own_rules;
 mod plugin_words;
 mod plugin_follow;
 #[cfg(test)]
@@ -543,6 +546,9 @@ mod redstone_ore_tests;
 mod touch;
 #[cfg(test)]
 mod touch_tests;
+mod press;
+#[cfg(test)]
+mod press_tests;
 mod display;
 mod entity_fire;
 #[cfg(test)]
@@ -684,6 +690,7 @@ mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
+pub(crate) use redstone::note_block_beside;
 mod dust;
 mod ties;
 #[cfg(test)]
@@ -776,7 +783,8 @@ use levels::Players;
 pub struct Settings {
     pub replays: crate::config::ReplaysConfig,
     pub max_players: usize,
-    /// The longest chunk radius a client is sent.
+    /// The longest chunk radius a client is sent, in worlds without surface chunks
+    /// (`Sim::view_in`).
     pub view_distance: i32,
     /// How far around players the world runs: chunks tick, mobs are loaded and spawn
     /// (vanilla's simulation distance; never more than `view_distance`).
@@ -1099,6 +1107,8 @@ struct Sim {
     cmd: Baton<commands::CmdState>,
     /// The chunks that tickets keep, by level.
     forced: commands::forceload::ForcedLevels,
+    /// What dimensions have for themselves that are not here for now (sim/own_rules.rs).
+    own_left: crate::nbt::Compound,
     /// The locator bars of the one level that this simulation has (apart.rs).
     waypoints_here: commands::waypoint::LevelWaypoints,
     /// Advancement triggers that fire at the end of the tick.
@@ -1257,7 +1267,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                     let _ = reply.send(());
                                     return;
                                 }
-                                Some(ToGame::Stop { reply }) | Some(ToGame::Save { reply }) => {
+                                Some(ToGame::Stop { reply }) => {
                                     let _ = reply.send(());
                                 }
                                 Some(ToGame::ServerCommand { reply, .. }) => {
@@ -1378,6 +1388,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
 }
 
 impl Sim {
+    #[cfg(test)]
     fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         Sim::with_worlds(crate::world::Worlds::new(world), online, settings)
     }
@@ -1410,6 +1421,7 @@ impl Sim {
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.tick = sim.s.first_tick;
         sim.apply_rules();
+        sim.load_own();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
     }
@@ -1418,7 +1430,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -2719,7 +2731,7 @@ impl Sim {
                 let d = self.world.dim();
                 let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
-                if hand == 1 && self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) {
+                if hand == 1 && (self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) || self.main_hand_did(id)) {
                     if resend {
                         self.resend_block(id, [x, y, z]);
                         self.resend_block(id, commands::face_step([x, y, z], face));
@@ -2730,6 +2742,7 @@ impl Sim {
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
                 self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.plugin_clicked(None);
@@ -2737,6 +2750,7 @@ impl Sim {
                     // (Not if the item was used on it: the client does that too, and is done.)
                     let took = custom && self.click.by_block;
                     self.block_took_click(id, took.then_some(seq));
+                    self.main_hand_clicked(id, shown, true);
                 }
                 self.eng.actor = None;
                 // Bedrock's server sends nothing back when the click opened a screen.
@@ -2755,11 +2769,16 @@ impl Sim {
             }
             ToGame::UseItem { id, hand, seq } => {
                 let step = if hand == 0 { player::ClickStep::MainItem } else { player::ClickStep::OffItem };
-                if self.click_was_answered(id, step, seq) || self.meal_click(id, hand) {
+                if self.click_was_answered(id, step, seq) || self.meal_click(id, hand) || hand == 1 && self.main_hand_did(id) {
                     return self.ack(id, seq);
                 }
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
+                self.block_answered = None;
                 self.use_item(id, hand);
+                if hand == 0 {
+                    self.main_hand_clicked(id, shown, false);
+                }
                 self.ack(id, seq);
             }
             // (A Bedrock player's shield stays up while it sneaks.)
@@ -3103,10 +3122,16 @@ impl Sim {
                     }
                 }
             }
+            ToGame::InteractEntity { hand: 1, id, .. } if self.main_hand_did(id) => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
+                self.block_answered = None;
                 if !self.grip_clicked(id, target, hand, false) && self.within_border(id, target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
+                }
+                if hand == 0 {
+                    self.main_hand_clicked(id, shown, true);
                 }
             }
             ToGame::LookAt { id, target } => self.touch_look(id, target),
@@ -3156,13 +3181,6 @@ impl Sim {
                 }
             }
             ToGame::Stop { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => {} // handled by the game loop
-            ToGame::Save { reply } => {
-                self.each_level(|s| s.save_mobs(true));
-                self.save_all_blocking();
-                self.save_cmd();
-                crate::files::settle(true);
-                let _ = reply.send(());
-            }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
             ToGame::KeepHistory(pen) => self.log = Some(Box::new(history::Scribe::new(pen))),
             ToGame::Tell { who, text } => {
@@ -3219,17 +3237,31 @@ impl Sim {
 
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
     fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>, full: bool) -> Option<Text> {
-        // (Who is banned as one of two linked accounts is not let in as the other.)
-        let banned = |s: &mut Sim, a: super::links::Account| s.cmd.admin.ban_refusal(a.uuid, &a.name);
-        let linked = self.cmd.control.links.of(uuid);
         let reason = match self.cmd.admin.login_refusal(uuid, name, ip, full) {
             Some(r) => r,
-            None => linked.and_then(|l| banned(self, l.java).or_else(|| banned(self, l.bedrock)))?,
+            None => self.linked_ban(uuid)?,
         };
         let admin = &self.cmd.admin;
         let hint = if admin.knocked.first().is_some_and(|k| k.0 == uuid) { format!(" (whitelist add {} lets them in)", admin.typed_name(uuid, name)) } else { String::new() };
         log::info!("{name} was refused: {}{hint}", reason.to_plain());
         Some(reason)
+    }
+
+    /// Who is banned as one of two linked accounts is not let in as the other.
+    fn linked_ban(&mut self, uuid: Uuid) -> Option<Text> {
+        let l = self.cmd.control.links.of(uuid)?;
+        [l.java, l.bedrock].iter().find_map(|a| self.cmd.admin.ban_refusal(a.uuid, &a.name))
+    }
+
+    /// Why somebody who was let in before may not go on: what makes players who are online leave (a
+    /// ban of them, of their address or of the account theirs is linked to, an enforced whitelist).
+    fn sent_away_since(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>) -> Option<Text> {
+        if self.cmd.admin.settings.enforce_whitelist {
+            return self.login_refusal(uuid, name, ip, false);
+        }
+        let admin = &mut self.cmd.admin;
+        let reason = admin.ban_refusal(uuid, name).or_else(|| ip.and_then(|ip| admin.ip_ban_refusal(&ip.to_string())));
+        reason.or_else(|| self.linked_ban(uuid))
     }
 
     /// `ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup`.
@@ -3326,6 +3358,8 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
+        // (Who played a Bedrock world alone has no name in it.)
+        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
@@ -3341,9 +3375,9 @@ impl Sim {
             let _ = reply.send(Err(reason));
             return;
         }
-        // (Somebody banned them while their game heard everything anew.)
+        // (What makes players who are online leave holds for them too.)
         if resume.is_some_and(|r| r.anew)
-            && let Some(reason) = self.cmd.admin.ban_refusal(uuid, &name)
+            && let Some(reason) = self.sent_away_since(uuid, &name, ip)
         {
             let _ = reply.send(Err(reason));
             return;
@@ -3452,7 +3486,7 @@ impl Sim {
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
         p.sky = self.time.skies.of(p.snap.dim).map(|_| self.sky_told(p.snap.dim, p.snap.pos.x, p.snap.pos.z));
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.time_told_in(p.snap.dim), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
         p.limited_crafting = self.rules.bool("limited_crafting");
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
@@ -3816,9 +3850,11 @@ impl Sim {
         // (All levels share them.)
         if !self.plugins.disguises.is_empty() || !self.plugins.screens.marks.is_empty() {
             for &d in &ticked {
-                self.enter(d);
-                self.tick_plugin_marks();
-                self.tick_disguises();
+                self.in_all_areas(d, |s| s.tick_plugin_marks());
+                if !self.plugins.disguises.is_empty() {
+                    self.enter(d);
+                    self.tick_disguises();
+                }
             }
         }
         // (Side by side they had them there.)
@@ -3845,6 +3881,7 @@ impl Sim {
             }
         }
         self.looks.in_level = false;
+        self.waypoints_told();
         self.ask_of_new();
         self.enter_lightly(Dim::Overworld);
         self.update_stat_scores();
@@ -3913,6 +3950,10 @@ impl Sim {
             self.sleep_level_tick();
         }
         self.tick_cameras();
+        #[cfg(test)]
+        if let Some(f) = self.looks.at_turn {
+            f(self);
+        }
         // Scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();
@@ -3972,7 +4013,7 @@ impl Sim {
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         if !area {
-            self.tick_waypoints();
+            self.waypoints_begin();
         }
     }
 
@@ -4177,10 +4218,7 @@ impl Sim {
         self.tickers.set(list);
         self.containers.in_order(&self.tickers);
         if self.tickers.watched_too_many() {
-            self.world.unwatch_blocks();
-            for pos in self.tickers.sleepers() {
-                self.wake_machine(&pos);
-            }
+            self.watch_anew();
         }
         self.ticking = active;
         for pos in lost {
@@ -4404,15 +4442,22 @@ impl Sim {
         self.tickers.wake(pos);
     }
 
+    /// The world forgets which blocks were watched: whoever rests by some has a turn, and says so again.
+    fn watch_anew(&mut self) {
+        self.world.unwatch_blocks();
+        for pos in self.tickers.sleepers() {
+            self.wake_machine(&pos);
+        }
+        self.wake_all_beside();
+    }
+
     /// Those that rest beside a block or a container that has changed have a turn again.
     fn wake_sleepers(&mut self) {
         for p in self.containers.news() {
             self.wake_machine(&p);
             self.tickers.changed(&p);
         }
-        for p in self.world.watched_changes() {
-            self.tickers.changed(&p);
-        }
+        self.wake_by_blocks();
     }
 
     /// The same for hoppers with an item on them or the chest of a vehicle beside them.
@@ -6585,6 +6630,7 @@ impl Sim {
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
+        self.forgiven_in_death(id);
         self.player_loot(id, blow);
         let (pos, drops, xp) = self.part_with_belongings(id, keep, blow.attacker);
         if shown {
@@ -6609,6 +6655,22 @@ impl Sim {
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
         self.env_sync(id);
+    }
+
+    /// `ServerPlayer.tellNeutralMobsThatIDied`: with forgive_dead_players, the neutral mobs around are no
+    /// longer angry at the player who died.
+    fn forgiven_in_death(&mut self, id: i32) {
+        if !self.rules.bool("forgive_dead_players") {
+            return;
+        }
+        let Some((uuid, at)) = self.players.get(&id).map(|p| (p.snap.uuid, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z].map(f64::floor))) else { return };
+        let area = Aabb { min: [at[0] - 32.0, at[1] - 10.0, at[2] - 32.0], max: [at[0] + 33.0, at[1] + 11.0, at[2] + 33.0] };
+        let angry: Vec<i32> = self.mobs.list.near_that(&area, None, |m| m.angry_at == Some(uuid)).into_iter().map(|m| m.id).collect();
+        for m in angry {
+            if let Some(m) = self.mobs.list.get_mut(&m) {
+                mob::kinds::tame::stop_being_angry(m);
+            }
+        }
     }
 
     /// What a new body knows nothing of (`PlayerList.respawn` makes a new player), after death

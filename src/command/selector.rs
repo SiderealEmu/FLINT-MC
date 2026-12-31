@@ -184,13 +184,6 @@ impl Selector {
     pub fn is_self(&self) -> bool {
         self.current
     }
-    /// A selector matching exactly the command's own entity (`@s`), as `execute` builds it.
-    pub fn this() -> Self {
-        let mut s = Selector::new(Target::Selector('s'));
-        s.current = true;
-        s.include_entities = true;
-        s
-    }
 }
 
 /// Number ranges (`1..5`, `..3`, `2`), vanilla `MinMaxBounds`.

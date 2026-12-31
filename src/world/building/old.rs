@@ -1,6 +1,6 @@
 //! What blocks and items of older versions are called today, for buildings that other programs
 //! saved: Java from before 1.18, where `datafix` begins, and Bedrock from 1.17 on. From
-//! `assets/old_blocks.z` (tools/gen_old_blocks.py), which vanilla's own upgrade made.
+//! `src/assets/old_blocks.z` (tools/gen_old_blocks.py), which vanilla's own upgrade made.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
@@ -28,7 +28,7 @@ fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
     T.get_or_init(|| {
         let mut s = String::new();
-        flate2::read::ZlibDecoder::new(&include_bytes!("../../../assets/old_blocks.z")[..]).read_to_string(&mut s).expect("old_blocks.z");
+        flate2::read::ZlibDecoder::new(&include_bytes!("../../assets/old_blocks.z")[..]).read_to_string(&mut s).expect("old_blocks.z");
         let mut lines = s.leak().lines();
         lines.next();
         let mut numbers: Vec<&str> = Vec::with_capacity(4096);

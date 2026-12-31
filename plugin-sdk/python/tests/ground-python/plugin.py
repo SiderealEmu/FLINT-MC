@@ -96,12 +96,12 @@ async def own_land(call):
 
     floor.replace("oak_planks", "glass")
     changed = floor.place((-20, 110, -20, world), turn="right")
-    call.reply(f"placed: {changed}, {server.get_block((20 - 18, 111, -20 + 23, world))}")
+    call.reply(f"placed: {changed}, {server.block((20 - 18, 111, -20 + 23, world))}")
 
     house = server.read_building(server.write_building(Building(floor), "schematic"))
     pieces = building_parts((-20, 120, -20, world), house)
     placed = sum(server.place_building(at, piece, AreaPlacing()) for at, piece in pieces)
-    call.reply(f"built: {placed} in {len(pieces)} parts, {server.get_block((3, 121, -2, world))}")
+    call.reply(f"built: {placed} in {len(pieces)} parts, {server.block((3, 121, -2, world))}")
     server.remove_world(world)
 
 

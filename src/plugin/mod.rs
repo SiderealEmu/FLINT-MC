@@ -20,6 +20,7 @@
 mod alarms;
 pub mod arts;
 pub mod beds;
+pub mod block_looks;
 pub(crate) mod biome_looks;
 pub mod buildings;
 pub mod changes;
@@ -42,6 +43,7 @@ pub mod earlier_pack;
 pub mod effects;
 pub mod enchants;
 mod evs;
+pub mod fails;
 pub mod fences;
 pub mod flats;
 pub mod follow;
@@ -51,6 +53,8 @@ pub mod formula;
 pub mod hung;
 pub mod impact;
 pub mod in_hand;
+pub mod item_boards;
+pub mod item_lines;
 pub mod item_looks;
 pub mod item_uses;
 mod java;
@@ -129,6 +133,8 @@ pub mod worn;
 pub mod zip;
 pub use evs::Evs;
 pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Standing, count_ticks, next_tick};
+#[cfg(test)]
+mod one_piece_tests;
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 #[cfg(test)]
@@ -744,13 +750,21 @@ pub trait Host {
     fn about_to_meet(&mut self, _player: i32) {}
     /// About one entity, or it does something with it that nothing else feels.
     fn about_to_touch(&mut self, _entity: i32) {}
+    /// About two entities, or one does something to the other that is felt no farther away than a player's blow.
+    fn about_to_touch_both(&mut self, _entity: i32, _other: i32) {}
     /// It puts an entity somewhere else.
     fn about_to_move(&mut self, _entity: i32, _to: Location) {}
+    /// About everybody in a world.
+    fn about_to_list(&mut self) {}
     /// About nothing but the block at a place.
     fn about_to_see(&mut self, _d: Dimension, _x: i32, _z: i32) {}
     /// About what is between two places (x and z), or it does something that nobody farther away
     /// feels.
     fn about_to_look_around(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
+    /// About those that a selector means, from a place.
+    fn about_to_select(&mut self, _selector: &str, _at: Location) {}
+    /// A command is about to do what it does.
+    fn about_to_run(&mut self, _line: &str) {}
     /// It has something for all who are between two places.
     fn about_to_tell(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
     /// The plugin is done.
@@ -874,17 +888,29 @@ pub trait Host {
     fn transfer(&mut self, id: i32, host: &str, port: u16) -> bool {
         false
     }
-    fn teleport(&mut self, id: i32, to: Location);
+    /// Whether player `id` is online.
+    fn is_here(&self, id: i32) -> bool {
+        true
+    }
+    /// Whether there is an entity `id`, or a player.
+    fn is_there(&mut self, id: i32) -> bool {
+        true
+    }
+    /// Its id from then on.
+    fn teleport(&mut self, id: i32, to: Location) -> Result<i32, String>;
     fn set_game_mode(&mut self, id: i32, mode: GameMode);
     fn set_health(&mut self, id: i32, health: f32);
     fn set_food(&mut self, id: i32, food: u8);
+    fn hunger(&self, id: i32) -> Option<Hunger> {
+        None
+    }
     /// (The speed is finite and 0 to 10.)
     fn set_flight(&mut self, id: i32, flight: Flight) {}
     fn flight(&self, id: i32) -> Option<Flight> {
         None
     }
     fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {}
-    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
+    fn hide_player(&mut self, id: i32, seen_by: Option<Viewers>) {}
     fn show_player(&mut self, id: i32) {}
     fn keep_out_of_view(&mut self, id: i32, of: Vec<String>) -> Result<(), String> {
         Err("not supported".into())
@@ -1175,8 +1201,8 @@ pub trait Host {
     fn remove_entity(&mut self, id: i32) -> bool {
         false
     }
-    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>) -> bool {
-        false
+    fn damage(&mut self, id: i32, amount: f32, attacker: Option<i32>, kind: Option<&str>) -> Result<bool, String> {
+        Ok(false)
     }
     fn entity_data(&mut self, id: i32) -> Option<String> {
         None
@@ -1728,14 +1754,20 @@ pub trait Host {
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: &str) -> Result<Finder, String> {
         Err("there is no land here".into())
     }
-    fn time_of_day(&self) -> u32 {
+    /// (Of these, those with a dimension are about what it has for itself, wherever it has that.)
+    fn time_of_day(&self, dimension: Option<Dimension>) -> u32 {
         0
     }
-    fn set_time_of_day(&mut self, ticks: u32) {}
+    fn day(&self, dimension: Option<Dimension>) -> u64 {
+        0
+    }
+    fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), String> {
+        Ok(())
+    }
     fn game_time(&self) -> u64 {
         0
     }
-    fn weather(&self) -> Weather {
+    fn weather(&self, dimension: Option<Dimension>) -> Weather {
         Weather::Clear
     }
     fn biome_looks(&mut self) -> Vec<BiomeLook> {
@@ -1743,25 +1775,37 @@ pub trait Host {
     }
     /// Biomes by their numbers and what `data::biome_looks::find` gave for them.
     fn wear_looks(&mut self, what: &[(u8, u16)]) {}
-    fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {}
-    fn game_rule(&self, name: &str) -> Option<String> {
+    fn set_weather(&mut self, weather: Option<Weather>, duration: Option<u32>, dimension: Option<Dimension>) -> Result<(), String> {
+        Ok(())
+    }
+    fn game_rule(&self, name: &str, dimension: Option<Dimension>) -> Option<String> {
         None
     }
-    fn set_game_rule(&mut self, name: &str, value: &str) -> Result<(), String> {
+    fn set_game_rule(&mut self, name: &str, value: Option<&str>, dimension: Option<Dimension>) -> Result<(), String> {
         Err("not supported".into())
     }
-    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {}
+    fn difficulty(&self, dimension: Option<Dimension>) -> Difficulty {
+        Difficulty::Normal
+    }
+    fn set_difficulty(&mut self, difficulty: Option<Difficulty>, dimension: Option<Dimension>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool, by: Option<i32>) -> Result<(), String> {
+        Ok(())
+    }
     fn make_vibration(&mut self, at: Location, event: &str, by: Option<i32>) -> Result<(), String> {
         Err("not supported".into())
     }
-    fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
-    fn play_sound(&mut self, category: Option<SoundCategory>, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn strike_lightning(&mut self, at: Location, effect_only: bool) -> Result<(), String> {
+        Ok(())
+    }
+    fn play_sound(&mut self, category: Option<SoundCategory>, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<&[i32]>) {}
     /// Lay aside what a player is about to hear, for `on-sounds` to be asked about it.
     fn shape_sounds(&mut self, player: i32) -> Result<(), String> {
         Err("not supported".into())
     }
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
-    fn spawn_particle(&mut self, shown: Particles, only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle(&mut self, shown: Particles, only: Option<&[i32]>) -> Result<(), String> {
         Ok(())
     }
     /// These blocks give this off by themselves from now on (`effects`).
@@ -2182,6 +2226,9 @@ pub type Marks = std::collections::BTreeMap<i32, std::collections::BTreeMap<(Str
 #[derive(Default)]
 pub struct Screens {
     pub forms: std::collections::BTreeMap<i32, OpenForm>,
+    /// Who has a screen before them that a plugin draws. Java's game leaves it there when they
+    /// answer, until it is told otherwise.
+    pub drawn: std::collections::BTreeSet<i32>,
     pub menus: std::collections::BTreeMap<i32, OpenMenu>,
     /// Boss bars by (plugin, the plugin's name for the bar): the id clients know the bar
     /// by, and how it looks.
@@ -3199,7 +3246,9 @@ impl Host for NoServer {
     fn send_title(&mut self, _id: i32, _title: &str, _subtitle: &str, _times: [u32; 3]) {}
     fn reply(&mut self, _to: &CommandSender, _msg: &str) {}
     fn kick(&mut self, _id: i32, _reason: &str) {}
-    fn teleport(&mut self, _id: i32, _to: Location) {}
+    fn teleport(&mut self, id: i32, _to: Location) -> Result<i32, String> {
+        Ok(id)
+    }
     fn set_game_mode(&mut self, _id: i32, _mode: GameMode) {}
     fn set_health(&mut self, _id: i32, _health: f32) {}
     fn set_food(&mut self, _id: i32, _food: u8) {}

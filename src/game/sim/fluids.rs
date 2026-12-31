@@ -827,8 +827,9 @@ impl Sim {
             // Not only where blocks tick: all that players see has its shape. But a chunk that is only there
             // because something looked at a block in it waits, as in vanilla: what flows out of it could bring
             // in the next one, and that the one behind it, without an end.
-            let seen = || views.iter().any(|v| v.has(cp, 1)) && self.surrounded(cp);
-            if !self.eng.tick_all && !seen() && !self.chunk_ticks(cp) {
+            // (Most of them lie at the edge of what is there: their neighbours come first, whoever sees them.)
+            let seen = || self.surrounded(cp) && (views.iter().any(|v| v.has(cp, 1)) || self.chunk_ticks(cp));
+            if !self.eng.tick_all && !seen() {
                 keep.push(cp);
                 continue;
             }

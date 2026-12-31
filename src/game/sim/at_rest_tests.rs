@@ -5,7 +5,7 @@ use super::decor_tests::{nbt, step};
 use super::environment_tests::join;
 use super::redstone_tests::{sim, st};
 use super::*;
-use crate::game::mob::{Mob, decor};
+use crate::game::mob::{Mob, MobType, decor};
 
 const GROUND: i32 = -60;
 
@@ -15,7 +15,11 @@ fn all_of(m: &Mob) -> String {
     let told = (t.ticks, t.teleport_delay, t.base, t.vel, [t.yaw, t.pitch, t.head], t.force, t.started);
     let kind = decor::hang(m).map(|h| (h.pos, h.since_check, h.indexed));
     let on = (m.vehicle, &m.passengers, m.removed, m.on_ground, m.data.dirty);
-    format!("{} {} {:?} {:?} {:?} {} {told:?} {kind:?} {on:?}", m.id, m.t.name, m.pos, m.vel, [m.yaw, m.pitch, m.head_yaw], m.age)
+    let lives = m.t.has(MobType::LIVING).then(|| {
+        let felt = (m.fire_ticks, m.air, m.frozen_ticks, m.water.height, m.fall_distance, m.support, m.extinguish_cooldown);
+        format!("{} {felt:?} {:?} {:?} {:?}", m.health, &t.steps, &t.felt, &m.effects)
+    });
+    format!("{} {} {:?} {:?} {:?} {} {told:?} {kind:?} {on:?} {lives:?}", m.id, m.t.name, m.pos, m.vel, [m.yaw, m.pitch, m.head_yaw], m.age)
 }
 
 /// Without the ids drawn by chance.
@@ -33,8 +37,8 @@ fn differ<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
 }
 
 /// A course: what came to be known of the mobs, and what the players were told. How many turns
-/// were left out.
-fn course(seed: u64, never: bool) -> (Vec<String>, usize) {
+/// were left out. `stands`: of a place full of armor stands.
+fn course(seed: u64, never: bool, stands: bool) -> (Vec<String>, usize) {
     let mut t = sim(if never { "rest-never" } else { "rest" });
     let s = &mut *t;
     s.rules.set("spawn_mobs", 0);
@@ -60,13 +64,22 @@ fn course(seed: u64, never: bool) -> (Vec<String>, usize) {
     let mut come = |s: &mut Sim, r: &mut fastrand::Rng| {
         came += 1;
         let at = [r.i32(0..30) as f64 + 0.5, (GROUND + r.i32(0..3)) as f64, r.i32(0..20) as f64 + 0.5];
-        let kinds = ["item_frame", "glow_item_frame", "item_frame", "painting", "text_display", "block_display", "item_display", "interaction", "marker", "leash_knot", "pig", "minecart", "armor_stand"];
-        let kind = kinds[r.usize(..kinds.len())];
+        let kinds: &[&str] = if stands { &["armor_stand"; 14] } else { &["item_frame", "glow_item_frame", "item_frame", "painting", "text_display", "block_display", "item_display", "interaction", "marker", "leash_knot", "pig", "minecart", "armor_stand"] };
+        let kind = match r.usize(..16) {
+            0 if stands => "minecart",
+            1 if stands => "pig",
+            n => kinds[(n + 16 * r.usize(..16)) % kinds.len()],
+        };
         let (hang, data) = match kind {
             "item_frame" | "glow_item_frame" => (true, format!("{{Facing:{}b,Fixed:{}b,Item:{{id:\"minecraft:stick\",count:1}}}}", if r.u8(..8) == 0 { r.u8(..6) } else { 3 }, (r.u8(..5) == 0) as u8)),
             "painting" => (true, "{facing:0b,variant:\"minecraft:kebab\"}".into()),
             "text_display" => (false, "{text:\"a\"}".into()),
             "block_display" => (false, "{block_state:{Name:\"minecraft:stone\"},teleport_duration:3}".into()),
+            "armor_stand" if stands => {
+                let more = ["", "Marker:1b,", "NoGravity:1b,Invisible:1b,", "Small:1b,", "equipment:{head:{id:\"iron_helmet\"},feet:{id:\"iron_boots\"}},", "Pose:{Head:[10f,0f,0f]},CustomName:\"a\",CustomNameVisible:1b,", "Fire:60s,", "NoAI:1b,"];
+                (false, format!("{{{}Tags:[\"a\"]}}", more[r.usize(..more.len())]))
+            }
+            "minecart" if stands => (false, format!("{{Motion:[{}d,0d,{}d]}}", r.f64() - 0.5, r.f64() - 0.5)),
             _ => (false, "{Tags:[\"a\"]}".into()),
         };
         let at = if hang { [at[0].floor(), at[1], 7.0] } else { at };
@@ -85,7 +98,24 @@ fn course(seed: u64, never: bool) -> (Vec<String>, usize) {
             let id = ids[r.usize(..ids.len())];
             let other = ids[r.usize(..ids.len())];
             let (it, that) = (s.mobs.list[&id].uuid, s.mobs.list[&other].uuid);
-            let what = match r.u8(..24) {
+            // (Where one stands, or just under or over it.)
+            let p = s.mobs.list[&id].pos.map(|v| v.floor() as i32);
+            let at = format!("{} {} {}", p[0], p[1] + r.i32(-1..2), p[2]);
+            let what = match r.u8(..if stands { 40 } else { 24 }) {
+                24..30 => {
+                    let blocks = ["air", "water", "fire", "cactus", "magma_block", "sand", "stone", "cobweb", "stone_slab", "shulker_box", "powder_snow", "redstone_ore", "lava", "slime_block", "oak_fence", "stone_pressure_plate", "sculk_sensor", "ladder"];
+                    format!("setblock {at} {}", blocks[r.usize(..blocks.len())])
+                }
+                30 => format!("effect give {it} {} 3", ["levitation", "invisibility", "fire_resistance", "slow_falling"][r.usize(..4)]),
+                31 => format!("data merge entity {it} {{NoGravity:{}b}}", r.u8(..2)),
+                32 => format!("data merge entity {it} {{Small:{0}b,Marker:{1}b}}", r.u8(..2), r.u8(..2)),
+                33 => format!("item replace entity {it} armor.head with {}", ["diamond_helmet", "air"][r.usize(..2)]),
+                34 => format!("damage {it} 1 minecraft:{}", ["in_fire", "on_fire", "explosion"][r.usize(..3)]),
+                35 => format!("summon minecart {} {} {} {{UUID:[I;7,7,8,{tick}]}}", p[0] as f64 + r.f64() * 3.0 - 1.0, p[1], p[2] as f64 + r.f64() * 3.0 - 1.0),
+                36 => format!("attribute {it} {} base set {}", ["gravity", "scale", "max_health"][r.usize(..3)], ["0.05", "0.5", "2"][r.usize(..3)]),
+                37 => format!("setblock {at} redstone_block\nsetblock {} {} {} sticky_piston[facing=up]", p[0], p[1] - 2, p[2]),
+                38 => format!("waypoint modify {it} color red"),
+                39 => format!("summon falling_block {} {} {} {{UUID:[I;7,7,9,{tick}],BlockState:{{Name:\"sand\"}},Time:1}}", p[0] as f64 + 0.5, p[1] + 3, p[2] as f64 + 0.5),
                 0 => format!("data merge entity {it} {{Glowing:1b}}"),
                 1 => format!("data merge entity {it} {{ItemRotation:{}b,text:\"{tick}\",interpolation_duration:5}}", r.u8(..8)),
                 2 => format!("data merge entity {it} {{Facing:{}b}}", r.u8(..6)),
@@ -159,11 +189,10 @@ fn course(seed: u64, never: bool) -> (Vec<String>, usize) {
 }
 
 /// Whoever is left out misses nothing, and nobody can tell. (`REST=<seed>`: 60 courses from there on.)
-#[test]
-fn those_at_rest_miss_nothing() {
+fn miss_nothing(stands: bool, least: usize) {
     let mut left_out = 0;
     for seed in std::env::var("REST").map_or(1..7, |s| s.parse::<u64>().map_or(1..7, |n| n..n + 60)) {
-        let (a, b) = (course(seed, true), course(seed, std::env::var("AGAIN").is_ok()));
+        let (a, b) = (course(seed, true, stands), course(seed, std::env::var("AGAIN").is_ok(), stands));
         if let Some(i) = a.0.iter().zip(&b.0).position(|(a, b)| a != b) {
             let tick = a.0[..=i].iter().rposition(|l| l.starts_with("tick")).unwrap();
             let did: Vec<&String> = a.0[tick..=i].iter().filter(|l| l.contains(": ") && !l.starts_with("100")).collect();
@@ -174,5 +203,46 @@ fn those_at_rest_miss_nothing() {
         assert_eq!(a.1, 0);
         left_out += b.1;
     }
-    assert!(left_out > 50_000, "hardly any rested: {left_out}");
+    println!("{left_out} turns left out");
+    assert!(left_out > least, "hardly any rested: {left_out}");
+}
+
+#[test]
+fn those_at_rest_miss_nothing() {
+    miss_nothing(false, 50_000);
+}
+
+/// The same of armor stands, which feel the blocks around them.
+#[test]
+fn stands_at_rest_miss_nothing() {
+    miss_nothing(true, 20_000);
+}
+
+/// A cart that rolls through an armor stand is pushed as if the stand had been awake all the time.
+#[test]
+fn a_cart_meets_a_stand_at_rest() {
+    let way = |stand: bool, never: bool| {
+        let mut t = sim("rest-cart");
+        let s = &mut *t;
+        s.rules.set("spawn_mobs", 0);
+        s.mobs.list.rest.never = never;
+        join(s, [8.5, GROUND as f64, 12.5]);
+        s.console_command(&format!("fill 0 {0} 8 24 {0} 8 rail[shape=east_west]", GROUND), false);
+        if stand {
+            s.summon_nbt("armor_stand", [8.7, GROUND as f64, 8.5], &nbt("{}"));
+        }
+        step(s, 30);
+        assert_eq!(s.mobs.list.rest.len(), (stand && !never) as usize);
+        s.summon_nbt("minecart", [2.5, GROUND as f64, 8.5], &nbt("{Motion:[0.4d,0d,0d]}"));
+        let mut places = Vec::new();
+        for _ in 0..80 {
+            step(s, 1);
+            places.extend(s.mobs.list.values().map(|m| (m.pos, m.vel)));
+        }
+        places
+    };
+    let awake = way(true, true);
+    assert_eq!(way(true, false), awake);
+    let carts: Vec<_> = awake.iter().filter(|p| p.0[0] != 8.7).copied().collect();
+    assert_ne!(way(false, true), carts, "the stand did not push it");
 }

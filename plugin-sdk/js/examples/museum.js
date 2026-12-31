@@ -49,7 +49,7 @@ function show({ what, id, x, y, z }, middle) {
     for (const stand of ['minecraft:polished_diorite', 'minecraft:grass_block', 'minecraft:sand']) {
       server.setBlock({ ...at, y: y - 1 }, stand)
       server.setBlock(at, id)
-      if (server.getBlock(at)?.startsWith(id)) return
+      if (server.block(at)?.startsWith(id)) return
     }
   } else if (what === 'item') {
     const west = x < middle

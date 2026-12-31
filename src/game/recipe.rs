@@ -1,7 +1,7 @@
 //! Vanilla recipes: crafting (shaped, shapeless and the special kinds), cooking,
 //! stonecutting, smithing and brewing.
 //!
-//! `assets/recipes.nbt.gz` is written by `tools/extractor/RecipeDump.java` from vanilla's own
+//! `src/assets/recipes.nbt.gz` is written by `tools/extractor/RecipeDump.java` from vanilla's own
 //! `RecipeManager`: every recipe in vanilla's codec form (so results carry components exactly
 //! as vanilla saves them), the recipe-book entries as vanilla encodes them for the network,
 //! the `update_recipes` packet body, the stonecutter order and the crafting remainders.
@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock};
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicPtr, Ordering};
 
-static RAW: &[u8] = include_bytes!("../../assets/recipes.nbt.gz");
+static RAW: &[u8] = include_bytes!("../assets/recipes.nbt.gz");
 
 pub const COLORS: [&str; 16] = [
     "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray", "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
@@ -750,6 +750,7 @@ fn remainders(root: &Compound) -> HashMap<u16, ItemStack> {
 /// read again. Vanilla recipes keep their numbers; new ones come after them. Lookups and
 /// the book follow vanilla's order (by path, then namespace).
 /// `None` goes back to vanilla's own set.
+#[cfg(test)]
 pub fn install(pack: Option<BTreeMap<String, Compound>>) {
     set_current(pack.map_or(std::ptr::null_mut(), |pack| Box::into_raw(Box::new(made_of(pack)))));
 }

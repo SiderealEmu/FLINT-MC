@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build assets/bedrock_voxel_shapes.bin, the body of Bedrock's VoxelShapes packet.
+"""Build src/assets/bedrock_voxel_shapes.bin, the body of Bedrock's VoxelShapes packet.
 
 Bedrock Dedicated Server sends the block collision shapes before StartGame; blocks whose
 shape the game lacks lose their collision. The shapes are vanilla's, captured from Bedrock
@@ -7,7 +7,7 @@ Dedicated Server 1.26.70 and stored as network NBT by Dragonfly (MIT):
 server/world/voxel_shapes.nbt in github.com/df-mc/dragonfly. The 1.26.71.1 server sends
 the same 23,178 bytes.
 
-Usage: tools/gen_voxel_shapes.py <voxel_shapes.nbt> [assets/bedrock_voxel_shapes.bin]
+Usage: tools/gen_voxel_shapes.py <voxel_shapes.nbt> [src/assets/bedrock_voxel_shapes.bin]
 
 The output is the packet body as gophertunnel writes it: shapes (varuint count; per shape
 three u8 sizes, varuint-prefixed u8 storage, three varuint-prefixed f32 LE axis lists),
@@ -126,7 +126,7 @@ def main():
         name = e["name"].encode()
         out += uvar(len(name)) + name + struct.pack("<H", e["id"] & 0xFFFF)
     out += struct.pack("<H", root["custom_shape_count"] & 0xFFFF)
-    dst = sys.argv[2] if len(sys.argv) == 3 else "assets/bedrock_voxel_shapes.bin"
+    dst = sys.argv[2] if len(sys.argv) == 3 else "src/assets/bedrock_voxel_shapes.bin"
     open(dst, "wb").write(out)
     print(f"{dst}: {len(root['shapes'])} shapes, {len(root['name_map'])} names, "
           f"{root['custom_shape_count']} custom, {len(out)} bytes")

@@ -150,7 +150,7 @@ fn players_break_what_plugins_ask_for() {
     let refused = |s: &mut Sim, who, x| Host::break_block_as(s, "gems", who, at(x, -60, 0)).unwrap_err();
     assert_eq!(refused(&mut s, id, 5), "the player cannot break that block");
     assert_eq!(refused(&mut s, id, 9), "there is no block there");
-    assert_eq!(refused(&mut s, 5555, 3), "no such player");
+    assert_eq!(refused(&mut s, 5555, 3), "that player is not online");
     // Not before the tick is over, and not if something else is there by then.
     assert_eq!(s.world.get_block(3, -60, 0), st("coal_ore", &[]));
     s.set_block_flags([6, -60, 0], st("dirt", &[]), fl::ALL);
@@ -303,7 +303,7 @@ fn riders_go_where_a_plugin_moves_their_seat() {
     s.mount(pig, seat).unwrap();
     assert_eq!((s.vehicle(pig), s.passengers(seat)), (Some(seat), vec![pig]));
     let to = pl::Location { dimension: pl::Dimension::Overworld, x: 10.5, y: -50.0, z: 0.5, yaw: 45.0, pitch: 0.0 };
-    Host::teleport(&mut *s, seat, to);
+    Host::teleport(&mut *s, seat, to).unwrap();
     assert_eq!(s.mobs.list[&pig].pos, [10.5, -50.0, 0.5], "on the seat, wherever it was");
     assert!(s.dismount(pig));
     assert_eq!((s.vehicle(pig), s.passengers(seat).len()), (None, 0));

@@ -10,6 +10,7 @@
 //!
 //! Notes may say too much (then a thought is thrown away for nothing), never too little.
 
+use super::boxes::Boxes;
 use super::scene::Kinds;
 use crate::game::physics::Aabb;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -76,10 +77,10 @@ impl Notes {
     /// Bring what will be compared to this core.
     #[inline]
     pub fn fetch(&self) {
-        self.areas.first().map_or((), crate::game::crew::fetch);
-        self.item_areas.first().map_or((), crate::game::crew::fetch);
-        self.ids.first().map_or((), crate::game::crew::fetch);
-        self.chunks.first().map_or((), crate::game::crew::fetch);
+        self.areas.first().into_iter().for_each(crate::game::crew::fetch);
+        self.item_areas.first().into_iter().for_each(crate::game::crew::fetch);
+        self.ids.first().into_iter().for_each(crate::game::crew::fetch);
+        self.chunks.first().into_iter().for_each(crate::game::crew::fetch);
     }
 
     /// Take over what `new` has, in no more room than that needs: every mob keeps its notes.
@@ -213,26 +214,26 @@ pub fn hive(p: [i32; 3], full: bool) {
 }
 
 /// The boxes and types of what changed, before and after, by the column of 16 x 16 blocks the entity
-/// counts for (the scene's grid).
+/// counts for (the scene's grid). (A hair too large, as `Boxes` are: that is only one more thought in vain.)
 #[derive(Clone, Default)]
 struct Places {
-    cells: FxHashMap<(i32, i32), Vec<(Aabb, u16)>>,
+    cells: FxHashMap<(i32, i32), Boxes>,
 }
 
 impl Places {
     fn add(&mut self, cell: (i32, i32), bb: Aabb, ty: u16) {
-        self.cells.entry(cell).or_default().push((bb, ty));
+        self.cells.entry(cell).or_default().push(0, ty, &bb, cell);
     }
     fn touched(&self, mut areas: impl Iterator<Item = (Aabb, Kinds)>) -> bool {
         !self.cells.is_empty()
             && areas.any(|(a, kinds)| {
                 let a = &a;
                 let ([x0, z0], [x1, z1]) = super::scene::cells_of(a);
-                let hit = |c: &Vec<(Aabb, u16)>| c.iter().any(|(b, ty)| b.intersects(a) && kinds.has(*ty));
+                let hit = |k: (i32, i32), c: &Boxes| c.has(|ty| kinds.has(ty)) && c.touching(a, k).any(|(_, ty)| kinds.has(ty));
                 if (x1 - x0 + 1) as i64 * (z1 - z0 + 1) as i64 > self.cells.len() as i64 {
-                    return self.cells.iter().any(|(&(x, z), c)| (x0..=x1).contains(&x) && (z0..=z1).contains(&z) && hit(c));
+                    return self.cells.iter().any(|(&(x, z), c)| (x0..=x1).contains(&x) && (z0..=z1).contains(&z) && hit((x, z), c));
                 }
-                (x0..=x1).any(|x| (z0..=z1).any(|z| self.cells.get(&(x, z)).is_some_and(hit)))
+                (x0..=x1).any(|x| (z0..=z1).any(|z| self.cells.get(&(x, z)).is_some_and(|c| hit((x, z), c))))
             })
     }
 }

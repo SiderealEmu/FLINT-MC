@@ -88,6 +88,8 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   this way never wears down.
 - **A sky of their own:** `ticks` is the time of day it starts at. It goes on from there as
   the world's time does when `moving` is true, and stands still when it is false.
+  From 24000 on it is a time of another day than the world's, and the player sees that day's moon:
+  `ticks: 4 * 24000 + 18000` is a midnight without one. `server::day(None)` says which day it is.
 - **The player list:** `set_list_name` has it show another name (Java's Tab key, Bedrock's
   pause screen). A Bedrock player is sent the renamed player's skin again with it, so do not
   use it for something that changes every second. `set_list_order` moves a player up or down
@@ -225,11 +227,10 @@ fn enable() -> Result<Self, String> {
     Ok(Self::default())
 }
 
-fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) -> Outcome {
+fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) {
     for c in counted.iter().filter(|c| c.kind == "mined" && c.what.ends_with("_ore")) {
         self.pays(&player, 5 * c.by);                       // `by`: so many more; `now`: all of them
     }
-    Outcome::Allow
 }
 ```
 
@@ -275,9 +276,8 @@ seconds, so it goes on in the background, and the answer comes later:
 ```rust
 self.search = p.block_pos().find_structure("#minecraft:village")?;
 
-fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
+fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) {
     // found.id: "minecraft:village_plains"; found.pos (a structure's y says nothing)
-    Outcome::Allow
 }
 ```
 
@@ -377,6 +377,9 @@ player.set_breath(300)?;                                    // and `breath()` sa
 - `push` is all that belongs to one blow, whichever way the server's rules of combat work it out:
   sprinting, Knockback, Punch, the resistance of armour. It is asked about once, and the same on both
   editions. What a player does themselves (jump, run) is not in it.
+- `player.damage_with(6.0, "magic", None)?` hurts somebody in a way of its own: the kind of damage, one of the game's or a
+  [data pack's](land.md#world-generation-and-other-data-pack-files) (`"arena:laser"`), says whether armour and shields help, how
+  it sounds and what the message says when they die of it. With `Some(id)` at the end it is that player's or mob's doing.
 - After a blow the game lets nobody be hurt for half a second, except by something stronger, and then
   only by as much as it is stronger. That time is what `set_rest_after_hurt` changes: 0 for fights with
   fast blows, longer for calmer ones. A mob keeps it, a player has it until they leave.

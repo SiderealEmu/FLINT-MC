@@ -190,8 +190,11 @@ impl Earlier {
         let one = |((folder, from), _): (&(&str, u32), _)| {
             json!({ "directory": folder, "formats": { "min_inclusive": from, "max_inclusive": newest }, "min_format": from, "max_format": newest })
         };
-        let all: Vec<Json> = FOLDERS.iter().zip(self.folders).filter(|(_, used)| *used).map(one).collect();
-        (!all.is_empty()).then(|| json!({ "entries": all }))
+        // `formats` is for games before 1.21.9, which read no pack without it. Newer games refuse a pack that says it
+        // while no folder is for a format below 65, so the first one is always named, with files in it or not.
+        let any = self.folders.contains(&true);
+        let all: Vec<Json> = FOLDERS.iter().zip(self.folders).enumerate().filter(|(i, (_, used))| *used || *i == SOMEWHAT).map(|(_, f)| one(f)).collect();
+        any.then(|| json!({ "entries": all }))
     }
 }
 
@@ -561,7 +564,8 @@ mod tests {
         let files = e.rods("flint:block/hollow");
         let on = |k: usize| files[k].1["variants"]["facing=west,powered=true"].clone();
         assert_eq!((on(0)["model"].as_str(), on(1)["model"].as_str(), on(1)["y"].as_i64()), (Some("flint:block/hollow"), Some("minecraft:block/lightning_rod_on"), Some(270)));
-        assert!(files[1].0.starts_with("shelved/assets/") && e.overlays().unwrap()["entries"][0]["min_format"] == 69);
+        assert!(files[1].0.starts_with("shelved/assets/") && e.overlays().unwrap()["entries"][1]["min_format"] == 69);
+        assert_eq!(e.overlays().unwrap()["entries"][0]["min_format"], 63, "without it the newest game refuses the pack");
     }
 
     #[test]

@@ -169,6 +169,7 @@ impl Mobs {
         for (id, n) in self.moving.extract_if(.., |id, _| of(id).is_some()) {
             areas::here(to, of(&id).expect("it goes")).mobs.moving.insert(id, n);
         }
+        self.solids.hand_over(deal, to);
         for (id, n) in self.bodies.extract_if(.., |id, _| of(id).is_some()) {
             areas::here(to, of(&id).expect("it goes")).mobs.bodies.insert(id, n);
         }
@@ -228,6 +229,7 @@ impl Mobs {
     /// count.
     pub(super) fn follows(&mut self, of: &mut Mobs) {
         self.raids.counts_on(&of.raids);
+        of.shades.follow(&self.shades);
         if !of.no_visitors {
             of.lend_visitors(self);
         }
@@ -239,15 +241,15 @@ impl Mobs {
         self.scoreless.extend(of.scoreless.drain());
         self.framed.append(&mut of.framed);
         self.raids.after(&mut of.raids);
+        self.shades.after(&mut of.shades);
         if !of.no_visitors {
             of.lend_visitors(self);
         }
         of.store = None;
     }
 
-    /// Nothing is here that goes for a whole level at once: structures that move.
-    pub(super) fn stands_still(&self) -> bool {
-        self.moving.is_empty() && self.solids.is_empty() && self.shades.none()
+    pub(super) fn entities_loaded(&self, chunk: (i32, i32)) -> bool {
+        matches!(self.chunks.get(&chunk), Some(Saved::Loaded { .. }))
     }
 
     #[cfg(test)]
@@ -641,7 +643,7 @@ impl Sim {
         let now = self.now();
         Env {
             tick: self.world.game_time(),
-            day_time: self.time.day_time(),
+            day_time: self.time.day_time_in(self.dim()),
             difficulty: match self.s.difficulty {
                 0 => Difficulty::Peaceful,
                 1 => Difficulty::Easy,
@@ -740,6 +742,9 @@ impl Sim {
         mob::kinds::shulker::placed(&mut m);
         self.anger_is_back(&mut m);
         mob::decor::display::settle_look(&mut m);
+        if mob::sleep::sleeping(&m) {
+            mob::sleep::face(&mut m, &Region::new(&self.world));
+        }
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
@@ -888,7 +893,6 @@ impl Sim {
 
     /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") or a plugin's own
     /// ("gems:ruby_knight") at a position.
-    #[allow(dead_code)] // the commands thread calls it
     pub(crate) fn summon(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
         let (ty, own) = mob::own::named(name)?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
@@ -904,7 +908,7 @@ impl Sim {
     /// Whether the entities of a chunk of the active level are in the world. They come a few ticks
     /// after its blocks.
     pub(super) fn entities_loaded(&self, chunk: (i32, i32)) -> bool {
-        matches!(self.mobs.chunks.get(&chunk), Some(Saved::Loaded { .. }))
+        self.mobs.entities_loaded(chunk)
     }
 
     /// Bring saved entities in around players and put away those far from everyone
@@ -943,7 +947,7 @@ impl Sim {
                 self.mobs.poi.load_column(l.cx, l.cz, l.poi.as_ref(), None);
             }
             let mut had = !l.entities.is_empty();
-            let mut list = l.entities;
+            let list = l.entities;
             // Entities world generation placed (end crystals, structure mobs), once; a fresh
             // chunk also gets vanilla's chunk generation animals.
             let generated = self.world.take_generated_entities(ChunkPos { x: l.cx, z: l.cz });
@@ -977,7 +981,7 @@ impl Sim {
     fn ask_for_entities(&mut self) {
         let mut gone: Vec<(i32, i32)> = Vec::new();
         const SEEN: i32 = 10;
-        let reach = self.s.simulation_distance.max(self.s.view_distance.min(SEEN)) + 2;
+        let reach = self.s.simulation_distance.max(self.view_in(&self.world).min(SEEN)) + 2;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| p.chunk()).collect();
         // Chunks tickets hold (/forceload, portals, ender pearls) keep their entities in the
         // world.
@@ -1094,7 +1098,7 @@ impl Sim {
         if self.players.is_empty() {
             return;
         }
-        let (ticks, view) = (self.s.simulation_distance, self.s.view_distance.max(self.s.simulation_distance));
+        let (ticks, view) = (self.s.simulation_distance, self.view_in(&self.world).max(self.s.simulation_distance));
         let held: HashSet<(i32, i32)> = self.forced.held().collect();
         let arena = self.arena_active();
         let away = |from: &[(i32, i32)], c: (i32, i32)| from.iter().map(|p| (p.0 - c.0).abs().max((p.1 - c.1).abs())).min().unwrap_or(i32::MAX);
@@ -1256,7 +1260,6 @@ impl Sim {
 
     /// Hurt a mob from outside a mob tick (/damage, /kill): vanilla `hurtServer` with its
     /// death, drops and sounds. Returns whether it took the damage.
-    #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
         self.hurt_mob_with(id, amount, attacker.map_or(mob::Damage::of(kind), |a| mob::Damage::by(kind, a)))
     }
@@ -1313,7 +1316,6 @@ impl Sim {
     }
 
     /// A mob's full saved form (/data get entity, `nbt=` selectors).
-    #[allow(dead_code)]
     pub(crate) fn mob_nbt(&self, id: i32) -> Option<crate::nbt::Compound> {
         self.save_with_passengers(id)
     }
@@ -1336,7 +1338,6 @@ impl Sim {
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
     /// `mob_nbt` and hands the result back). The mob keeps its id and UUID (vanilla
     /// `EntityDataAccessor.setData`).
-    #[allow(dead_code)]
     pub(crate) fn load_mob_nbt(&mut self, id: i32, c: &crate::nbt::Compound) -> bool {
         self.mobs.list.wake(id);
         let Some(old) = self.mobs.list.get(&id) else { return false };
@@ -1412,7 +1413,6 @@ impl Sim {
 
     /// /summon with NBT: the type by name at a position, with the given saved data (vanilla
     /// summons with empty data run `finalizeSpawn`, those with data do not).
-    #[allow(dead_code)]
     pub(crate) fn summon_nbt(&mut self, name: &str, pos: [f64; 3], nbt: &crate::nbt::Compound) -> Option<i32> {
         let (ty, own) = mob::own::named(name)?;
         let t = mob::types::get(ty);
@@ -1556,8 +1556,12 @@ impl Sim {
     }
 
     fn steerers_look(&mut self) {
-        for p in self.players.values_mut() {
-            p.boarding_cooldown = (p.boarding_cooldown - 1).max(0);
+        // (Only who has to wait is touched: the picture of the others stays as it is.)
+        let waiting: Vec<i32> = self.players.values().filter(|p| p.boarding_cooldown > 0).map(|p| p.snap.id).collect();
+        for id in waiting {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.boarding_cooldown -= 1;
+            }
         }
         // A saddle put on or taken off, a stick in the hand: who steers may change any time.
         let ridden: Vec<i32> = self.players.values().filter_map(|p| p.vehicle).collect();
@@ -2459,6 +2463,7 @@ impl Sim {
 
     /// A player's right click on a mob (vanilla `ServerGamePacketListenerImpl.handleInteract`
     /// and `Player.interactOn`).
+    #[cfg(test)]
     pub(super) fn interact_mob(&mut self, id: i32, target: i32, hand: u8) {
         self.interact_mob_at(id, target, hand, [0.0; 3])
     }
@@ -2582,6 +2587,7 @@ impl Sim {
         match r {
             Interact::Pass => return,
             Interact::Silent => {
+                self.click.done = true;
                 self.adv_interacted(id, target, owner_before, pe.uuid, &item);
                 self.interaction_clicked(id, target);
                 return;
@@ -2639,6 +2645,7 @@ impl Sim {
             self.run_mob_actions(&env, &region, out);
         }
         self.adv_interacted(id, target, owner_before, pe.uuid, if bare { &ItemStack::EMPTY } else { &item });
+        self.click.done = true;
         if java {
             if unforeseen {
                 self.swing_server(id);
@@ -2848,11 +2855,13 @@ impl Sim {
     pub(super) fn track_mobs(&mut self) {
         let due = self.mobs.list.rest.round_begins();
         due.into_iter().for_each(|id| self.mobs.list.wake(id));
+        let refused = std::mem::take(&mut self.mobs.list.rest.refused);
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_busy(|id, m, out| {
             let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some() || m.unheard;
-            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !odd && mob::at_rest::may_rest(m)));
+            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !odd && mob::at_rest::may_rest(m) && !refused.has(id)));
         });
+        self.mobs.list.rest.refused = refused;
         let may_rest: Vec<i32> = looks.iter().filter(|l| l.4).map(|l| l.0.id).collect();
         let at_rest: Vec<Mark> = if self.players.is_empty() { Vec::new() } else { self.mobs.list.rest.asleep().copied().collect() };
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
@@ -2917,7 +2926,7 @@ impl Sim {
         // What is shown: to whom, and are they on Java. Who stands together sees the same at once.
         let mut shown: Vec<(Vec<i32>, bool, Vec<i32>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
-        let mut now = Vec::new();
+        let (mut now, mut ranges) = (Vec::new(), Ranges::default());
         let far_out: Vec<i32> = self.shown_on_bedrock(&players).map_or_else(Vec::new, |on| marks.iter().filter(|m| !on.contains(m.chunk)).map(|m| m.id).collect());
         for w in &players {
             let seen = self.mobs.seen.entry(w.id).or_default();
@@ -2933,7 +2942,7 @@ impl Sim {
                 kept.sort_unstable();
                 kept.dedup();
             }
-            w.look(&marks, seen, &kept, &mut now, &mut new, &mut lost);
+            w.look(&marks, seen, &kept, &mut ranges, &mut now, &mut new, &mut lost);
             std::mem::swap(seen, &mut now);
             if !new.is_empty() {
                 match shown.iter_mut().find(|(ids, java, _)| *java == w.java && *ids == new) {
@@ -3007,7 +3016,9 @@ impl Sim {
         self.track_grips();
         self.track_solids();
         self.keep_flat();
-        self.shade_structures(&players);
+        if !self.apart.as_ref().is_some_and(|a| a.in_areas()) {
+            self.shade_structures(&players);
+        }
         self.tell_minds();
         self.track_boss_bars();
         self.some_lie_down(&may_rest);
@@ -3019,14 +3030,109 @@ impl Sim {
         if list.rest.never || may_rest.is_empty() {
             return;
         }
-        let can: Vec<_> = may_rest.iter().filter_map(|id| list.get(id)).filter_map(|m| Some((m, mob::at_rest::may_miss(m)?))).collect();
+        let mut can: Vec<_> = may_rest.iter().filter_map(|id| list.get(id)).filter_map(|m| Some((m, mob::at_rest::may_miss(m)?))).collect();
         if can.is_empty() {
             return;
         }
         let (world, awake) = (self.world.clone(), self.awake());
         let region = Region::new(&world);
+        let (mut beside, mut kept_up) = (Vec::new(), Vec::new());
+        if can.iter().any(|(m, _)| mob::at_rest::by_blocks(m)) {
+            let calm = self.nothing_stirs();
+            let mut carts: FxHashMap<(i32, i32), Vec<[[i32; 3]; 2]>> = FxHashMap::default();
+            for c in self.near_carts() {
+                for x in c[0][0] >> 4..=c[1][0] >> 4 {
+                    for z in c[0][2] >> 4..=c[1][2] >> 4 {
+                        carts.entry((x, z)).or_default().push(c);
+                    }
+                }
+            }
+            let marked = self.knows().map_or_else(|| self.cmd.waypoints.by_hand(), |s| &s.by_hand);
+            can.retain(|(m, _)| {
+                if !mob::at_rest::by_blocks(m) {
+                    return true;
+                }
+                let cells = mob::at_rest::cells(m);
+                // (The space around a cart reaches further than a stand sticks out of its chunk.)
+                let near = carts.get(&(cells[0][0] >> 4, cells[0][2] >> 4)).into_iter().flatten();
+                let met = near.into_iter().any(|c| (0..3).all(|k| c[0][k] <= cells[1][k] && cells[0][k] <= c[1][k]));
+                let rests = calm && !met && !marked.contains(&m.id) && mob::at_rest::blocks_let_rest(m, &region);
+                if rests {
+                    beside.push((m.id, cells));
+                } else {
+                    kept_up.push(m.id);
+                }
+                rests
+            });
+        }
         let who = can.into_iter().map(|(m, can)| (Mark::new(m.id, m.pos, m.t.tracking as i32), can, awake.at(&region, m.pos))).collect();
         self.mobs.list.lie_down(who);
+        kept_up.into_iter().for_each(|id| self.mobs.list.rest.refused.add(id));
+        for (id, cells) in beside {
+            let [lo, hi] = cells;
+            let mut new = 0;
+            for x in lo[0]..=hi[0] {
+                for z in lo[2]..=hi[2] {
+                    new += (lo[1]..=hi[1]).filter(|&y| world.watch_block([x, y, z])).count();
+                }
+            }
+            self.mobs.list.rest.rests_beside(id, cells, new);
+        }
+    }
+
+    /// Whether what rests by the blocks around it can: no ship of a plugin is about, which moves by
+    /// itself, and nobody looks at which blocks things are in.
+    fn nothing_stirs(&self) -> bool {
+        self.mobs.moving.is_empty() && !self.passes_are_watched()
+    }
+
+    /// The blocks round each cart that armor stands push away, as far as it may get in a tick.
+    fn near_carts(&self) -> Vec<[[i32; 3]; 2]> {
+        let near = |m: &Box<Mob>| {
+            let far = 4.0 + m.vel.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            let bb = m.bb().inflate(far, far, far);
+            [bb.min, bb.max].map(|p| p.map(|v| v.floor() as i32))
+        };
+        self.mobs.list.of_kind(mob::types_gen::id::MINECART).map(near).collect()
+    }
+
+    /// The turns of the mobs begin: whoever rests by what is around him has one if that is not as it was.
+    pub(super) fn wake_by_surroundings(&mut self) {
+        if !self.mobs.list.rest.any_beside() {
+            return;
+        }
+        if self.mobs.list.rest.watched_too_many() {
+            return self.watch_anew();
+        }
+        if !self.nothing_stirs() {
+            return self.wake_all_beside();
+        }
+        for [lo, hi] in self.near_carts() {
+            for id in self.mobs.list.rest.beside(lo, hi) {
+                self.mobs.list.wake(id);
+                // (Where one passes, more may come, or the same again.)
+                self.mobs.list.rest.refused.add(id);
+            }
+        }
+    }
+
+    pub(super) fn wake_all_beside(&mut self) {
+        for id in self.mobs.list.rest.all_beside() {
+            self.mobs.list.wake(id);
+        }
+    }
+
+    /// Those that rest beside a block that has changed have a turn again, machines and mobs.
+    pub(super) fn wake_by_blocks(&mut self) {
+        if !self.world.watched_blocks_changed() {
+            return;
+        }
+        for p in self.world.watched_changes() {
+            self.tickers.changed(&p);
+            for id in self.mobs.list.rest.beside(p, p) {
+                self.mobs.list.wake(id);
+            }
+        }
     }
 }
 
@@ -3144,35 +3250,67 @@ impl Watcher {
     /// Go through all mobs (`marks`) and those this player saw (`seen`), both lowest id first:
     /// which are in sight `now`, which of them are `new`, and which are `lost`. Those in `kept`
     /// (lowest id first too) are kept from this player.
-    fn look(&self, marks: &[Mark], seen: &[i32], kept: &[i32], now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+    fn look(&self, marks: &[Mark], seen: &[i32], kept: &[i32], ranges: &mut Ranges, now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+        ranges.are_of(self);
+        // (Written down either way, and written over if it is out of sight: whether a mob is in sight
+        // is no better than a coin for the processor to guess.)
         now.clear();
-        let mut old = seen.iter().copied().peekable();
-        // Few kinds of mob have a range of their own: keep the last one worked out.
-        let (mut tracking, mut range_sqr) = (0, -1.0);
+        now.resize(marks.len(), 0);
+        let mut n = 0;
         for m in marks {
-            // Nearly all mobs are out of sight and were before.
-            if !self.in_chunks(m) && old.peek().is_none_or(|&o| o > m.id) {
-                continue;
-            }
-            while let Some(o) = old.next_if(|&o| o < m.id) {
+            now[n] = m.id;
+            n += (self.in_chunks(m) & (self.dist_sqr(m) <= ranges.sqr(self, m.tracking))) as usize;
+        }
+        now.truncate(n);
+        if !kept.is_empty() {
+            now.retain(|id| kept.binary_search(id).is_err());
+        }
+        // In nearly all ticks nothing comes or goes.
+        if now[..] == *seen {
+            return;
+        }
+        let mut old = seen.iter().copied().peekable();
+        for &id in &*now {
+            while let Some(o) = old.next_if(|&o| o < id) {
                 lost.push(o);
             }
-            let had = old.next_if_eq(&m.id).is_some();
-            if m.tracking != tracking {
-                tracking = m.tracking;
-                // Markers are for the server alone (a tracking range of nothing).
-                range_sqr = if tracking <= 0 { -1.0 } else { self.reach(tracking).powi(2) };
-            }
-            if self.in_chunks(m) && self.dist_sqr(m) <= range_sqr && (kept.is_empty() || kept.binary_search(&m.id).is_err()) {
-                now.push(m.id);
-                if !had {
-                    new.push(m.id);
-                }
-            } else if had {
-                lost.push(m.id);
+            if old.next_if_eq(&id).is_none() {
+                new.push(id);
             }
         }
         lost.extend(old);
+    }
+}
+
+/// How far (squared) one player sees what is tracked so many chunks far. Kept from one player to the
+/// next: most have the same settings.
+struct Ranges {
+    /// The view and the percentage these are of.
+    of: Option<(i32, i32)>,
+    sqr: [f64; 33],
+}
+
+impl Default for Ranges {
+    fn default() -> Ranges {
+        Ranges { of: None, sqr: [-1.0; 33] }
+    }
+}
+
+impl Ranges {
+    fn are_of(&mut self, w: &Watcher) {
+        let of = Some((w.view, w.range_pct));
+        if self.of != of {
+            self.of = of;
+            self.sqr = std::array::from_fn(|t| Self::work_out(w, t as i32));
+        }
+    }
+    fn work_out(w: &Watcher, tracking: i32) -> f64 {
+        // Markers are for the server alone (a tracking range of nothing).
+        if tracking <= 0 { -1.0 } else { w.reach(tracking).powi(2) }
+    }
+    #[inline]
+    fn sqr(&self, w: &Watcher, tracking: i32) -> f64 {
+        self.sqr.get(tracking as usize).copied().unwrap_or_else(|| Self::work_out(w, tracking))
     }
 }
 
@@ -3199,18 +3337,18 @@ mod look_tests {
     /// One walk through both lists finds the same as asking about every mob on its own.
     #[test]
     fn a_look_finds_what_changed() {
-        let mut r = fastrand::Rng::with_seed(5);
+        let (mut r, mut ranges) = (fastrand::Rng::with_seed(5), Ranges::default());
         for _ in 0..300 {
             let at = |r: &mut fastrand::Rng| [(r.f64() - 0.5) * 300.0, 64.0, (r.f64() - 0.5) * 300.0];
             let pos = at(&mut r);
             let w = Watcher { id: 1, java: true, pos, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), view: r.i32(2..12), range_pct: [100, 50, 250][r.usize(..3)], uuid: Uuid::nil() };
             let ids: Vec<i32> = (0..60).filter(|_| r.bool()).collect();
-            let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32][r.usize(..6)])).collect();
+            let mobs: Vec<(i32, [f64; 3], i32)> = ids.into_iter().map(|id| (id, at(&mut r), [0, 4, 5, 8, 10, 32, 40][r.usize(..7)])).collect();
             let seen: Vec<i32> = (0..70).filter(|_| r.bool()).collect();
             let marks: Vec<Mark> = mobs.iter().map(|&(id, p, t)| Mark::new(id, p, t)).collect();
             let (mut now, mut new, mut lost) = (vec![9], Vec::new(), Vec::new());
             let kept: Vec<i32> = (0..60).filter(|_| r.u8(..8) == 0).collect();
-            w.look(&marks, &seen, &kept, &mut now, &mut new, &mut lost);
+            w.look(&marks, &seen, &kept, &mut ranges, &mut now, &mut new, &mut lost);
             let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1) && !kept.contains(&m.0)).map(|m| m.0).collect();
             assert_eq!(now, want);
             assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());
@@ -3224,7 +3362,7 @@ impl Sim {
     /// `getPlayerViewDistance`; here the distance their connection is tuned to), never past
     /// the server's.
     pub(super) fn watchers(&self) -> Vec<Watcher> {
-        let view = self.s.view_distance;
+        let view = self.view_in(&self.world);
         let range_pct = self.knows().map_or_else(|| self.cmd.admin.settings.entity_broadcast_range_percentage, |s| s.range_pct);
         self.players
             .values()
@@ -3351,7 +3489,6 @@ impl Sim {
     }
 
     /// An entity's velocity (items, experience orbs and mobs).
-    #[allow(dead_code)]
     pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
         self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
     }
@@ -3383,7 +3520,6 @@ impl Sim {
     }
 
     /// Set an entity's velocity (a slime block launching it); viewers are told.
-    #[allow(dead_code)]
     pub(super) fn set_entity_velocity(&mut self, id: i32, vel: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;

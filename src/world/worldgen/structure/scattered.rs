@@ -154,10 +154,10 @@ impl Piece for DesertPyramid {
                 }
             }
 
-            let mut north_stairs = bs!("sandstone_stairs[facing=north]");
-            let mut south_stairs = bs!("sandstone_stairs[facing=south]");
-            let mut east_stairs = bs!("sandstone_stairs[facing=east]");
-            let mut west_stairs = bs!("sandstone_stairs[facing=west]");
+            let north_stairs = bs!("sandstone_stairs[facing=north]");
+            let south_stairs = bs!("sandstone_stairs[facing=south]");
+            let east_stairs = bs!("sandstone_stairs[facing=east]");
+            let west_stairs = bs!("sandstone_stairs[facing=west]");
             b.fill(w, cbb, 0, 0, 0, 4, 9, 4, bs!("sandstone"), bs!("air"), false);
             b.fill(w, cbb, 1, 10, 1, 3, 10, 3, bs!("sandstone"), bs!("sandstone"), false);
             b.place(w, north_stairs, 2, 10, 0, cbb);
@@ -584,10 +584,10 @@ impl Piece for JungleTemple {
         b.fill_with(w, cbb, 4, 9, 10, 4, 9, 10, false, r, &mut stone_selector);
         b.fill_with(w, cbb, 7, 9, 10, 7, 9, 10, false, r, &mut stone_selector);
         b.fill_with(w, cbb, 5, 9, 7, 6, 9, 7, false, r, &mut stone_selector);
-        let mut east_stairs = bs!("cobblestone_stairs[facing=east]");
-        let mut west_stairs = bs!("cobblestone_stairs[facing=west]");
-        let mut south_stairs = bs!("cobblestone_stairs[facing=south]");
-        let mut north_stairs = bs!("cobblestone_stairs[facing=north]");
+        let east_stairs = bs!("cobblestone_stairs[facing=east]");
+        let west_stairs = bs!("cobblestone_stairs[facing=west]");
+        let south_stairs = bs!("cobblestone_stairs[facing=south]");
+        let north_stairs = bs!("cobblestone_stairs[facing=north]");
         b.place(w, north_stairs, 5, 9, 6, cbb);
         b.place(w, north_stairs, 6, 9, 6, cbb);
         b.place(w, south_stairs, 5, 9, 8, cbb);
@@ -635,7 +635,7 @@ impl Piece for JungleTemple {
         b.place(w, bs!("tripwire_hook[facing=west,attached=true]"), 4, -3, 8, cbb);
         b.place(w, bs!("tripwire[east=true,west=true,attached=true]"), 2, -3, 8, cbb);
         b.place(w, bs!("tripwire[east=true,west=true,attached=true]"), 3, -3, 8, cbb);
-        let mut redstone_wire_ns = bs!("redstone_wire[north=side,south=side]");
+        let redstone_wire_ns = bs!("redstone_wire[north=side,south=side]");
         b.place(w, redstone_wire_ns, 5, -3, 7, cbb);
         b.place(w, redstone_wire_ns, 5, -3, 6, cbb);
         b.place(w, redstone_wire_ns, 5, -3, 5, cbb);
@@ -684,7 +684,7 @@ impl Piece for JungleTemple {
         b.place(w, bs!("chiseled_stone_bricks"), 8, -2, 11, cbb);
         b.place(w, bs!("chiseled_stone_bricks"), 9, -2, 11, cbb);
         b.place(w, bs!("chiseled_stone_bricks"), 10, -2, 11, cbb);
-        let mut lever = bs!("lever[facing=north,face=wall]");
+        let lever = bs!("lever[facing=north,face=wall]");
         b.place(w, lever, 8, -2, 12, cbb);
         b.place(w, lever, 9, -2, 12, cbb);
         b.place(w, lever, 10, -2, 12, cbb);
@@ -758,10 +758,10 @@ impl Piece for SwampHut {
         b.place(w, bs!("cauldron"), 4, 2, 6, cbb);
         b.place(w, bs!("oak_fence"), 1, 2, 1, cbb);
         b.place(w, bs!("oak_fence"), 5, 2, 1, cbb);
-        let mut north_stairs = bs!("spruce_stairs[facing=north]");
-        let mut east_stairs = bs!("spruce_stairs[facing=east]");
-        let mut west_stairs = bs!("spruce_stairs[facing=west]");
-        let mut south_stairs = bs!("spruce_stairs[facing=south]");
+        let north_stairs = bs!("spruce_stairs[facing=north]");
+        let east_stairs = bs!("spruce_stairs[facing=east]");
+        let west_stairs = bs!("spruce_stairs[facing=west]");
+        let south_stairs = bs!("spruce_stairs[facing=south]");
         b.fill(w, cbb, 0, 4, 1, 6, 4, 1, north_stairs, north_stairs, false);
         b.fill(w, cbb, 0, 4, 2, 0, 4, 7, east_stairs, east_stairs, false);
         b.fill(w, cbb, 6, 4, 2, 6, 4, 7, west_stairs, west_stairs, false);

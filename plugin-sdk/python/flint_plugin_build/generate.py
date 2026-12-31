@@ -150,6 +150,14 @@ def is_there(f) -> bool:
     return {"at", "only"} <= {p.name for p in f.params}
 
 
+def fails_as(f, defaults: dict) -> str:
+    """What the answer of a call that can fail is about: whether it was done (`done`), or a value, which is not there if whom
+    it was about is gone (`quiet`) or fails then as well (`gives`). Empty: it cannot fail."""
+    if not f.fails:
+        return ""
+    return "done" if f.result.of[0] is None else "quiet" if f.name in defaults["gone-is-nothing"]["calls"] else "gives"
+
+
 def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     """The module `_flint_tables`, which the SDK imports inside a plugin. `unnamed`: the calls that
     this plugin's file does not name."""
@@ -170,19 +178,21 @@ def tables(api: Api, defaults: dict, unnamed: Iterable[str] = ()) -> str:
     functions = {}
     for f in api.functions:
         params = [(snake(p.name), compact_in(api, defaults, f.name, p), *(() if left is MISSING else (left,))) for p, left in zip(f.params, when_left_off(api, defaults, f))]
-        functions[snake(f.name)] = (params, f.result is not None and f.result.kind == "result")
+        functions[snake(f.name)] = (params, fails_as(f, defaults))
     events = {snake(e.name.removeprefix("on-")): (snake(e.name), [snake(p.name) for p in e.params], compact(api, e.result)) for e in api.events}
     # What else plugins may call an event, as other servers do.
     others = {snake(word): [snake(one.removeprefix("on-")) for one in meant] for word, meant in defaults.get("elsewhere", {}).items()}
     about = {snake(e.name.removeprefix("on-")): of for e in api.events if (of := about_what(api, e))}
     theirs = {of: {brief: snake(f.name) for brief, f in calls.items()} for of, calls in asked_of_them(api, defaults).items()}
     there = [snake(f.name) for f in api.functions if is_there(f)]
-    parts = {"version": api.version, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "there": there, "ids": [snake(name) for name in defaults.get("gives-ids", {}).get("of-entities", ())], "changes_them": frozenset(snake(name) for name in defaults.get("changes-them", {}).get("calls", ())), "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
+    before = {snake(was): snake(f.name) for f in api.functions for was in f.was}
+    parts = {"version": api.version, "before": before, "types": types, "functions": functions, "events": events, "about": about, "theirs": theirs, "there": there, "ids": [snake(name) for name in defaults.get("gives-ids", {}).get("of-entities", ())], "changes_them": frozenset(snake(name) for name in defaults.get("changes-them", {}).get("calls", ())), "others": others, "unnamed": frozenset(unnamed), "instead": instead_of(defaults), "otherwise": said_otherwise(api, defaults), "reads": read_otherwise(defaults), "speaks": {pascal(of): snake(field) for of, field in defaults.get("speaks-for", {}).items() if of in api.types}}
     return "".join(f"{name} = {value!r}\n" for name, value in parts.items())
 
 
 def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
-    """What people call the fields of a record, with what is right (a name, or a sentence), or with a sample of where it belongs."""
+    """What people call the fields of a record and what a call takes, with what is right (a name, or a sentence), or with a sample of where it belongs."""
+    calls = {f.name for f in api.functions}
 
     def right(own):
         if isinstance(own, str):
@@ -192,9 +202,9 @@ def said_otherwise(api: Api, defaults: dict) -> dict[str, dict]:
         return {re.sub("(?<=[a-z])(?=[A-Z])", "_", key).lower(): right(one) if isinstance(one, (dict, list)) else one for key, one in own.items()}
 
     return {
-        pascal(of): {name.replace("-", ""): right(own) for names, own in fields.items() for name in names.split()}
+        (snake if of in calls else pascal)(of): {name.replace("-", ""): right(own) for names, own in fields.items() for name in names.split()}
         for of, fields in defaults.get("said-otherwise", {}).items()
-        if of in api.types
+        if of in calls or of in api.types
     }
 
 
@@ -381,21 +391,38 @@ class Stubs:
                 fields.setdefault(snake(member.name), is_ if member.name == "id" else f"{is_} | None")
             out += "".join(f"    @property\n    def {field}(self) -> {is_}: ...\n" for field, is_ in fields.items())
         for brief, f in [*both.items(), *((snake(f.name), f) for f in self.api.functions if both and is_there(f))]:
-            result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
             params = self.params(f, ("at", "only") if is_there(f) else (f.params[0].name,))
-            doc = self.doc(f.doc, "        ")
+            doc = self.doc(self.said(f), "        ")
             if brief == "show_form":
                 out += "    @overload\n    def show_form(self, **form: Any) -> int: ...\n    @overload\n"
             if brief == "set_equipment":
-                out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n    @overload\n"
-                out += f"    def set_equipment(self, *, {WORN}) -> None: ...\n    @overload\n"
+                out += "    @overload\n    def set_equipment(self, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> bool: ...\n    @overload\n"
+                out += f"    def set_equipment(self, *, {WORN}) -> bool: ...\n    @overload\n"
             if is_there(f):
-                out += f"    @overload\n    def {brief}(self, {self.params(f, ('only',))}) -> None: ...\n    @overload\n"
-            out += f"    def {brief}(self{', ' if params else ''}{params}) -> {of_ids(self.of(result, False)) if self.gives_ids(f) else self.of(result, False)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
+                out += f"    @overload\n    def {brief}(self, {self.params(f, ('only',))}) -> bool: ...\n    @overload\n"
+            out += f"    def {brief}(self{', ' if params else ''}{params}) -> {self.answer(f)}:" + (f"\n{doc}        ...\n" if doc else " ...\n")
+            for was in f.was:
+                out += f'    @deprecated("It is `{brief}` now.")\n    def {snake(was)}(self{", " if params else ""}{params}) -> {self.answer(f)}: ...\n'
         return out + (OF_PLAYERS if name in ("Player", "EntityId") else "")
 
     def gives_ids(self, f) -> bool:
         return f.name in self.defaults.get("gives-ids", {}).get("of-entities", ())
+
+    def answer(self, f) -> str:
+        """What a call gives back."""
+        how = fails_as(f, self.defaults)
+        if how == "done":
+            return "bool"
+        said = self.of(f.result.of[0] if f.result and f.result.kind == "result" else f.result, False)
+        if self.gives_ids(f):
+            said = of_ids(said)
+        return f"{said} | None" if how == "quiet" and said != "bool" and "None" not in said else said
+
+    def said(self, f) -> list[str]:
+        """What is said of a call, with what comes of it if whom it is about is gone."""
+        how = fails_as(f, self.defaults)
+        nothing = "`False`" if self.answer(f) == "bool" else "`None`"
+        return [*f.doc, *([] if how in ("", "gives") else ["", f"{nothing} if whom or what it is about is gone."])]
 
     def init(self, named: Named) -> str:
         fields = [(m, when_left_out(self.api, self.defaults, named, m)) for m in named.members]
@@ -427,8 +454,12 @@ class Stubs:
             type = self.api.real(p.type)
             inner = self.api.real(type.of[0]) if type.kind == "option" else type
             said = self.timed(f.name, p)
-            if p.name in ENTITIES and inner.kind == "s32":
+            if inner.kind == "s32" and (p.name in ENTITIES or p.name == "by" and type.kind == "option"):
                 said = "HasId | None" if type.kind == "option" else "HasId"
+            if p.name == "only":
+                said = "HasId | Sequence[HasId] | None"
+            if p.name == "seen-by":
+                said = "str | Sequence[Player | str] | None"
             if p.name == "holder":
                 said = "Player | Entity | str"
             if f.name == "get-player":
@@ -459,6 +490,8 @@ class Stubs:
             if " = " not in out[-1]:
                 out[-1] += " = ..."
             out.append("**rest: Any")
+        if f.name == "hide-player":
+            out.append("*, only: Sequence[Player | str] | Player | str | None = None")
         return ", ".join(out)
 
     def types(self) -> str:
@@ -478,22 +511,22 @@ class Stubs:
         return text.replace("from .types import ...", f"from .types import ({', '.join(used)})", 1)
 
     def server(self) -> str:
-        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, Literal, overload\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n']
+        parts = [HEAD, '"""Everything a plugin can ask the server for. What cannot be done raises a `ServerError` that says why."""\n\nfrom collections.abc import Mapping, Sequence\nfrom typing import Any, Literal, overload\n\nfrom typing_extensions import deprecated\n\nfrom .types import ...\n\nclass ServerError(Exception):\n    """The server cannot do that; the text says why."""\n    kind: ErrorKind\n    """`error.kind == "gone"`: whom or what it was about is not there (any more)."""\n    def __init__(self, message: str, kind: ErrorKindLike = "other") -> None: ...\n']
         for f in self.api.functions:
-            result = f.result.of[0] if f.result and f.result.kind == "result" else f.result
-            doc = self.doc(f.doc, "    ")
+            doc = self.doc(self.said(f), "    ")
             if f.name == "log":
                 # (`server.log("Ready")`)
                 parts.append("@overload\ndef log(*what: object) -> None: ...\n@overload")
             if f.name == "show-form":
                 parts.append("@overload\ndef show_form(player: HasId, /, **form: Any) -> int: ...\n@overload")
             if f.name == "highest-block":
-                parts.append("@overload\ndef highest_block(pos: BlockPosLike, /) -> int | None: ...\n@overload")
+                parts.append("@overload\ndef highest_block(pos: BlockPosLike, /) -> int | None: ...\n@overload\ndef highest_block(x: float, z: float, /) -> int | None: ...\n@overload")
             if f.name == "set-equipment":
-                parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> None: ...\n@overload")
-                parts.append(f"def set_equipment(id: HasId, /, *, {WORN}) -> None: ...\n@overload")
-            answer = of_ids(self.of(result, False)) if self.gives_ids(f) else self.of(result, False)
-            parts.append(f"def {snake(f.name)}({self.params(f)}) -> {answer}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
+                parts.append("@overload\ndef set_equipment(id: HasId, slot: Mapping[EquipmentSlotLike, ItemStackLike | str | None], /, *, drop_chance: float | None = None) -> bool: ...\n@overload")
+                parts.append(f"def set_equipment(id: HasId, /, *, {WORN}) -> bool: ...\n@overload")
+            parts.append(f"def {snake(f.name)}({self.params(f)}) -> {self.answer(f)}:" + (f"\n{doc}    ...\n" if doc else " ...\n"))
+            # (As it was called before.)
+            parts += [f'@deprecated("It is `{snake(f.name)}` now.")\ndef {snake(was)}({self.params(f)}) -> {self.answer(f)}: ...\n' for was in f.was]
         return self.with_types(parts)
 
     def on(self) -> str:
@@ -509,9 +542,10 @@ class Stubs:
                 for sort in (r"[fsu]\d+", "string", "list"):
                     answer += next((f" | {self.of(type, True)}" for type in cases if re.fullmatch(sort, self.api.real(type).kind)), "")
                 answer += " | bool"
-            answer = answer.removesuffix(" | None") + " | None"
+            # (Nobody waits for an answer to what only tells.)
+            answer = "object" if is_.kind == "named" and is_.name == "heard" else answer.removesuffix(" | None") + " | None"
             doc = [f"`def ...({names})`", "", *(self.doc(e.doc, "").strip().strip('"').strip().split("\n"))]
-            answer += " | Coroutine[Any, Any, Any]"
+            answer += "" if answer == "object" else " | Coroutine[Any, Any, Any]"
             # (A function can leave out what it does not need.)
             run = " | ".join(f"Callable[[{', '.join(told[:n])}], {answer}]" for n in range(len(told), -1, -1))
             name, about = snake(e.name.removeprefix("on-")), about_what(self.api, e)
@@ -605,6 +639,8 @@ from collections.abc import Collection, Mapping, Sequence
 from enum import Enum, Flag
 from typing import Any, ClassVar, Generic, Literal, Protocol, TypeAlias, TypeVar, overload
 
+from typing_extensions import deprecated
+
 from ._area import Area
 from ._menus import OpenMenu
 
@@ -684,9 +720,9 @@ def stray_defaults(api: Api, defaults: dict) -> list[str]:
     all = {t.name: {m.name for m in t.members} for t in api.types.values() if t.kind == "record"}
     timed = {t.name: [m.name for m in t.members] for t in api.types.values()} | {f.name: [p.name for p in f.params] for f in api.functions}
     stray = [f"{name}.{one}" for name, own in [*defaults.get("times", {}).items(), *defaults.get("data", {}).items()] for one in own if one not in timed.get(name, ())]
-    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "not-asked-of", "said-otherwise", "read-otherwise", "speaks-for", "gives-ids", "changes-them") for field in fields if field not in all.get(type, ())]
+    stray += [f"{type}.{field}" for type, fields in defaults.items() if type not in ("calls", "times", "data", "elsewhere", "instead", "not-asked-of", "said-otherwise", "read-otherwise", "speaks-for", "gives-ids", "changes-them", "gone-is-nothing") for field in fields if field not in all.get(type, ())]
     stray += [f"gives-ids {name}" for names in defaults.get("gives-ids", {}).values() for name in names if name not in {f.name for f in api.functions}]
-    stray += [f"changes-them {name}" for name in defaults.get("changes-them", {}).get("calls", ()) if name not in {f.name for f in api.functions}]
+    stray += [f"{of} {name}" for of in ("changes-them", "gone-is-nothing") for name in defaults.get(of, {}).get("calls", ()) if name not in {f.name for f in api.functions}]
     stray += [f"not-asked-of {name}" for names in defaults.get("not-asked-of", {}).values() for name in names.split() if name not in {f.name for f in api.functions}]
     for of, fields in defaults.get("said-otherwise", {}).items():
         own = timed.get(of, ())

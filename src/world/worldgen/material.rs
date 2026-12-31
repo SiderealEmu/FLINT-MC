@@ -199,6 +199,7 @@ struct Case {
     block: Option<u16>,
 }
 
+#[cfg(test)]
 pub(crate) fn block_state(s: &str) -> Result<u16, String> {
     let (name, props) = match s.split_once('[') {
         Some((n, p)) => (n, p.trim_end_matches(']')),
@@ -474,7 +475,6 @@ impl Rules {
         self.clay_bands[(y + offset + 192).rem_euclid(192) as usize]
     }
 
-    #[allow(dead_code)]
     pub fn getter_count(&self) -> usize {
         self.getter_keys.len()
     }
@@ -1174,7 +1174,6 @@ impl Extensions {
     }
 }
 
-#[allow(dead_code)]
 fn _anchors(r: &Rules) -> super::df::Anchors {
     r.anchors
 }

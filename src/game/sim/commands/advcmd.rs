@@ -632,6 +632,12 @@ impl Sim {
         true
     }
 
+    /// Whether an advancement has to do with whoever gets it and nothing around them.
+    pub(in crate::game::sim) fn gives_to_one_only(&self, advancement: &str) -> bool {
+        let tree = &self.cmd.adv.tree;
+        tree.get(&ns(advancement)).is_none_or(|i| tree.list[i].rewards.loot.is_empty() && tree.list[i].rewards.function.is_none())
+    }
+
     /// `AdvancementRewards.grant`: experience, loot, recipes and a function.
     fn grant_rewards(&mut self, id: i32, i: usize) {
         let tree = self.cmd.adv.tree.clone();

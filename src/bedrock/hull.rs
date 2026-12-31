@@ -13,7 +13,7 @@
 //! heads east and rolls would have no one way to write her turn.
 //!
 //! Only plain cubes with one picture round their sides and one at both ends can be drawn so
-//! (`assets/hull_cubes.txt` lists the game's own, by `tools/gen_hull_cubes.py`). The pictures are
+//! (`src/assets/hull_cubes.txt` lists the game's own, by `tools/gen_hull_cubes.py`). The pictures are
 //! those the client has for its blocks. Nobody can stand on such an entity or hit it: for that,
 //! each block near the player still has a fox, unseen and with nothing in its mouth
 //! (`mobs::under`).
@@ -63,7 +63,7 @@ impl Looks {
             }
             (n < MOST_LOOKS).then_some(n as u16)
         };
-        let game = include_str!("../../assets/hull_cubes.txt").lines().filter_map(|line| {
+        let game = include_str!("../assets/hull_cubes.txt").lines().filter_map(|line| {
             let mut words = line.split(' ');
             let (name, side) = (words.next()?, words.next()?);
             // (What light goes through is not drawn by these: glass, ice.)

@@ -70,13 +70,13 @@ impl Sim {
         }
         let stacks = items.iter().map(|i| slot_stack(i.as_ref())).collect::<Result<Vec<_>, _>>()?;
         self.enter_player(id);
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         if p.view().gives_back() {
             // (With nothing else to carry they have room for all of it: nothing falls to the ground.)
             (0..ALL).for_each(|i| p.inv.set(i, ItemStack::EMPTY));
             self.close_screen(id, true);
         }
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         let nothing = std::iter::repeat(ItemStack::EMPTY);
         stacks.into_iter().chain(nothing).take(ALL).enumerate().for_each(|(i, s)| p.inv.set(i, s));
         Ok(())
@@ -97,7 +97,7 @@ impl Sim {
 
     pub(super) fn plug_set_ender_chest(&mut self, id: i32, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
         let stacks = items.iter().map(|i| slot_stack(i.as_ref())).collect::<Result<Vec<_>, _>>()?;
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         if stacks.len() > p.ender.len() {
             return Err(format!("an ender chest has {} slots, not {}", p.ender.len(), stacks.len()));
         }

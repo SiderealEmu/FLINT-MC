@@ -43,7 +43,7 @@ fn names() -> Vec<String> {
     storage::keys("scene.").into_iter().map(|k| k["scene.".len()..].to_string()).collect()
 }
 
-fn tell_names() -> Result<(), String> {
+fn tell_names() -> Result<(), Error> {
     server::set_command_names(SCENES, &names())
 }
 
@@ -171,19 +171,17 @@ impl Plugin for Cinema {
         Ok(Cinema { watchers: BTreeMap::new() })
     }
 
-    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
+    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) {
         if let Some(w) = self.watchers.get_mut(&player.id).filter(|w| sneaking && w.sees) {
             w.task.cancel();
             *w = Watcher { task: tasks::start(leave(player)), sees: false };
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         if let Some(w) = self.watchers.remove(&player.id) {
             w.task.cancel();
         }
-        Outcome::Allow
     }
 }
 

@@ -4,7 +4,9 @@
 # it sets no tag. The owner reads it on the Releases page and presses "Publish" (or deletes it).
 #   .github/scripts/draft_release.sh 0.9.0 [commit]
 # With a commit it takes the files of the development build that was made from that one, so main
-# can go on while somebody tries it. (GitHub keeps them for 90 days.)
+# can go on while somebody tries it. (GitHub keeps them for 90 days.) A release with only repairs
+# is made beside main, on a branch whose ci.yml checks and builds it as main is, and is merged into
+# main before this: its job "release build" stands for the development build.
 # The files are not built anew: those of a development build have passed every check on all
 # systems. A number is given once: with a tag, a release or a draft of that number there
 # already, nothing happens.
@@ -12,6 +14,8 @@
 # Needs GH_TOKEN (contents: write, and actions: read for a commit) and GITHUB_REPOSITORY, on Linux
 # with an x86-64 processor. For a commit also Rust and all of main's history.
 # DRY_RUN=1 does all of it but the draft, and prints the notes.
+# PUBLISH=1 also publishes the draft, once GitHub is seen to hold the files that were checked. GitHub
+# lets no workflow set a tag on a commit whose workflow files are not main's, so that is looked at first.
 set -euo pipefail
 version="${1:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Which version? Like this: $0 0.9.0"; exit 1; }
@@ -42,19 +46,22 @@ else
   # An earlier one: what the run of main has kept that published it.
   commit="$(git rev-parse --verify -q "$wanted^{commit}")" || stop "There is no commit $wanted."
   git merge-base --is-ancestor "$commit" HEAD || stop "$wanted is not a commit of main."
+  [ -z "${PUBLISH:-}" ] || git diff --quiet "$commit" HEAD -- .github/workflows \
+    || stop "The workflow files of $wanted are not main's: GitHub would not let this publish it."
   run=
-  for id in $(api "actions/workflows/ci.yml/runs?head_sha=$commit&branch=main&event=push" --jq '.workflow_runs[].id'); do
-    [ "$(api "actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "development build")][0].conclusion')" != success ] || run=$id
+  for id in $(api "actions/workflows/ci.yml/runs?head_sha=$commit&event=push" --jq '.workflow_runs[].id'); do
+    [ "$(api "actions/runs/$id/jobs?per_page=100" --jq 'any(.jobs[]; (.name == "development build" or .name == "release build") and .conclusion == "success")')" != true ] || run=$id
   done
-  [ -n "$run" ] || stop "No development build was made from $wanted: not every check has passed there."
+  [ -n "$run" ] || stop "No development or release build was made from $wanted: not every check has passed there."
   gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern 'flint-*' --dir "$work/builds"
   for system in linux-x86_64 linux-arm64 macos-arm64; do
     install -m 755 "$work/builds/flint-$system/flint" "$work/files/flint-$system"
   done
   install -m 755 "$work/builds/flint-windows-x86_64/flint.exe" "$work/files/flint-windows-x86_64.exe"
   git worktree add -q --detach "$work/source" "$commit"
-  (cd "$work/source" && cp LICENSE LICENSING.md "$work/files/" \
-    && { cat THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$work/files/THIRD_PARTY_NOTICES.md")
+  # (Until December 31, 2026 the two pages were beside LICENSE, not in docs/.)
+  (cd "$work/source" && { [ ! -f docs/LICENSING.md ] || cd docs; } && cp "$work/source/LICENSE" LICENSING.md "$work/files/" \
+    && { cat THIRD_PARTY_NOTICES.md; echo; "$work/source/.github/scripts/library_licenses.py"; } > "$work/files/THIRD_PARTY_NOTICES.md")
   git worktree remove --force "$work/source"
   sums > "$work/held"
   later="$(git log --no-merges --format='  %h %s' "$commit..HEAD" -- "$notes" docs/getting-started.md)"
@@ -123,4 +130,11 @@ gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --latest --target "
   --title "$title" --notes-file "$work/notes.md" "$work"/files/*
 # What GitHub holds must be what was checked.
 gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | "\(.digest) \(.name)"' | sort | diff "$work/held" -
-echo "The draft of $title is on $page/releases. It is out once somebody presses Publish there."
+if [ -z "${PUBLISH:-}" ]; then
+  echo "The draft of $title is on $page/releases. It is out once somebody presses Publish there."
+  exit 0
+fi
+gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+[ "$(api "git/ref/tags/$tag" --jq .object.sha)" = "$commit" ] || stop "$title is out, but the tag $tag does not name $commit."
+[ "$(api releases/latest --jq .tag_name)" = "$tag" ] || stop "$title is out, but it is not the latest release."
+echo "$title is out: $page/releases/tag/$tag"

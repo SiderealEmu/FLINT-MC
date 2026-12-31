@@ -35,9 +35,14 @@ impl Sim {
         }
     }
 
+    /// How far around players the chunks of a world are the real ones, at the most.
+    pub(super) fn view_in(&self, w: &World) -> i32 {
+        w.far_options().map_or(self.s.view_distance, |o| o.real_distance)
+    }
+
     /// How far a player is shown the world, and how far of that it runs.
     pub(super) fn distances_for(&self, p: &Player) -> Event {
-        Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance, own: p.own_view }
+        Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance, own: p.own_view, set: self.cmd.view_set }
     }
 
     pub(super) fn plug_shake(&mut self, id: i32, strength: f32, ticks: u32) {

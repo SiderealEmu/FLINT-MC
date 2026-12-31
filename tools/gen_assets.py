@@ -4,7 +4,7 @@ import json, struct, os, sys, glob
 import bedrock_states
 import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'assets')
+OUT = os.path.join(ROOT, 'src', 'assets')
 # Inputs (see README "Regenerating data"):
 VAN = os.environ.get('VANILLA_REPORTS', '/tmp/vanilla/gen/reports')     # java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports
 MD = os.environ.get('MINECRAFT_DATA', '/tmp/ref/minecraft-data/data')  # PrismarineJS/minecraft-data checkout
@@ -201,7 +201,6 @@ with open(os.path.join(ROOT, 'src/data/generated.rs'), 'w') as f:
     for k, v in consts.items(): f.write(f'pub const {k}: u16 = {v};\n')
     f.write(f'pub const JAVA_STATE_COUNT: usize = {len(table)};\n')
     f.write(f"pub const ENTITY_PLAYER: i32 = {ent['minecraft:player']['protocol_id']};\n")
-    f.write(f"pub const BEDROCK_SHIELD_ID: i16 = {item_ids['minecraft:shield']};\n")
     f.write(f"pub const BEDROCK_STATE_AIR: u32 = {bedrock_hash('minecraft:air', {})};\n")
     # item -> default block state for placing blocks (Java)
     pairs = []

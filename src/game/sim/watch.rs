@@ -139,7 +139,7 @@ impl Sim {
     fn tell_sky(&self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         let (rain, thunder) = self.weather_for(p).unwrap_or((0.0, 0.0));
-        p.send(Event::Time(Self::time_for(p, self.full_time_sync())));
+        p.send(Event::Time(Self::time_for(p, self.time_told_in(p.snap.dim))));
         p.send(Event::Weather(WeatherUpdate { started: Some(rain > 0.0), rain: Some(rain), thunder: Some(thunder) }));
     }
 

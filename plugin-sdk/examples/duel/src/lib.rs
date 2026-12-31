@@ -66,9 +66,9 @@ impl Plugin for Duel {
         Outcome::Allow
     }
 
-    fn on_blow(&mut self, player: Player, blow: Blow) -> Outcome {
+    fn on_blow(&mut self, player: Player, blow: Blow) {
         if !has_greatsword(&player) {
-            return Outcome::Allow;
+            return;
         }
         let now = server::current_tick();
         let (next, last) = self.combos.get(&player.id).copied().unwrap_or_default();
@@ -76,23 +76,20 @@ impl Plugin for Duel {
         let next = if blow.charge < 0.9 || now > last + PAUSE { 0 } else { next };
         self.combos.insert(player.id, ((next + 1) % COMBO.len(), now));
         _ = player.play(COMBO[next]);
-        Outcome::Allow
     }
 
-    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
+    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) {
         _ = if !sneaking {
             player.stop_playing()
         } else if has_greatsword(&player) {
             player.play("guard")
         } else {
-            return Outcome::Allow;
+            return;
         };
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.combos.remove(&player.id);
-        Outcome::Allow
     }
 }
 

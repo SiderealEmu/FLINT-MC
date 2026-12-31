@@ -141,7 +141,7 @@ fn eyes_go_under_at_the_surface() {
     floor(&mut t, 0);
     let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
     t.set_block_flags([0, 2, 0], st("water", &[("level", "0")]), 2);
-    let mut under = |t: &mut Sim, eye: f64| {
+    let under = |t: &mut Sim, eye: f64| {
         t.players.get_mut(&id).unwrap().snap.pos.y = eye - 1.62;
         let p = &t.players[&id];
         t.player_eye_in_water(p)

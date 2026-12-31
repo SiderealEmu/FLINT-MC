@@ -214,7 +214,7 @@ pub struct Facts {
 pub fn facts() -> &'static Facts {
     static F: OnceLock<Facts> = OnceLock::new();
     F.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../../../assets/block_faces.bin");
+        static RAW: &[u8] = include_bytes!("../../../assets/block_faces.bin");
         let mut out = Vec::new();
         assert!(crate::net::deflate::inflate(false, RAW, &mut out, 1 << 20), "block_faces.bin");
         let n = u32::from_le_bytes(out[..4].try_into().unwrap()) as usize;
@@ -370,14 +370,11 @@ pub fn in_tag(s: u16, t: &Bits) -> bool {
 /// Block indices and tags the feature code checks often.
 pub struct Blocks {
     pub air: u16,
-    pub cave_air: u16,
-    pub void_air: u16,
     pub water: u16,
     pub lava: u16,
     pub bedrock: u16,
     pub leaves: &'static Bits,
     pub logs: &'static Bits,
-    pub dirt: &'static Bits,
     pub s_air: u16,
     pub s_cave_air: u16,
     pub s_void_air: u16,
@@ -389,14 +386,11 @@ pub fn blocks() -> &'static Blocks {
     static B: Reloaded<Blocks> = Reloaded::new();
     B.get_or_init(|| Blocks {
         air: block_index("air"),
-        cave_air: block_index("cave_air"),
-        void_air: block_index("void_air"),
         water: block_index("water"),
         lava: block_index("lava"),
         bedrock: block_index("bedrock"),
         leaves: tag("leaves"),
         logs: tag("logs"),
-        dirt: tag("dirt"),
         s_air: default_state("air"),
         s_cave_air: default_state("cave_air"),
         s_void_air: default_state("void_air"),
@@ -492,6 +486,16 @@ pub struct Extra {
     pub kept: crate::nbt::Compound,
 }
 
+impl Extra {
+    /// For land that is only seen from afar, after each of its steps: no tick of it will ever run. Only
+    /// those stay that the steps of the chunks around may still ask for (`Region::has_block_tick`).
+    pub fn never_ticks(&mut self) {
+        self.fluid_ticks = Vec::new();
+        self.block_ticks.retain(|t| super::shape_blocks::asks_for_ticks(t.1));
+        self.block_ticks.shrink_to_fit();
+    }
+}
+
 impl Proto {
     /// After the terrain step: prime the final heightmaps and copy the worldgen ones
     /// (`ChunkStatusTasks.generateNoise`), and count non-air blocks.
@@ -582,26 +586,29 @@ impl Proto {
         }
     }
 
-    /// `set_raw` for the blocks of a column from `low` up to `high`, all in the chunk. `to` says what one becomes,
-    /// if anything, and how many blocks more that is not air. How many there are that became something.
-    pub fn replace_up(&mut self, x: i32, z: i32, low: i32, high: i32, mut to: impl FnMut(u16) -> Option<(u16, i16)>) -> usize {
-        let (mut y, mut n) = (low, 0);
-        while y <= high {
-            let (from, section) = (self.idx(x, y, z), ((y - self.min_y) >> 4) as usize);
-            let here = (high - y + 1).min(16 - ((y - self.min_y) & 15)) as usize;
+    /// `set_raw` for the blocks of columns, all in the chunk: of each `z * 16 + x`, the lowest and the highest. `to` says
+    /// what a block becomes, if anything, and how many blocks more that is not air. How many there are that became something.
+    pub fn replace_up(&mut self, columns: &[(usize, i32, i32)], mut to: impl FnMut(u16) -> Option<(u16, i16)>) -> usize {
+        let Some(low) = columns.iter().map(|c| c.1 - self.min_y).min() else { return 0 };
+        let high = columns.iter().map(|c| c.2 - self.min_y).max().unwrap();
+        let mut n = 0;
+        for section in low as usize / 16..=high as usize / 16 {
+            let some = match self.blocks.section(section) {
+                Values::All(b) => to(b).is_some(),
+                Values::Few(few) => few.values().iter().any(|&b| to(b).is_some()),
+                Values::Each(_) => true,
+            };
+            if !some {
+                continue;
+            }
+            let blocks = self.blocks.array_of(section);
+            let first = self.min_y + section as i32 * 16;
             let mut more = 0;
-            if let Some(blocks) = self.blocks.plain(section) {
-                for b in blocks[from % 4096..].iter_mut().step_by(256).take(here) {
+            for &(place, low, high) in columns {
+                for y in (low - first).max(0)..=(high - first).min(15) {
+                    let b = &mut blocks[y as usize * 256 + place];
                     if let Some((new, m)) = to(*b) {
                         *b = new;
-                        more += m;
-                        n += 1;
-                    }
-                }
-            } else {
-                for i in (from..).step_by(256).take(here) {
-                    if let Some((new, m)) = to(self.blocks[i]) {
-                        self.blocks.set(i, new);
                         more += m;
                         n += 1;
                     }
@@ -611,7 +618,6 @@ impl Proto {
                 let there = &mut self.extra.non_air[section];
                 *there = there.wrapping_add_signed(more);
             }
-            y += here as i32;
         }
         n
     }
@@ -856,6 +862,14 @@ impl<'a> Region<'a> {
         }
         Some(highest)
     }
+    /// Whether a column of an area has an OCEAN_FLOOR_WG of `y` or more.
+    pub fn floor_reaches(&self, low: [i32; 2], high: [i32; 2], y: i32) -> bool {
+        // (For the many veins that are up in the sky.)
+        if self.highest_floor(low, high).is_some_and(|top| top < y) {
+            return false;
+        }
+        (low[1]..=high[1]).any(|z| (low[0]..=high[0]).any(|x| self.height_at(Hm::OceanFloorWg, x, z) >= y))
+    }
     pub fn heightmap_pos(&self, hm: Hm, p: P) -> P {
         p.at_y(self.height_at(hm, p.x, p.z))
     }
@@ -1077,7 +1091,7 @@ impl<'a> Region<'a> {
     }
 }
 
-/// Debugging aid for tests: FLINT_TRACE=x0,y0,z0,x1,y1,z1 prints every write in that box.
+// Debugging aid for tests: FLINT_TRACE=x0,y0,z0,x1,y1,z1 prints every write in that box.
 #[cfg(test)]
 thread_local! {
     /// What is placing blocks now (feature or structure), for FLINT_TRACE.
@@ -1363,21 +1377,6 @@ impl TreeBin {
     }
 }
 
-impl Bin {
-    fn len(&self) -> usize {
-        match self {
-            Bin::List(v) => v.len(),
-            Bin::Tree(t) => t.order.len(),
-        }
-    }
-    fn to_vec(&self) -> Vec<P> {
-        match self {
-            Bin::List(v) => v.clone(),
-            Bin::Tree(t) => t.points().collect(),
-        }
-    }
-}
-
 impl JSet {
     pub fn new() -> Self {
         Self::default()
@@ -1459,19 +1458,6 @@ impl JSet {
         true
     }
 
-    /// Removes a position (tree bins keep their order; vanilla's re-balancing on removal is
-    /// not modelled, no feature removes from these sets).
-    pub fn remove(&mut self, p: P) -> bool {
-        if !self.members.remove(&p) {
-            return false;
-        }
-        let i = Self::spread(p) & (self.buckets.len() - 1);
-        let mut v = self.buckets[i].to_vec();
-        v.retain(|q| *q != p);
-        self.buckets[i] = Bin::List(v);
-        true
-    }
-
     #[inline]
     pub fn contains(&self, p: P) -> bool {
         self.members.contains(&p)
@@ -1500,10 +1486,6 @@ impl JSet {
             }
         }
         out
-    }
-    #[allow(dead_code)]
-    fn bin_sizes(&self) -> Vec<usize> {
-        self.buckets.iter().map(|b| b.len()).collect()
     }
 }
 
@@ -1608,6 +1590,10 @@ mod tests {
         }
         for _ in 0..4000 {
             let p = P::new(r.next_int_bound(52) - 18, r.next_int_bound(70) - 3, r.next_int_bound(52) - 18);
+            if w.can_write(p) && !w.is_outside_build_height(p.y) {
+                use super::super::basic::{air_beside, raw};
+                assert_eq!(air_beside(&w, p), Dir::ALL.iter().any(|&d| is_air(raw(&w, p.rel(d)))), "{p:?}");
+            }
             let around = w.around(p);
             for i in 0..27 {
                 let q = p.offset(i / 9 - 1, i / 3 % 3 - 1, i % 3 - 1);
@@ -1625,11 +1611,17 @@ mod tests {
             let (x, z, low) = (r.next_int_bound(16), r.next_int_bound(16), r.next_int_bound(60));
             let high = low + r.next_int_bound(64 - low);
             let ch = &mut *w.chunks[4];
+            if low % 5 == 0 {
+                // (Sections of one or a few kinds of block are changed too.)
+                ch.blocks = super::super::super::layers::Layers::from_slice(&ch.blocks.to_vec());
+            }
             let (mut blocks, mut non_air) = (ch.blocks.clone(), ch.extra.non_air.clone());
             let to = |s: u16| if s == stone { Some(air) } else if s == water || is_air(s) && low % 2 == 0 { Some(stone) } else { None };
             let mut n = 0;
-            for y in low..=high {
-                let i = ch.idx(x, y, z);
+            // Two columns, one a little higher.
+            let columns = [((z * 16 + x) as usize, low, high), ((z * 16 + x) as usize ^ 5, low + 1, high)];
+            for (at, y) in columns.iter().flat_map(|&(at, low, high)| (low..=high).map(move |y| (at, y))) {
+                let i = y as usize * 256 + at;
                 if let Some(new) = to(blocks[i]) {
                     let there = &mut non_air[(y / 16) as usize];
                     *there = *there + is_air(blocks[i]) as u16 - is_air(new) as u16;
@@ -1637,7 +1629,7 @@ mod tests {
                     n += 1;
                 }
             }
-            assert_eq!(ch.replace_up(x, z, low, high, |s| to(s).map(|new| (new, is_air(s) as i16 - is_air(new) as i16))), n);
+            assert_eq!(ch.replace_up(&columns, |s| to(s).map(|new| (new, is_air(s) as i16 - is_air(new) as i16))), n);
             assert!(ch.blocks == blocks && ch.extra.non_air == non_air);
         }
     }

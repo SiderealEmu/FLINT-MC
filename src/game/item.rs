@@ -448,8 +448,16 @@ impl ItemStack {
                 for (name, v) in tooltip {
                     c.insert(format!("minecraft:{name}"), v);
                 }
-                shown.write_java_own_patch(b);
+                shown.write_java_lined_patch(b);
             }
+            None => self.write_java_lined_patch(b),
+        }
+    }
+
+    /// `write_java_own_patch`, with the lines plugins put below the names of items.
+    fn write_java_lined_patch(&self, b: &mut Vec<u8>) {
+        match crate::plugin::item_lines::with_lines(self) {
+            Some(shown) => shown.write_java_own_patch(b),
             None => self.write_java_own_patch(b),
         }
     }
@@ -503,7 +511,6 @@ impl ItemStack {
 
     /// Read a stack in `OPTIONAL_STREAM_CODEC` form. Components Flint cannot decode make the
     /// whole read fail, since this format has no lengths to skip them by.
-    #[allow(dead_code)]
     pub fn read_java(r: &mut Reader) -> DResult<ItemStack> {
         Self::read_java_impl(r, false)
     }
@@ -515,6 +522,7 @@ impl ItemStack {
         // A plugin item comes back with what Flint tells clients about it: that is the
         // plugin's to say, not the stack's.
         crate::plugin::traits::without_lines(&mut s);
+        crate::plugin::item_lines::without_lines(&mut s);
         if let Some(c) = crate::plugin::content::get() {
             c.without_java_name(&mut s);
         }

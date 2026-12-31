@@ -83,7 +83,7 @@ pub fn biomes_up_to(c: &Chunk, from: i32) -> (Vec<u8>, i32) {
 
 /// One biome in place of several. (Any of them will do: the one in the middle is likely to be that of the
 /// sections beside it.)
-fn one(biomes: &Blocks) -> Blocks {
+pub(super) fn one(biomes: &Blocks) -> Blocks {
     Blocks::one(biomes.get(8 << 8 | 8 << 4 | 8))
 }
 
@@ -104,7 +104,7 @@ impl World {
 
     /// The height a chunk's blocks end at. None: it is not at hand.
     fn top(&self, pos: ChunkPos) -> Option<i32> {
-        self.glance(pos).map(|c| min_y() + c.highest_non_empty_section().map_or(0, |s| s as i32 + 1) * 16)
+        self.sections_filled(pos).map(|n| min_y() + n as i32 * 16)
     }
 }
 

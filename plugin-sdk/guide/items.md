@@ -236,14 +236,13 @@ Content::new()
             .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
             .durability(500)))
 
-fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) -> Outcome {
+fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) {
     if item.id == "gems:ruby_bow" && ticks >= 5 {
         let power = (ticks as f32 / 20.0).min(1.0);
         let _ = player.shoot(&Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power));
         let _ = server::wear_item(player.id, hand, 1);
         let _ = server::set_item_cooldown(player.id, "gems:ruby_bow", 20);
     }
-    Outcome::Allow
 }
 ```
 
@@ -574,12 +573,21 @@ crafts:
 for item in server::items() {
     // "minecraft:oak_planks", "Oak Planks", 64, Some(CreativeTab::Construction)
     info!("{} is called {}", item.id, item.name);
+    if let Some(food) = item.food {
+        // 5 half drumsticks and a saturation of 6 for bread; other plugins' food has it too.
+        server::set_item_lines(&item.id, &[format!("§7Fills {} of 20", food.nutrition)])?;
+    }
 }
 for recipe in server::recipes_for("gems:wand") {
     // Each ingredient is a list of the items that will do.
     let cells = recipe.ingredients.iter().map(|any| any.first());
 }
 ```
+
+`set_item_lines` puts lines under the name of an item, the game's own or another plugin's, wherever a
+player sees it: colours (`§7`) and icons work in them. They are only in what players are sent. The items
+stay as they are, stack as ever and lose the lines when the plugin stops. Say them in `enable`: who has
+the item already reads new lines when it is sent to them again.
 
 - `items` lists every item once: the game's in the order of the creative inventory, those in
   no tab (command blocks, barriers), then every plugin's own. The list stays the same while

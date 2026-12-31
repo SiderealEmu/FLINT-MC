@@ -24,12 +24,12 @@ final class Waiting {
         WAITING.put(key(kind, number), new Asked((Consumer<Object>) then, player));
     }
 
-    /** Hands an answer on. Null: nobody here waits for that one. */
-    static Outcome arrived(int kind, int number, Object answer) {
+    /** Hands an answer on. False: nobody here waits for that one. */
+    static boolean arrived(int kind, int number, Object answer) {
         Asked asked = WAITING.remove(key(kind, number));
-        if (asked == null) return null;
+        if (asked == null) return false;
         asked.then.accept(answer);
-        return Outcome.ALLOW;
+        return true;
     }
 
     /** Whoever left answers no more. */

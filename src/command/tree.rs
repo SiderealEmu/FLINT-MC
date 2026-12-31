@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-static TREE_Z: &[u8] = include_bytes!("../../assets/commands.json.z");
+static TREE_Z: &[u8] = include_bytes!("../assets/commands.json.z");
 
 /// How an argument node parses its text (vanilla `SerializableArgument` types).
 #[derive(Clone, Debug, PartialEq)]
@@ -687,15 +687,15 @@ mod tests {
     #[test]
     fn java_packet_matches_vanilla() {
         let t = tree();
-        for (lvl, want) in [(0u8, &include_bytes!("../../tests/fixtures/commands_level0.bin")[..]), (4, &include_bytes!("../../tests/fixtures/commands_level4.bin")[..])] {
+        for (lvl, want) in [(0u8, &include_bytes!("../test_data/commands_level0.bin")[..]), (4, &include_bytes!("../test_data/commands_level4.bin")[..])] {
             let got = t.java_packet(lvl);
             if let Some(i) = got.iter().zip(want.iter()).position(|(a, b)| a != b) {
                 panic!("level {lvl}: first difference at byte {i} of {}/{}: got {:?} want {:?}", got.len(), want.len(), &got[i.saturating_sub(20)..(i + 40).min(got.len())], &want[i.saturating_sub(20)..(i + 40).min(want.len())]);
             }
         }
-        assert_eq!(t.java_packet(0), include_bytes!("../../tests/fixtures/commands_level0.bin"));
-        assert_eq!(t.java_packet(2), include_bytes!("../../tests/fixtures/commands_level2.bin"));
-        assert_eq!(t.java_packet(4), include_bytes!("../../tests/fixtures/commands_level4.bin"));
+        assert_eq!(t.java_packet(0), include_bytes!("../test_data/commands_level0.bin"));
+        assert_eq!(t.java_packet(2), include_bytes!("../test_data/commands_level2.bin"));
+        assert_eq!(t.java_packet(4), include_bytes!("../test_data/commands_level4.bin"));
     }
 
     /// With items and blocks of plugins, an id stands beside each item and block of a command:

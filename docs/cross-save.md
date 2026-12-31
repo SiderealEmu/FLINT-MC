@@ -1,88 +1,43 @@
-# Cross-save: one save on Java and Bedrock
+# Cross-Save: One Account Across Java & Bedrock
 
-If you play Minecraft on both editions, you can have one save on a Flint server instead of
-two. Link your Java and your Bedrock account once, and whichever game you join with, you are the
-same player.
+Players who own both Java Edition and Bedrock Edition can link their accounts on a Flint server to share a single save — same inventory, location, advancements, and permissions regardless of which edition they log in with.
 
-## Linking your accounts
+## Linking Your Accounts
 
-1. Join the server with one of your accounts, Java or Bedrock, and type `/link`. You get a
-   code, good for 10 minutes. You may leave the game now.
-2. Join with the other account and type `/link <code>`.
-3. Flint shows which account you are about to link, and asks which save you want to keep. Type
-   `/link <code> java` or `/link <code> bedrock` (on Java you can click on it).
+1. Join on either edition and run `/link`. Flint gives you a temporary code valid for 10 minutes.
+2. Join on your other edition and run `/link <code>`.
+3. Choose which existing save to keep: `/link <code> java` or `/link <code> bedrock` (clickable on Java).
 
-If your save is one that has to move, you are asked to join again. That's all: you never have to
-do it again on this server.
+If your active save changes, you'll be asked to reconnect once. After that, linking is permanent on this server.
 
 > [!IMPORTANT]
-> Never give your code to anyone, and never type in a code somebody else gave you. Linked
-> accounts are one player, so the other person would have your things and your rights.
+> Never share your `/link` code or enter someone else's. Linked accounts share full inventory, world access, and operator permissions.
 
-## What is shared
+## What Is Shared
 
-Everything the server keeps about a player:
+- Inventory, armor, ender chest, XP, health, hunger, and potion effects
+- Position, dimension, and respawn point
+- Advancements, statistics, and unlocked recipes
+- Operator status, whitelist entry, plugin permissions, and plugin player data
+- Scoreboard entries, teams, and tamed pets (pets tamed on Bedrock transfer to your linked Java UUID)
 
-- inventory, armour, ender chest, experience, health, hunger and effects
-- where you are, and where you respawn
-- statistics, advancements and unlocked recipes
-- operator rights, the whitelist, plugin permissions and what plugins remember about you
-- scores and teams
-- pets: animals you tamed on Bedrock before you linked follow your Java account from then on
-
-On Bedrock you play under your Java name, with your Bedrock skin.
-
-You can be in the game on one edition at a time. Joining on the other takes over, as when you
-log in twice with one account.
-
-## What happens to the other save
-
-It is put away, not deleted, and comes back if you unlink. Scores and teams under your old
-Bedrock name stay with that name. If you were an operator on Bedrock only, your Java account
-has to be made one: `/op` with either name does that. `/deop`, `/ban`, `/pardon` and
-`/whitelist` take either name, too.
+When logged in via Bedrock, you appear under your Java username with your Bedrock skin. You can only be online on one edition at a time (joining on the other kicks the first session, just like double-logging).
 
 ## Unlinking
 
-Type `/unlink`, then `/unlink confirm`. The shared save stays with your Java account. Your
-Bedrock account goes back to the save that was put away.
+Run `/unlink` followed by `/unlink confirm`. The shared save stays on your Java account, and your original Bedrock save (which Flint preserved rather than deleting) is restored.
 
-## For server owners
+## Server Owner Controls
 
-Cross-save is on by default and changes nothing for players who don't link. It is one line in
-`flint.toml`:
+Cross-save is **enabled by default** (`cross_save = true` in `flint.toml`) and does nothing for unlinked players. Level-3+ operators and the console can manage it live:
 
-```toml
-cross_save = true
-```
+| Command | Action |
+| --- | --- |
+| `/crosssave` | Show status and linked account count |
+| `/crosssave on` / `off` | Toggle cross-save (saved to `flint.toml`; existing links remain stored) |
+| `/crosssave list` | List linked accounts |
+| `/crosssave unlink <player>` | Unlink a player's accounts |
 
-Operators (level 3 and up) and the console can also switch it while the server runs. Flint saves
-the choice in `flint.toml`:
+Bans, ops, and whitelist commands apply to both linked accounts. Mappings are stored in `linked-accounts.json` (include it in off-site backups). If a plugin overrides `/link`, players can use `/crosssave link` and `/crosssave unlink`.
 
-| Command | What it does |
-|---|---|
-| `/crosssave` | Says whether it is on, and how many players are linked |
-| `/crosssave on`, `/crosssave off` | Turns it on or off |
-| `/crosssave list` | Lists the linked accounts |
-| `/crosssave unlink <player>` | Separates a player's accounts |
-
-While it is off, linked players who join on Bedrock have the save that was put away. The links
-are kept, and count again once it is on.
-
-A ban on one of two linked accounts keeps out both.
-
-The links are in `linked-accounts.json`, next to `ops.json`. Keep it with your backups.
-
-If a plugin has its own `/link` or `/unlink`, that one goes first. Players can then use
-`/crosssave link` and `/crosssave unlink`.
-
-## Why players have to link at all
-
-A server can't tell by itself that two accounts belong to one person. Java accounts have an ID
-from Mojang and Bedrock accounts one from Xbox Live, and neither login says anything about the
-other, even when both belong to the same Microsoft account. Names are no proof: anybody can
-have your Java name as their gamertag. By typing a code that was given to one account into the
-other, you show that both are yours.
-
-With `online_mode = false` the server doesn't check accounts at all, so there a link is only as
-safe as everything else.
+*(Why manual linking is required: Mojang Java UUIDs and Xbox Live Bedrock XUIDs don't expose any link between each other, even under the same Microsoft account, and usernames aren't proof of ownership. With `online_mode = false`, account identity isn't verified, so linking has the same security as offline mode.)*

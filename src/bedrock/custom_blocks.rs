@@ -4,7 +4,7 @@
 //! carries a list of block definitions, which Bedrock Dedicated Server fills with
 //! vanilla's data-driven blocks (snow bricks, polished calcite, ...). A plugin's block
 //! is one more entry in that list, laid out as the server's own entry for a plain full
-//! cube is (compare `minecraft:snow_bricks` in `assets/bedrock_block_definitions.bin`).
+//! cube is (compare `minecraft:snow_bricks` in `src/assets/bedrock_block_definitions.bin`).
 //! The client then knows the block by name, with the network id every block has: the
 //! hash of its name and states (`data::bedrock_block_hash`). Its pictures and sounds come
 //! from the resource pack (`plugin::content`).
@@ -31,9 +31,11 @@
 //! a cube has boxes for what one walks against and points at, both laid out as BDS lays
 //! them out for an add-on block.
 
-use crate::data::blocks::{Look, Shape};
+use crate::data::blocks::{Look, Shape, flag as state_flag, registry};
+use crate::data::outlines;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{Put, Reader};
+use crate::plugin::block_looks;
 use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
 use crate::plugin::cuts::{self, Fills};
 use crate::plugin::doors;
@@ -600,19 +602,103 @@ fn transformation([rx, ry, rz]: [i32; 3]) -> Tag {
 /// a count and then each block's name and definition) and the plugins' blocks after it.
 pub fn write_definitions(b: &mut Vec<u8>, vanilla: &[u8]) {
     let blocks = content::get().map_or(&[][..], |c| &c.blocks);
-    if blocks.is_empty() {
+    let looks = content::get().and_then(|c| c.block_looks.as_ref()).map_or(&[][..], |l| &l.blocks);
+    if blocks.is_empty() && looks.is_empty() {
         b.extend_from_slice(vanilla);
         return;
     }
     let mut r = Reader::new(vanilla);
     let count = r.uvar().unwrap_or(0);
-    b.uvar(count + blocks.len() as u32);
+    b.uvar(count + (blocks.len() + looks.len()) as u32);
     b.bytes(r.rest());
     for (k, block) in blocks.iter().enumerate() {
         b.str(&block.id);
         crate::nbt::write_bedrock_network(&definition(block, k), b);
     }
+    for (id, says) in looks {
+        b.str(id);
+        b.bytes(says);
+    }
 }
+
+/// The definition of the block that a state of the game's own is to Bedrock's players where a resource pack gives it a look
+/// of its own (`plugin::block_looks`): as hard, as bright and as large as that state is. `number`: the block's.
+pub fn look(state: u16, d: &block_looks::Drawn, number: i32) -> Compound {
+    let r = registry();
+    // (Water that stands in it is a block of its own there, and takes its own light.)
+    let state = if r.prop(state, "waterlogged").is_some() { r.with_prop(state, "waterlogged", "false") } else { state };
+    let info = r.info(state);
+    let sixteenths = |b: &[f32; 6]| ([b[0], b[1], b[2]].map(|v| v * 16.0), [b[3], b[4], b[5]].map(|v| v * 16.0));
+    let around = |all: &[[f32; 6]]| all.iter().copied().reduce(|a, b| std::array::from_fn(|i| if i < 3 { a[i].min(b[i]) } else { a[i].max(b[i]) }));
+    let walked = &r.shapes[info.shape as usize];
+    // (More boxes than these the game does not take.)
+    let walked = if walked.len() > MOST_BOXES { around(walked).into_iter().collect() } else { walked.clone() };
+    let full = |b: &[f32; 6]| *b == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+    let cube = walked.len() == 1 && full(&walked[0]);
+    let pointed = around(outlines::unmoved(state));
+    let [collision, mut selection] = boxes_of(&walked.iter().map(sixteenths).collect::<Vec<_>>(), sixteenths(&pointed.unwrap_or([0.0, 0.0, 0.0, 1.0, 1.0, 1.0])));
+    if let (None, Tag::Compound(c)) = (pointed, &mut selection) {
+        c.insert("enabled", flag(false));
+    }
+    let tags = crate::data::items::tags();
+    let tagged = |tag: &str| tags.block(tag).is_some_and(|b| b.contains(r.block_index(state)));
+    let hardness = super::blocks::hardness(state).unwrap_or(info.hardness);
+
+    let mut components = Vec::new();
+    if !cube {
+        components.push(("minecraft:collision_box", collision));
+        // (Whether fences and panes beside it reach for it; see `definition`.)
+        let from = if tagged("wooden_fences") { "only_fences" } else { "none" };
+        let sides = ["south", "north", "east", "west"].map(text).to_vec();
+        let rule = vec![("accepts_connections_from", text(from)), ("enabled_directions", Tag::List(8, sides))];
+        components.push(("minecraft:connection_rule", compound(rule)));
+    }
+    let bits = compound(vec![("particle_count", Tag::Int(100)), ("texture", text(&d.bits.0)), ("tint_method", text(d.bits.1))]);
+    components.extend([
+        ("minecraft:destructible_by_mining", compound(vec![("value", Tag::Float(hardness))])),
+        ("minecraft:destruction_particles", bits),
+        ("minecraft:geometry", geometry(&d.geometry)),
+        ("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(info.dampening.min(15) as i8))])),
+    ]);
+    if info.emission > 0 {
+        components.push(("minecraft:light_emission", compound(vec![("emission", Tag::Byte(info.emission as i8))])));
+    }
+    if info.has(state_flag::HAS_FLUID) || r.prop(state, "waterlogged").is_some() {
+        components.push(("minecraft:liquid_detection", water(true, "blocking")));
+    } else if walked.is_empty() {
+        components.push(("minecraft:liquid_detection", water(false, "popped")));
+    }
+    let corners = if d.corners { 1.0 } else { 0.0 };
+    let faces = d.pictures.iter().map(|(name, picture, by)| (name.as_str(), tinted(picture, d.render, corners, by))).collect();
+    components.push(("minecraft:material_instances", materials(faces)));
+    components.push(("minecraft:redstone_conductivity", conductivity(info.has(state_flag::CONDUCTOR))));
+    if info.has(state_flag::REPLACEABLE) {
+        components.push(("minecraft:replaceable", compound(Vec::new())));
+    }
+    if pointed.is_none_or(|b| !full(&b)) {
+        components.push(("minecraft:selection_box", selection));
+    }
+
+    let mut vanilla = vec![("block_id", Tag::Int(number)), ("material", text(if walked.is_empty() { "plant" } else { "solid" }))];
+    if info.has(state_flag::REQUIRES_TOOL) {
+        vanilla.push(("requires_correct_tool_for_drops", flag(true)));
+    }
+    let tools = ["pickaxe", "axe", "shovel", "hoe"].into_iter().filter(|tool| tagged(&format!("mineable/{tool}"))).map(|tool| format!("minecraft:is_{tool}_item_destructible"));
+    let tiers = ["stone", "iron", "diamond"].into_iter().filter(|tier| tagged(&format!("needs_{tier}_tool"))).map(|tier| format!("minecraft:{tier}_tier_destructible"));
+    let tags: Vec<Tag> = tools.chain(tiers).map(|tag| text(&tag)).collect();
+    let mut root = Compound::new();
+    if !tags.is_empty() {
+        root.insert("blockTags", Tag::List(8, tags));
+    }
+    root.insert("components", compound(components));
+    root.insert("menu_category", compound(vec![("category", text("none")), ("group", text("")), ("is_hidden_in_commands", flag(true))]));
+    root.insert("molangVersion", Tag::Int(13));
+    root.insert("vanilla_block_data", compound(vanilla));
+    root
+}
+
+/// More boxes than these a block cannot have to walk against.
+const MOST_BOXES: usize = 16;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -620,7 +706,7 @@ pub(crate) mod tests {
     use crate::plugin::content::tests::{test_content, with_test_blocks};
 
     /// What Bedrock Dedicated Server 1.26.71 sends in StartGame.
-    static VANILLA: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
+    static VANILLA: &[u8] = include_bytes!("../assets/bedrock_block_definitions.bin");
 
     /// Network NBT read the way a Bedrock client reads it, as `path=value` lines.
     fn walk(r: &mut Reader, tag: u8, path: &str, out: &mut Vec<String>) {

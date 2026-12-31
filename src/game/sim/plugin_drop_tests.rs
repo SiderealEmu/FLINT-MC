@@ -261,5 +261,5 @@ fn a_plugin_turns_a_player_to_a_slot() {
     Host::set_held_slot(&mut *s, id, 6).unwrap();
     assert!(!drain(&mut rx).iter().any(|e| matches!(**e, Event::SelectSlot(_))), "they are there already");
     assert_eq!(Host::set_held_slot(&mut *s, id, 9).unwrap_err(), "the hotbar has slots 0 to 8, not 9");
-    assert_eq!((Host::held_slot(&*s, 5555), Host::set_held_slot(&mut *s, 5555, 1).unwrap_err().as_str()), (None, "no such player"));
+    assert_eq!((Host::held_slot(&*s, 5555), Host::set_held_slot(&mut *s, 5555, 1).unwrap_err().as_str()), (None, "that player is not online"));
 }

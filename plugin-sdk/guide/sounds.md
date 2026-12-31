@@ -38,9 +38,8 @@ A plugin can have a say in every sound of the game before a player hears it: sof
 an echo in a cave, another one altogether, or none.
 
 ```rust
-fn on_join(&mut self, player: Player) -> Outcome {
+fn on_join(&mut self, player: Player) {
     let _ = player.shape_sounds(true);
-    Outcome::Allow
 }
 
 fn on_sounds(&mut self, sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> SoundsOutcome {
@@ -336,12 +335,11 @@ fn enable() -> Result<Self, String> {
     Ok(Self)
 }
 
-fn on_mod_message(&mut self, player: Player, channel: String, data: Vec<u8>) -> Outcome {
+fn on_mod_message(&mut self, player: Player, channel: String, data: Vec<u8>) {
     info!("{}'s game says {} bytes on {channel}", player.name, data.len());
     if let Err(why) = player.send_to_mod(&channel, b"hello yourself") {
         warn!("{why}");
     }
-    Outcome::Allow
 }
 ```
 

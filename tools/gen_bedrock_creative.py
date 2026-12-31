@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Writes assets/bedrock_creative.bin: the Bedrock creative inventory (groups and items, in the
+# Writes src/assets/bedrock_creative.bin: the Bedrock creative inventory (groups and items, in the
 # order Mojang's Bedrock Dedicated Server sends them) as Java items, so that a creative pick
 # becomes an ordinary Java item stack.
 #
@@ -122,7 +122,7 @@ def main():
     out += struct.pack('<H', len(listed))
     for group, item, kind, extra in listed:
         out += struct.pack('<HHB', item, group, kind) + extra
-    path = os.path.join(ROOT, 'assets', 'bedrock_creative.bin')
+    path = os.path.join(ROOT, 'src', 'assets', 'bedrock_creative.bin')
     open(path, 'wb').write(out)
     print(f'{path}: {len(groups)} groups, {len(listed)} items, {len(out)} bytes; Java has no {skipped}')
 

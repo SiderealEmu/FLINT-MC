@@ -36,7 +36,7 @@ pub(super) struct Decors {
     /// The frame block the punch under way already hit.
     hit: Option<BlockAt>,
     /// The last click on a frame block (clients repeat a click while the button is held).
-    clicked: Option<(BlockAt, Instant)>,
+    clicked: [Option<(BlockAt, Instant)>; 2],
 }
 
 impl Decors {
@@ -134,7 +134,7 @@ fn frame_actor(glow: bool, pos: BlockAt, item: &ItemStack, rotation: i32) -> Com
 
 /// Bedrock's name for a painting: the older pictures are spelled `SkullAndRoses`, the
 /// newer ones as in Java.
-fn motive(variant: i32) -> String {
+pub(crate) fn motive(variant: i32) -> String {
     const OLD: [&str; 30] = [
         "kebab",
         "aztec",
@@ -411,14 +411,14 @@ impl Conn {
     }
 
     /// A click on a block: on a frame's block it is a click on the frame.
-    pub(super) fn frame_click(&mut self, pos: BlockAt) -> bool {
+    pub(super) fn frame_click(&mut self, pos: BlockAt, hand: u8) -> bool {
         let Some(&target) = self.decor.frame_at.get(&pos) else { return false };
         let now = Instant::now();
         // The same click again (clients send it twice, and again while the button is held).
-        let repeat = self.decor.clicked.is_some_and(|(p, t)| p == pos && now.duration_since(t) < Duration::from_millis(150));
-        self.decor.clicked = Some((pos, now));
+        let last = self.decor.clicked[hand as usize].replace((pos, now));
+        let repeat = last.is_some_and(|(p, t)| p == pos && now.duration_since(t) < Duration::from_millis(150));
         if !repeat && self.stage == Stage::Playing {
-            self.game.send(ToGame::InteractEntity { id: self.id, target, hand: 0, at: [0.0; 3] });
+            self.game.send(ToGame::InteractEntity { id: self.id, target, hand, at: [0.0; 3] });
         }
         true
     }

@@ -10,6 +10,7 @@ export type ItemLike = string | ItemStackLike
 export type Words = string | ColoredWords | (string | ColoredWords)[]
 export interface ColoredWords {
   text: string
+  /** Bedrock players see the nearest colour that they have. */
   color?: ColorName | `#${string}`
   bold?: boolean
   italic?: boolean
@@ -60,8 +61,19 @@ export type ColorName =
 /** The same where no world belongs to it. */
 export type Point = [x: number, y: number, z: number] | { location: Location }
 
-/** Everything the server can be asked. Calls that cannot be done throw an `Error` that says why. */
+/** Everything the server can be asked. A call that cannot be done throws a `ServerError` that says why. */
 export const server: Server
+/** Why the server did not do something. */
+export class ServerError extends Error {
+  /** `gone`: whom or what it was about is not there (any more); `not-loaded`: the land there is not; `not-allowed`: the owner lets no plugin, or not this one, do that. */
+  readonly kind: 'gone' | 'not-loaded' | 'not-allowed' | 'other'
+}
+
+/**
+ * A text whose letters go from one colour to the next: `gradient('Welcome', '#ff0000', '#ffff00')`. (A single colour is a code: `§#ff8800Hello`.
+ * Bedrock players see the nearest of the colours they have.)
+ */
+export function gradient(text: string, ...through: `#${string}`[]): string
 
 export interface CommandCall {
   /** Who runs it. `undefined`: the console, or a command block. */
@@ -132,6 +144,8 @@ export interface CommandArg {
   max?: number
   /** One of these words. */
   choices?: string[]
+  /** What could stand there, for a `text`: words that players are shown while they type (Java only), others may be typed as well. */
+  complete?: string[] | ((call: CommandCall) => Iterable<string | number>)
 }
 /** A command: what it does (`run`), and what else belongs to it. Functions beside `run` are words behind it (`CommandWords`). */
 export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
@@ -403,10 +417,12 @@ export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 
 /** A number of ticks (twentieths of a second), or `'30s'`, `'10m'`, `'1h 30m'`. */
 export type Time = number | string
-/** Runs something once, this long from now. Returns the task's number. */
-export function after<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
-/** Runs something again and again, every so often. Returns the task's number. */
-export function every<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
+/** The number of a task, which can be cancelled. */
+export type Task = number & { cancel(): void }
+/** Runs something once, this long from now. `cancel(task)` or `task.cancel()` ends it. */
+export function after<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): Task
+/** Runs something again and again, every so often. `cancel(task)` or `task.cancel()` ends it. */
+export function every<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): Task
 /** Ends a task of `after` or `every`. */
 export function cancel(task: number): void
 /** `await sleep(20)` goes on a second later. The game goes on meanwhile, so look players up again. */
@@ -558,7 +574,7 @@ export function job<T = any>(name: string, input?: unknown, progress?: (part: an
 
 /**
  * The id of a dimension: `minecraft:the_nether`, `mypack:moon`. This is what to write down and to compare. Wherever a
- * dimension belongs, its id does as well: `server.getBlock({ dimension: 'mypack:moon', x: 1, y: 64, z: 3 })`.
+ * dimension belongs, its id does as well: `server.block({ dimension: 'mypack:moon', x: 1, y: 64, z: 3 })`.
  */
 export function dimensionId(dimension: DimensionLike): string
 

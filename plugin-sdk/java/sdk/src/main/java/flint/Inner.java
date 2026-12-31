@@ -94,7 +94,7 @@ final class Inner {
         Server.log(LogLevel.ERROR, where + ": " + Trace.of(t));
     }
 
-    // ----- events the SDK hears of first: null for what is not its own -----
+    // ----- events the SDK hears of first: null or false for what is not its own -----
 
     static Outcome onCommand(CommandSender sender, String command, List<String> args) {
         return Command.typed(sender, command, args);
@@ -104,37 +104,37 @@ final class Inner {
         return Command.completed(sender, command, args);
     }
 
-    static Outcome onTimer(int task) {
+    static boolean onTimer(int task) {
         return Timers.due(task);
     }
 
-    static Outcome onFormResponse(Player player, int form, FormResponse response) {
+    static boolean onFormResponse(Player player, int form, FormResponse response) {
         return Waiting.arrived(Waiting.FORMS, form, response);
     }
 
-    static Outcome onMenuClick(Player player, int menu, int slot, MenuClick click) {
+    static boolean onMenuClick(Player player, int menu, int slot, MenuClick click) {
         return Menus.clicked(menu, slot, click);
     }
 
-    static Outcome onMenuClose(Player player, int menu, List<MenuItem> items) {
+    static boolean onMenuClose(Player player, int menu, List<MenuItem> items) {
         return Menus.closed(menu, items);
     }
 
-    static Outcome onHttpResponse(int request, Result<HttpResponse> response) {
+    static boolean onHttpResponse(int request, Result<HttpResponse> response) {
         return Waiting.arrived(Waiting.WEB, request, response);
     }
 
-    static Outcome onPlaceFound(int request, FoundPlace found) {
+    static boolean onPlaceFound(int request, FoundPlace found) {
         return Waiting.arrived(Waiting.PLACES, request, found);
     }
 
-    static Outcome onJobDone(int job, String name, Result<byte[]> end) {
+    static boolean onJobDone(int job, String name, Result<byte[]> end) {
         return Waiting.arrived(Waiting.JOBS, job, end);
     }
 
-    static Outcome onQuit(Player player) {
+    static boolean onQuit(Player player) {
         Waiting.gone(player.id());
-        return null;
+        return false;
     }
 
     static String onWord(String word, String detail, Player about) {

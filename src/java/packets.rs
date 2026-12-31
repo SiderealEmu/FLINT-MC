@@ -4,7 +4,6 @@
 use crate::net::buf::Put;
 use uuid::Uuid;
 
-#[allow(dead_code)]
 pub mod cb {
     // status
     pub const STATUS_RESPONSE: i32 = 0;
@@ -161,7 +160,6 @@ pub mod cb {
     pub const OPEN_BOOK: i32 = 60;
 }
 
-#[allow(dead_code)]
 pub mod sb {
     // handshake
     pub const INTENTION: i32 = 0;
@@ -298,11 +296,11 @@ pub trait JavaPut: Put {
         self.bytes(key.as_bytes());
         self.u8(0);
     }
-    /// Anonymous network NBT holding a plain string text component.
+    /// Anonymous network NBT holding a text with `§` codes.
     fn text_nbt(&mut self, s: &str) {
         // (Not the text's own bytes: Java writes letters beyond U+FFFF in another way.)
-        let mut b = vec![0x08];
-        crate::nbt::put_str(&mut b, s);
+        let mut b = Vec::with_capacity(s.len() + 3);
+        crate::text::Text::plain(s).write_java(&mut b);
         self.bytes(&b);
     }
 }
@@ -329,7 +327,7 @@ pub fn status_json(motd: &str, online: usize, max: usize, sample: Option<&[(Uuid
         players.push_str(&format!(r#","sample":[{}]"#, list.join(",")));
     }
     players.push('}');
-    let mut json = format!(r#"{{"description":{},"players":{players},"version":{{"name":"{}","protocol":{}}}"#, serde_json::to_string(motd).unwrap(), super::VERSION_NAME, super::PROTOCOL);
+    let mut json = format!(r#"{{"description":{},"players":{players},"version":{{"name":"{}","protocol":{}}}"#, crate::text::json(motd), super::VERSION_NAME, super::PROTOCOL);
     if let Some(icon) = favicon {
         json.push_str(&format!(r#","favicon":"data:image/png;base64,{icon}""#));
     }

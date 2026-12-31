@@ -11,7 +11,6 @@ use super::kinds::sulfur_cube;
 use super::types_gen::id as ty;
 use super::{Action, Cx, Mob, combat, slot};
 use crate::game::attribute;
-use crate::game::gameevent::GameEvent;
 use crate::game::item::ItemStack;
 use crate::nbt::Tag;
 

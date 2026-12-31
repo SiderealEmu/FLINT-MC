@@ -214,6 +214,22 @@ fn anger_out_of_data_goes_for_its_target_at_once() {
 }
 
 #[test]
+fn neutral_mobs_forgive_who_died() {
+    for forgive in [true, false] {
+        let (mut s, [_, far], _rx, owner) = two(&format!("afar-forgive-{forgive}"));
+        cmd(&mut s, &format!("gamerule forgive_dead_players {forgive}"));
+        let at = s.players.get(&far).unwrap().snap.pos;
+        for (tag, x) in [("near", 30.0), ("beyond", 40.0)] {
+            cmd(&mut s, &format!("summon bee {} {} {} {{angry_at:{owner},anger_end_time:100000L,NoAI:1b,Tags:[{tag}]}}", at.x + x, at.y, at.z));
+        }
+        cmd(&mut s, "kill p1001");
+        let angry = |s: &Sim, tag: &str| s.mobs.list.values().find(|m| m.tags.has(tag)).unwrap().angry_at.is_some();
+        s.enter(Dim::Overworld);
+        assert_eq!((angry(&s, "near"), angry(&s, "beyond")), (!forgive, true));
+    }
+}
+
+#[test]
 fn a_burning_arrow_that_is_nobodys_blows_a_cart_up_itself() {
     let (mut s, _, _rx, _) = two("afar-cart");
     cmd(&mut s, "summon pig 3.5 -60 3.5 {NoAI:1b,Tags:[t]}");

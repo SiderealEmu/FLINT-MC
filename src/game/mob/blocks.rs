@@ -1,10 +1,10 @@
 //! Per-block-state facts mobs need: the static path type (vanilla
 //! `WalkNodeEvaluator.getPathTypeFromState`), `isPathfindable` and `isValidSpawn`, extracted
-//! from the vanilla server (tools/extractor/MobDump.java) into assets/mob_blocks.bin.
+//! from the vanilla server (tools/extractor/MobDump.java) into src/assets/mob_blocks.bin.
 
 use crate::data::reloaded::{BlockTag, Reloaded};
 
-static RAW: &[u8] = include_bytes!("../../../assets/mob_blocks.bin");
+static RAW: &[u8] = include_bytes!("../../assets/mob_blocks.bin");
 
 /// Vanilla `PathType`, in declaration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -171,10 +171,6 @@ pub fn pathfindable_land(state: u16) -> bool {
 #[inline]
 pub fn pathfindable_water(state: u16) -> bool {
     flags(state) & 2 != 0
-}
-#[inline]
-pub fn pathfindable_air(state: u16) -> bool {
-    flags(state) & 4 != 0
 }
 
 /// Which kind of mob `isValidSpawn` is asked about (it differs per block).

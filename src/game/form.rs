@@ -9,6 +9,8 @@
 
 use crate::nbt::{Compound, Tag};
 use crate::plugin::pictured::Picture;
+use crate::text::Text;
+use crate::plugin::{DrawnOver, DrawnPiece, DrawnText, item_boards};
 use serde_json::{Value as Json, json};
 
 /// One row of an input form.
@@ -42,12 +44,23 @@ pub enum Field {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
-    /// A text and buttons to pick from. The pictures are those of the first buttons, in order.
-    Buttons { title: String, body: String, buttons: Vec<String>, pictures: Vec<Option<Picture>> },
+    /// A text and buttons to pick from. The pictures are those of the first buttons, in order. Java players
+    /// with the pack see `drawn` in place of all that, if it is there.
+    Buttons { title: String, body: String, buttons: Vec<String>, pictures: Vec<Option<Picture>>, drawn: Option<Box<Drawn>> },
     /// A question with two answers.
     Confirm { title: String, body: String, yes: String, no: String },
     /// Fields to fill in and a button that sends them.
     Input { title: String, fields: Vec<Field>, submit: String },
+}
+
+/// What a plugin draws in place of a form's text and buttons.
+#[derive(Debug, Clone)]
+pub struct Drawn(pub DrawnText);
+
+impl PartialEq for Drawn {
+    fn eq(&self, other: &Drawn) -> bool {
+        format!("{self:?}") == format!("{other:?}")
+    }
 }
 
 /// What one field of an input form holds.
@@ -95,6 +108,9 @@ const MAX_TEXT: usize = 256;
 const MAX_CHOICE: usize = 1024;
 const MAX_BODY: usize = 4096;
 const MAX_ROWS: usize = 32;
+const MAX_BUTTONS: usize = 128;
+const MAX_PIECES: usize = 8192;
+const MAX_DRAWN: usize = 65536;
 const MAX_OPTIONS: usize = 64;
 
 fn short(what: &str, s: &str, max: usize) -> Result<(), String> {
@@ -107,7 +123,15 @@ fn key(i: usize) -> String {
 }
 
 pub(crate) fn text(s: &str) -> Tag {
-    Tag::String(s.to_string())
+    Text::plain(s).0
+}
+
+/// A text as the beginning of a component that says more of it.
+fn told(s: String) -> Vec<(&'static str, Tag)> {
+    match Text::plain(s).0 {
+        t @ Tag::String(_) => vec![("text", t)],
+        coloured => vec![("text", text("")), ("extra", Tag::List(10, vec![coloured]))],
+    }
 }
 
 pub(crate) fn compound(entries: Vec<(&str, Tag)>) -> Tag {
@@ -117,14 +141,18 @@ pub(crate) fn compound(entries: Vec<(&str, Tag)>) -> Tag {
 /// What is on a dialog's button: its words, behind the picture if it has one.
 pub(crate) fn pictured(words: &str, picture: Option<&Option<Picture>>) -> Tag {
     let Some(shown) = picture.and_then(|p| p.as_ref()?.java()) else { return text(words) };
-    let words = if words.is_empty() { Vec::new() } else { vec![compound(vec![("text", Tag::String(format!(" {words}")))])] };
+    let words = if words.is_empty() { Vec::new() } else { vec![compound(told(format!(" {words}")))] };
     compound(vec![("text", text("")), ("extra", Tag::List(10, [shown].into_iter().chain(words).collect()))])
+}
+
+/// A click that tells the server `what` about form `id`. `kind`: what says that it is one.
+fn clicked(key: &str, kind: &str, id: u32, what: (&str, Tag)) -> Tag {
+    compound(vec![(key, text(kind)), ("id", text(JAVA_CLICK)), ("payload", compound(vec![("form", Tag::Int(id as i32)), what]))])
 }
 
 /// A dialog button that tells the server `what` about form `id`.
 fn button(label: Tag, id: u32, what: (&str, Tag)) -> Tag {
-    let action = compound(vec![("type", text("minecraft:custom")), ("id", text(JAVA_CLICK)), ("payload", compound(vec![("form", Tag::Int(id as i32)), what]))]);
-    compound(vec![("label", label), ("action", action)])
+    compound(vec![("label", label), ("action", clicked("type", "minecraft:custom", id, what))])
 }
 
 /// The button for choice `i` of a form with buttons. What its words say after the first line is
@@ -149,6 +177,136 @@ fn cancel(id: u32) -> Tag {
 pub(crate) fn body(lines: &[&str]) -> Tag {
     let lines = lines.iter().map(|l| compound(vec![("type", text("minecraft:plain_message")), ("contents", text(l)), ("width", Tag::Int(300))])).collect();
     Tag::List(10, lines)
+}
+
+/// The id of a font or of a look for items, as the game reads it.
+fn is_id(id: &str) -> bool {
+    let part = |s: &str, more: &str| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-.".contains(&b) || more.as_bytes().contains(&b))
+    };
+    let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
+    id.len() <= 256 && part(ns, "") && part(path, "/")
+}
+
+/// The game's 16, or `#rrggbb`.
+fn is_color(c: &str) -> bool {
+    const NAMES: [&str; 16] = [
+        "black",
+        "dark_blue",
+        "dark_green",
+        "dark_aqua",
+        "dark_red",
+        "dark_purple",
+        "gold",
+        "gray",
+        "dark_gray",
+        "blue",
+        "green",
+        "aqua",
+        "red",
+        "light_purple",
+        "yellow",
+        "white",
+    ];
+    NAMES.contains(&c) || c.strip_prefix('#').is_some_and(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether a drawn screen for a form with so many buttons can be shown.
+fn check_drawn(d: &DrawnText, buttons: usize) -> Result<(), String> {
+    if !(1..=1024).contains(&d.width) || !(20..=400).contains(&d.close_width) {
+        return Err(format!("the drawn screen is {} wide and its button {}: that can be 1 to 1024, and 20 to 400", d.width, d.close_width));
+    }
+    if d.pieces.is_empty() || d.pieces.len() + d.close.len() > MAX_PIECES {
+        return Err(format!("the drawn screen has 1 to {MAX_PIECES} pieces, not {}", d.pieces.len() + d.close.len()));
+    }
+    let mut letters = 0;
+    for p in d.pieces.iter().chain(&d.close) {
+        letters += p.text.len() + p.hint.as_ref().map_or(0, String::len);
+        if let Some(font) = p.font.as_ref().filter(|f| !is_id(f)) {
+            return Err(format!("\"{font}\" on the drawn screen is not the id of a font"));
+        }
+        if let Some(color) = p.color.as_ref().filter(|c| !is_color(c)) {
+            return Err(format!("\"{color}\" on the drawn screen is not a color: they are #rrggbb, or called gold, dark_red and so on"));
+        }
+        if let Some(b) = p.button.filter(|b| *b as usize >= buttons) {
+            return Err(format!("the drawn screen has something that presses button {b}, and there are {buttons}, counted from 0"));
+        }
+        if let Some(hint) = &p.hint {
+            short("a hint", hint, MAX_CHOICE)?;
+        }
+    }
+    if letters > MAX_DRAWN {
+        return Err(format!("the drawn screen is longer than {MAX_DRAWN} characters"));
+    }
+    match &d.over {
+        Some(DrawnOver::Model(id)) if !is_id(id) => Err(format!("\"{id}\" on the drawn screen is not the id of a look for items")),
+        Some(DrawnOver::Items(shown)) => {
+            let lines = 1 + d.pieces.iter().map(|p| p.text.matches('\n').count() as u32).sum::<u32>();
+            item_boards::fits(shown, [d.width, lines * item_boards::LINE])
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The pieces of a drawn screen as one text. What they say nothing of (a shadow, how they are
+/// written) is not there. `id`: the form's, if they can press its buttons.
+fn drawn_text(pieces: &[DrawnPiece], id: Option<u32>) -> Tag {
+    let piece = |p: &DrawnPiece| {
+        let mut t = told(p.text.clone());
+        t.extend(p.font.as_ref().map(|f| ("font", text(f))));
+        t.extend(p.color.as_ref().map(|c| ("color", text(c))));
+        if let (Some(b), Some(id)) = (p.button, id) {
+            t.push(("click_event", clicked("action", "custom", id, ("button", Tag::Int(b as i32)))));
+        }
+        t.extend(p.hint.as_ref().map(|h| ("hover_event", compound(vec![("action", text("show_text")), ("value", text(h))]))));
+        compound(t)
+    };
+    compound(vec![("text", text("")), ("color", text("white")), ("shadow_color", Tag::Int(0)), ("extra", Tag::List(10, pieces.iter().map(piece).collect()))])
+}
+
+/// A drawn screen as a Java dialog. It stays until the server takes it away or puts another in its
+/// place ([`Form::is_drawn`]): if the client closed it with each click, the next page would come to
+/// an empty screen, with the mouse back in the middle.
+fn drawn(d: &DrawnText, id: u32) -> Tag {
+    let mut body =
+        vec![compound(vec![("type", text("minecraft:plain_message")), ("contents", drawn_text(&d.pieces, Some(id))), ("width", Tag::Int(d.width as i32))])];
+    let look = |id: &str| ("minecraft:item_model", text(id));
+    let components = match &d.over {
+        None => None,
+        Some(DrawnOver::Model(id)) => Some(vec![look(id)]),
+        Some(DrawnOver::Items(shown)) => {
+            let (id, there) = item_boards::stack(shown);
+            Some(vec![look(&id), ("minecraft:custom_model_data", Tag::Compound(there))])
+        }
+    };
+    if let Some(components) = components {
+        let item = compound(vec![("id", text("minecraft:paper")), ("count", Tag::Int(1)), ("components", compound(components))]);
+        let plain = |what| (what, Tag::Byte(0));
+        body.push(compound(vec![
+            ("type", text("minecraft:item")),
+            ("item", item),
+            plain("show_decorations"),
+            plain("show_tooltip"),
+            ("width", Tag::Int(1)),
+            ("height", Tag::Int(1)),
+        ]));
+    }
+    let mut close = cancel(id);
+    if let Tag::Compound(c) = &mut close {
+        c.insert("width", Tag::Int(d.close_width as i32));
+        if !d.close.is_empty() {
+            c.insert("label", drawn_text(&d.close, None));
+        }
+    }
+    compound(vec![
+        ("type", text("minecraft:notice")),
+        ("title", text("")),
+        ("body", Tag::List(10, body)),
+        ("action", close),
+        ("can_close_with_escape", Tag::Byte(1)),
+        ("pause", Tag::Byte(0)),
+        ("after_action", text("none")),
+    ])
 }
 
 impl Field {
@@ -201,17 +359,18 @@ impl Form {
     /// Whether the form can be shown: an error says what is wrong with it.
     pub fn check(&self) -> Result<(), String> {
         match self {
-            Form::Buttons { title, body, buttons, pictures } => {
+            Form::Buttons { title, body, buttons, pictures, drawn } => {
                 short("the title", title, MAX_TEXT)?;
                 short("the text", body, MAX_BODY)?;
-                if buttons.is_empty() || buttons.len() > MAX_ROWS {
-                    return Err(format!("a form has 1 to {MAX_ROWS} buttons, not {}", buttons.len()));
+                if buttons.is_empty() || buttons.len() > MAX_BUTTONS {
+                    return Err(format!("a form has 1 to {MAX_BUTTONS} buttons, not {}", buttons.len()));
                 }
                 if pictures.len() > buttons.len() {
                     return Err(format!("the form has more pictures ({}) than buttons ({})", pictures.len(), buttons.len()));
                 }
                 buttons.iter().try_for_each(|b| short("a button", b, MAX_CHOICE))?;
-                pictures.iter().flatten().try_for_each(Picture::check)
+                pictures.iter().flatten().try_for_each(Picture::check)?;
+                drawn.as_ref().map_or(Ok(()), |d| check_drawn(&d.0, buttons.len()))
             }
             Form::Confirm { title, body, yes, no } => {
                 short("the title", title, MAX_TEXT)?;
@@ -315,6 +474,20 @@ impl Form {
         }
     }
 
+    /// Whether Java players may see something the plugin draws, which they do not close themselves.
+    pub fn is_drawn(&self) -> bool {
+        matches!(self, Form::Buttons { drawn: Some(_), .. })
+    }
+
+    /// The form as players of Java see it who have the server's pack and the newest version of the
+    /// game: what the plugin draws, if it does.
+    pub fn java_with_pack(&self, id: u32) -> Tag {
+        match self {
+            Form::Buttons { drawn: Some(d), .. } => drawn(&d.0, id),
+            _ => self.java(id),
+        }
+    }
+
     /// The form as a Java dialog (an inline `minecraft:dialog` definition). Every button
     /// sends the custom click [`JAVA_CLICK`] with the form's `id` in its payload.
     pub fn java(&self, id: u32) -> Tag {
@@ -328,12 +501,12 @@ impl Form {
         };
         let lines = |b: &str| if b.is_empty() { vec![] } else { vec![b.to_string()] };
         match self {
-            Form::Buttons { title, body, buttons, pictures } if buttons.len() == 1 => {
+            Form::Buttons { title, body, buttons, pictures, .. } if buttons.len() == 1 => {
                 let l = lines(body);
                 common(&mut d, "minecraft:notice", title, &l.iter().map(String::as_str).collect::<Vec<_>>());
                 d.insert("action", choice(&buttons[0], pictures.first(), id, 0));
             }
-            Form::Buttons { title, body, buttons, pictures } => {
+            Form::Buttons { title, body, buttons, pictures, .. } => {
                 let l = lines(body);
                 common(&mut d, "minecraft:multi_action", title, &l.iter().map(String::as_str).collect::<Vec<_>>());
                 let action = |(i, b): (usize, &String)| choice(b, pictures.get(i), id, i);
@@ -422,10 +595,14 @@ impl Form {
 
     /// The form as the JSON a Bedrock client lays out.
     pub fn bedrock(&self) -> String {
+        crate::text::for_bedrock(&self.laid_out()).into_owned()
+    }
+
+    fn laid_out(&self) -> String {
         let own = crate::plugin::content::get().is_some_and(|r| r.restyles_forms());
         let light = |s: &str| if own { s.to_owned() } else { on_light(s) };
         match self {
-            Form::Buttons { title, body, buttons, pictures } => {
+            Form::Buttons { title, body, buttons, pictures, .. } => {
                 let picture = |i: usize| pictures.get(i)?.as_ref()?.bedrock();
                 let button = |(i, b): (usize, &String)| match picture(i) {
                     Some(path) => json!({ "text": light(b), "image": { "type": "path", "data": path } }),
@@ -603,7 +780,7 @@ mod tests {
     use crate::game::Edition;
 
     fn menu() -> Form {
-        Form::Buttons { title: "Kits".into(), body: "Pick one".into(), buttons: vec!["Miner".into(), "Farmer".into(), "§cNone".into()], pictures: Vec::new() }
+        Form::Buttons { title: "Kits".into(), body: "Pick one".into(), buttons: vec!["Miner".into(), "Farmer".into(), "§cNone".into()], pictures: Vec::new(), drawn: None }
     }
 
     fn settings() -> Form {
@@ -636,6 +813,7 @@ mod tests {
             body: String::new(),
             buttons: buttons.iter().map(|b| b.to_string()).collect(),
             pictures,
+            drawn: None,
         };
         let form = shown(&["Miner", "Fighter", "Nobody"], vec![None, sword.clone()]);
         assert_eq!(form.check(), Ok(()));
@@ -667,11 +845,11 @@ mod tests {
     fn forms_with_mistakes_are_refused_with_the_reason() {
         assert_eq!(menu().check(), Ok(()));
         assert_eq!(settings().check(), Ok(()));
-        let none = Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![] };
-        assert_eq!(none.check().unwrap_err(), "a form has 1 to 32 buttons, not 0");
+        let none = Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![], drawn: None };
+        assert_eq!(none.check().unwrap_err(), "a form has 1 to 128 buttons, not 0");
         // A choice may say a good deal in its further lines.
         let one =
-            |more: usize| Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![format!("A quest\n{}", "x".repeat(more))], pictures: vec![] };
+            |more: usize| Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![format!("A quest\n{}", "x".repeat(more))], pictures: vec![], drawn: None };
         assert_eq!(one(1016).check(), Ok(()));
         assert_eq!(one(1017).check().unwrap_err(), "a button is longer than 1024 characters");
         let bad = |f: Field| Form::Input { title: "t".into(), fields: vec![f], submit: "ok".into() }.check().unwrap_err();
@@ -735,7 +913,7 @@ mod tests {
         assert_eq!((exit.int("form"), exit.int("closed")), (Some(7), Some(1)));
 
         // A single button is a notice; a question a confirmation.
-        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()], pictures: vec![] };
+        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()], pictures: vec![], drawn: None };
         let Tag::Compound(d) = one.java(1) else { panic!() };
         assert_eq!(d.get("type").and_then(Tag::as_str), Some("minecraft:notice"));
         assert!(d.get("body").is_none() && d.get("action").is_some());
@@ -804,7 +982,7 @@ mod tests {
         assert_eq!(ask.answer(1, &bedrock("true")), Some(Answer::Confirmed(true)));
         assert_eq!(ask.answer(1, &bedrock("false")), Some(Answer::Confirmed(false)));
         assert_eq!(ask.answer(1, &Raw::Bedrock(None)), Some(Answer::Confirmed(false)), "closing a question is a no");
-        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()], pictures: vec![] };
+        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()], pictures: vec![], drawn: None };
         assert_eq!(one.answer(1, &Raw::Bedrock(None)), Some(Answer::Button(0)), "closing a notice is its button");
 
         let s = settings();
@@ -825,5 +1003,56 @@ mod tests {
             None
         );
         assert_eq!(s.answer(4, &java(vec![("form", Tag::Int(4)), ("f1", text("den"))])), None);
+    }
+
+    fn piece(text: &str) -> DrawnPiece {
+        DrawnPiece { text: text.into(), font: None, color: None, button: None, hint: None }
+    }
+
+    fn with_drawn(d: DrawnText) -> Form {
+        let Form::Buttons { title, body, buttons, pictures, .. } = menu() else { panic!() };
+        Form::Buttons { title, body, buttons, pictures, drawn: Some(Box::new(Drawn(d))) }
+    }
+
+    #[test]
+    fn a_drawn_screen_presses_the_forms_buttons() {
+        let farmer = DrawnPiece { font: Some("kits:signs".into()), color: Some("#ffcc00".into()), button: Some(1), hint: Some("Hoes".into()), ..piece("F") };
+        let mut d = DrawnText { width: 300, pieces: vec![piece("Kits\n"), farmer], close: vec![piece("Leave")], close_width: 80, over: Some(DrawnOver::Model("kits:wheel".into())) };
+        let f = with_drawn(d.clone());
+        assert_eq!(f.check(), Ok(()));
+        // Whoever has no pack, and Bedrock, get what they always did.
+        assert_eq!((f.java(7), f.bedrock()), (menu().java(7), menu().bedrock()));
+        let java = f.java_with_pack(7);
+        let dialog = java.as_compound().unwrap();
+        assert_eq!((dialog.get("type"), dialog.get("after_action")), (Some(&text("minecraft:notice")), Some(&text("none"))));
+        let body = dialog.list("body").unwrap();
+        let words = body[0].as_compound().unwrap();
+        assert_eq!(words.get("width"), Some(&Tag::Int(300)));
+        let pieces = words.compound("contents").unwrap().list("extra").unwrap();
+        let farmer = pieces[1].as_compound().unwrap();
+        assert_eq!((farmer.get("font"), farmer.get("color")), (Some(&text("kits:signs")), Some(&text("#ffcc00"))));
+        // A click on it is an answer to the form.
+        let click = farmer.compound("click_event").unwrap();
+        assert_eq!((click.get("action"), click.get("id")), (Some(&text("custom")), Some(&text(JAVA_CLICK))));
+        assert_eq!(f.answer(7, &Raw::Java(click.get("payload").cloned())), Some(Answer::Button(1)));
+        let close = dialog.compound("action").unwrap();
+        assert_eq!(close.get("width"), Some(&Tag::Int(80)));
+        assert_eq!(f.answer(7, &Raw::Java(close.compound("action").unwrap().get("payload").cloned())), Some(Answer::Closed));
+        // What lies over it is an item with that look.
+        let item = body[1].as_compound().unwrap().compound("item").unwrap();
+        assert_eq!(item.compound("components").unwrap().get("minecraft:item_model"), Some(&text("kits:wheel")));
+
+        let wrong = |change: &dyn Fn(&mut DrawnText)| {
+            let mut d = d.clone();
+            change(&mut d);
+            with_drawn(d).check().unwrap_err()
+        };
+        assert!(wrong(&|d| d.pieces[0].button = Some(3)).contains("presses button 3"));
+        assert!(wrong(&|d| d.pieces[0].font = Some("Kits:Signs".into())).contains("font"));
+        assert!(wrong(&|d| d.pieces[0].color = Some("orange".into())).contains("color"));
+        assert!(wrong(&|d| d.width = 0).contains("wide"));
+        assert!(wrong(&|d| d.over = Some(DrawnOver::Items(crate::plugin::BoardItems { board: "kits:shelf".into(), items: vec![] }))).contains("no item board"));
+        d.pieces.clear();
+        assert!(with_drawn(d).check().unwrap_err().contains("pieces"));
     }
 }

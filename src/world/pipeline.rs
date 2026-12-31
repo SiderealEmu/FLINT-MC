@@ -17,7 +17,7 @@ use super::ChunkPos;
 use super::chunk::{BLOCK_MIN_BITS, Blocks, Chunk, Inside, Packed};
 use super::light::{self, LightView};
 use super::region::Raw;
-use super::stow::{self, Made, Small};
+use super::stow::{self, Made, Small, Stowed};
 use super::ticks;
 use super::worldgen::biome::{BiomeId, zoom_seed};
 use super::worldgen::feature::level::{Hm, facts};
@@ -100,7 +100,7 @@ struct Slot {
 
 enum Job {
     /// Find which chunks a request needs and queue their steps.
-    Plan(ChunkPos, u64),
+    Plan(ChunkPos),
     Terrain(ChunkPos),
     Features(ChunkPos),
     Full(ChunkPos),
@@ -260,6 +260,10 @@ pub trait Host: Send + Sync {
     }
     /// A requested chunk is finished: it becomes part of the world.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk);
+    /// The same for a surface chunk, stowed away too: the pipeline keeps that same piece.
+    fn deliver_stowed(&self, pos: ChunkPos, chunk: Chunk, _small: Option<Stowed>) {
+        self.deliver(pos, chunk);
+    }
     /// The same for one that nobody waits for (`Pipeline::make_ahead`): it is put where `existing`
     /// finds it, if there is none.
     fn put_by(&self, _pos: ChunkPos, _chunk: &Chunk) {}
@@ -331,11 +335,8 @@ fn around(p: ChunkPos, r: i32) -> impl Iterator<Item = ChunkPos> {
 }
 
 impl Pipeline {
-    pub fn new(generator: Generator, threads: usize) -> Arc<Self> {
-        Self::with_structures(generator, threads, true)
-    }
-
     /// `structures`: whether new chunks get structures (villages, temples, ...).
+    #[cfg(test)]
     pub fn with_structures(generator: Generator, threads: usize, structures: bool) -> Arc<Self> {
         Self::for_dim(generator, threads, structures, super::dim::Dim::Overworld)
     }
@@ -420,8 +421,11 @@ impl Pipeline {
             self.generator.build_coarse(protos, &refs);
         }
         let refs = refs.first().filter(|_| !coarse).map_or(&[][..], |(_, r)| r);
-        let protos = protos.iter_mut().map(|b| &mut **b).collect();
-        if self.whole { self.generator.decorate(protos, Some(refs)) } else { self.generator.decorate_far(protos, Some(refs)) }
+        let all = protos.iter_mut().map(|b| &mut **b).collect();
+        if self.whole { self.generator.decorate(all, Some(refs)) } else { self.generator.decorate_far(all, Some(refs)) }
+        for p in protos {
+            p.extra.never_ticks();
+        }
     }
 
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>, scouting: bool) -> Arc<Self> {
@@ -501,7 +505,7 @@ impl Pipeline {
     }
 
     /// Hand a finished chunk to the world, then let waiters and listeners know.
-    fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+    fn deliver(&self, pos: ChunkPos, chunk: Chunk, small: Option<Stowed>) {
         let ahead = self.inner.lock().ahead == Some(pos);
         if ahead && let Some(h) = self.host() {
             h.put_by(pos, &chunk);
@@ -522,7 +526,7 @@ impl Pipeline {
             self.inner.lock().wanted.remove(&pos);
         }
         if let Some(h) = self.host() {
-            h.deliver(pos, chunk);
+            if self.far { h.deliver_stowed(pos, chunk, small) } else { h.deliver(pos, chunk) }
         }
         if !self.far {
             self.inner.lock().wanted.remove(&pos);
@@ -591,7 +595,7 @@ impl Pipeline {
             g.wanted.insert(pos, AHEAD);
             g.ahead = Some(pos);
         }
-        self.run(Job::Plan(pos, AHEAD));
+        self.run(Job::Plan(pos));
         loop {
             let go = go_on();
             let mut g = self.inner.lock();
@@ -672,6 +676,7 @@ impl Pipeline {
     }
 
     /// Whether a request for this chunk is outstanding.
+    #[cfg(test)]
     pub fn is_wanted(&self, pos: ChunkPos) -> bool {
         self.inner.lock().wanted.contains_key(&pos)
     }
@@ -864,8 +869,8 @@ impl Pipeline {
     /// The most urgent step that can run now, marking the chunks it uses busy.
     /// `held`: but for chunks that only players in a hurry are near.
     fn next_job(g: &mut Inner, held: bool) -> Option<Job> {
-        if let Some((p, prio)) = g.plan_q.pop_front() {
-            return Some(Job::Plan(p, prio));
+        if let Some((p, _)) = g.plan_q.pop_front() {
+            return Some(Job::Plan(p));
         }
         if let Some(j) = Self::next_step(g, 0..if held { PASSED } else { AHEAD }) {
             return Some(j);
@@ -1009,13 +1014,13 @@ impl Pipeline {
     /// One step.
     fn run(&self, job: Job) {
         match job {
-            Job::Plan(pos, _) => {
+            Job::Plan(pos) => {
                 // (Its rank may be another by now, or the request was called off: `trim`.)
                 let Some(prio) = self.inner.lock().wanted.get(&pos).copied() else { return };
                 // Generated before and dropped here: the world has it (memory or disk).
                 if self.inner.lock().full_gone.contains(&pos) {
                     match self.existing(pos) {
-                        Some(Found::Full(c)) => self.deliver(pos, c),
+                        Some(Found::Full(c)) => self.deliver(pos, c, None),
                         _ => {
                             let mut g = self.inner.lock();
                             g.full_gone.remove(&pos);
@@ -1059,7 +1064,7 @@ impl Pipeline {
                         c.copy()
                     };
                     c.settle(self.spot(pos));
-                    self.deliver(pos, c);
+                    self.deliver(pos, c, None);
                 }
             }
             Job::Terrain(p) => {
@@ -1196,20 +1201,29 @@ impl Pipeline {
                     }
                     (s.chunk.clone().unwrap(), s.lit)
                 };
-                let finished = {
-                    let mut c = chunk.lock();
-                    let c = c.open();
+                let (finished, small) = {
+                    let mut held = chunk.lock();
+                    let c = held.open();
                     if !lit {
                         // Nothing in a surface chunk ever ticks or is saved: the
                         // ticks and post-processing marks of generation are dropped.
                         // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
                         c.extra = Default::default();
+                        c.fresh = None;
                         light::relight_chunk_standalone(c);
                         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                             l.normalize();
                         }
                     }
-                    c.clone()
+                    // The chunks beside it hardly need it any more, whoever it is for soon has it
+                    // packed: it is stowed away once, for all.
+                    match Stowed::pack(c) {
+                        Some(s) => match std::mem::replace(&mut *held, Made::Stowed(s.clone())) {
+                            Made::Open(c) => (*c, Some(s)),
+                            _ => unreachable!("it was opened"),
+                        },
+                        None => (c.clone(), None),
+                    }
                 };
                 let mut g = self.inner.lock();
                 let s = g.slots.get_mut(&p).unwrap();
@@ -1220,7 +1234,7 @@ impl Pipeline {
                 Self::collect(&mut g, p);
                 drop(g);
                 if wanted {
-                    self.deliver(p, finished);
+                    self.deliver(p, finished, small);
                 }
             }
             Job::Full(p) => {
@@ -1278,7 +1292,7 @@ impl Pipeline {
                 Self::collect(&mut g, p);
                 drop(g);
                 if wanted {
-                    self.deliver(p, finished);
+                    self.deliver(p, finished, None);
                 }
             }
         }
@@ -1451,14 +1465,15 @@ impl Pipeline {
     }
 
     /// To be called every five seconds: chunks that wait for a neighbour nobody has asked for yet
-    /// (the edge of what players see) leave the memory after a minute. At most `limit` at once.
+    /// (the edge of what players see) leave the memory after a minute, if nobody else keeps them (who
+    /// then sees to that). At most `limit` at once.
     /// Returns how many did.
     pub fn rest(&self, limit: usize) -> usize {
         let all: Vec<Small> = {
             let g = self.inner.lock();
             let of = |s: &Slot| match (&s.proto, &s.chunk) {
                 (Some(Held::Packed(k)), _) => Some(k.body.clone()),
-                (_, Some(c)) => c.try_lock().and_then(|c| c.packed()),
+                (_, Some(c)) => c.try_lock().and_then(|c| c.packed_alone()),
                 _ => None,
             };
             g.slots.values().filter(|s| !s.busy).filter_map(of).collect()

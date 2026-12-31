@@ -333,7 +333,6 @@ impl Inventory {
     }
 
     /// Room for (part of) a stack, without changing anything (for hoppers, milestone 4).
-    #[allow(dead_code)]
     pub fn can_take(&self, s: &ItemStack) -> bool {
         (0..MAIN_END).chain(std::iter::once(OFFHAND)).any(|i| {
             let c = &self.slots[i];

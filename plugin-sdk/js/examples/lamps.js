@@ -34,7 +34,7 @@ export default plugin({
   },
   // A click makes it brighter, and one while sneaking darker.
   onInteract(player, hand, item, block) {
-    const level = Number(block && /^lamps:lamp\[level=(\d)/.exec(server.getBlock(block))?.[1])
+    const level = Number(block && /^lamps:lamp\[level=(\d)/.exec(server.block(block))?.[1])
     if (hand !== 'main-hand' || Number.isNaN(level) || (player.sneaking && item)) return
     const next = (level + (player.sneaking ? LIGHT.length - 1 : 1)) % LIGHT.length
     server.setBlock(block, `lamps:lamp[level=${next}]`)

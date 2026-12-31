@@ -723,7 +723,7 @@ mod tests {
         assert!(plain.is_in(&mine) && DamageKind::Drown.is_in(&mine) && !frost.is_in(&mine));
 
         // `/damage` on somebody in armour, then a blow with a stick that deals it.
-        let mut left = |s: &mut Sim, kind: &str| {
+        let left = |s: &mut Sim, kind: &str| {
             s.mobs.list.clear();
             run(s, "summon husk 0.5 -60 2.5 {Tags:[t],NoAI:1b,Health:100f,attributes:[{id:max_health,base:100},{id:armor,base:20},{id:armor_toughness,base:20}]}");
             run(s, &format!("damage @e[tag=t,limit=1] 10 {kind}"));
@@ -1158,7 +1158,7 @@ mod tests {
         let named = |id: &str| known.iter().find(|d| d.id == id).unwrap();
         assert_eq!(known.iter().map(|d| d.id.as_str()).collect::<Vec<_>>(), ["minecraft:overworld", "minecraft:the_end", "fl:dull", "fl:plain", "fl:sky/high"]);
         assert_eq!((named("fl:dull").lowest, named("fl:dull").highest, named("fl:sky/high").scale), (-64, 63, 2.0));
-        assert_eq!((named("minecraft:the_end").dimension, named("fl:plain").dimension), (Dimension::TheEnd, Dimension::Other(plain.index() as u32)));
+        assert_eq!((named("minecraft:the_end").dimension, named("fl:plain").dimension), (Dimension::TheEnd, Dimension::Other(plain.number())));
         let at = |id: &str, y| BlockPos { dimension: named(id).dimension, x: 3, y, z: 3 };
         assert_eq!(Host::get_block(&mut *t, at("fl:plain", 16)), "minecraft:gold_block");
         assert_ne!(Host::get_block(&mut *t, at("minecraft:overworld", 16)), "minecraft:gold_block");

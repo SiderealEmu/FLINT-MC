@@ -10,7 +10,7 @@
 //! - Armor stands in any pose, the illusioner, the killer rabbit and the spectral arrow
 //!   (`mobs`), the world border (`border`) and the sounds of a blow (`sounds`).
 //!
-//! `assets/looks/java_on_bedrock` holds the files as they are, without the pictures.
+//! `src/assets/looks/java_on_bedrock` holds the files as they are, without the pictures.
 
 pub mod border;
 mod mobs;
@@ -43,9 +43,9 @@ pub struct Parts {
 
 /// Files that go in as they are, but for their lines of comment.
 const FILES: [(&str, &str); 3] = [
-    ("ui/_ui_defs.json", include_str!("../../assets/looks/java_on_bedrock/ui/_ui_defs.json")),
-    ("ui/flint_sword.json", include_str!("../../assets/looks/java_on_bedrock/ui/flint_sword.json")),
-    ("ui/hud_screen.json", include_str!("../../assets/looks/java_on_bedrock/ui/hud_screen.json")),
+    ("ui/_ui_defs.json", include_str!("../assets/looks/java_on_bedrock/ui/_ui_defs.json")),
+    ("ui/flint_sword.json", include_str!("../assets/looks/java_on_bedrock/ui/flint_sword.json")),
+    ("ui/hud_screen.json", include_str!("../assets/looks/java_on_bedrock/ui/hud_screen.json")),
 ];
 
 /// The indicator's pictures: Java's names, the same in the pack.
@@ -56,6 +56,39 @@ const SWORD: [&str; 5] = [
     "hotbar_attack_indicator_background",
     "hotbar_attack_indicator_progress",
 ];
+
+/// What Bedrock shows in the empty slot of the off hand: a shield. Where anything goes in there
+/// (`[combat] bedrock_offhand`), a hand says so better.
+const OFFHAND_SLOT: &str = "textures/ui/empty_armor_slot_shield.png";
+
+/// An open left hand, in the lines and the colour of Bedrock's other empty slots.
+fn hand() -> Image {
+    const LINES: [&str; 16] = [
+        "................",
+        "......##........",
+        "...###..###.....",
+        "..#..#..#..#....",
+        "..#..#..#..#.#..",
+        "..#..#..#..##.#.",
+        "..#..#..#..#..#.",
+        "..#..#..#..#..#.",
+        "..#...........#.",
+        "..#...........#.",
+        "..#..........#..",
+        "..#.........#...",
+        "...#.......#....",
+        "....#.....#.....",
+        "....#######.....",
+        "................",
+    ];
+    let mut img = Image::new(16, 16);
+    for (y, line) in LINES.iter().enumerate() {
+        for (x, _) in line.bytes().enumerate().filter(|c| c.1 == b'#') {
+            img.set(x as u32, y as u32, [25, 32, 34, 255]);
+        }
+    }
+    img
+}
 
 /// How many pictures the sweep runs through.
 const SWEEP: usize = 8;
@@ -97,11 +130,14 @@ pub struct Made {
 
 /// The pack, and what is in it. The attack indicator and the particles have to be; of the rest
 /// what cannot be made is left out.
-pub fn build(from: &Sources) -> Result<Made, String> {
+pub fn build(from: &Sources, any_offhand: bool) -> Result<Made, String> {
     let texture = from.texture;
     let mut files: Files = FILES.map(|(name, text)| (name.into(), bare(text).into_bytes())).into();
     for name in SWORD {
         files.push((format!("textures/flint/ui/{name}.png"), plain(&texture(&format!("gui/sprites/hud/{name}"))?)?.encode_png()));
+    }
+    if any_offhand {
+        files.push((OFFHAND_SLOT.into(), hand().encode_png()));
     }
     let mut frames = Vec::new();
     for i in 0..SWEEP {
@@ -267,7 +303,7 @@ pub mod tests {
             img.set(0, 0, [id.len() as u8, 9, 9, 255]);
             Ok(img.encode_png())
         };
-        let made = build(&Sources { texture: &texture, sample: &sample, sound: &|name, _| Ok(name.as_bytes().to_vec()) }).unwrap();
+        let made = build(&Sources { texture: &texture, sample: &sample, sound: &|name, _| Ok(name.as_bytes().to_vec()) }, true).unwrap();
         assert_eq!(made.parts, Parts { stands: true, border: true, sounds: true });
         assert_eq!(made.missing, []);
         made.pack
@@ -315,16 +351,23 @@ pub mod tests {
         assert!(stand["minecraft:geometry"][0]["bones"][1].get("parent").is_none());
     }
 
+    /// The empty slot shows a hand only where anything goes into it.
+    #[test]
+    fn the_off_hands_slot_shows_a_hand() {
+        let slot = Image::decode_png(file(&crate::plugin::zip::read(&pack().zip), OFFHAND_SLOT)).unwrap();
+        assert_eq!((slot.w, slot.h), (16, 16));
+    }
+
     #[test]
     fn what_cannot_be_fetched_is_left_out() {
         let png = Image::new(32, 32).encode_png();
         let texture = |id: &str| if id.starts_with("misc") || id.starts_with("entity") { Err("gone".into()) } else { Ok(png.clone()) };
-        let made = build(&Sources { texture: &texture, sample: &|_| Err("gone".into()), sound: &|_, _| Err("gone".into()) }).unwrap();
+        let made = build(&Sources { texture: &texture, sample: &|_| Err("gone".into()), sound: &|_, _| Err("gone".into()) }, false).unwrap();
         assert_eq!(made.parts, Parts::default());
         // Each is named with the reason, for the log and to be asked for again.
         assert_eq!(made.missing.len(), 6);
         assert!(made.missing.contains(&("killer rabbit", "gone".into())), "{:?}", made.missing);
-        assert!(crate::plugin::zip::read(&made.pack.zip).iter().all(|(n, _)| !n.starts_with("entity") && !n.contains("border") && !n.contains("sound")));
+        assert!(crate::plugin::zip::read(&made.pack.zip).iter().all(|(n, _)| !n.starts_with("entity") && !n.contains("border") && !n.contains("sound") && n != OFFHAND_SLOT));
     }
 
     #[test]

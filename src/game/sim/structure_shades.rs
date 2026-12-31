@@ -2,7 +2,9 @@
 //! where the blocks of each stand, as near as blocks can stand to that, and tells the players of
 //! the level, whose connections show it to those who do not have the structure's entities. A
 //! structure whose chunk is put away stays in sight where it was last: that is kept in the
-//! world's folder too (`data/minecraft/flint_structures.dat`).
+//! world's folder too (`data/minecraft/flint_structures.dat`). While a level is in areas that is
+//! done once all of them are through (`shades_of_areas`), for a structure is seen from further
+//! away than its area goes.
 
 use super::mobs::Watcher;
 use super::*;
@@ -28,7 +30,8 @@ const FILE: &str = "flint_structures";
 
 #[derive(Default)]
 pub(super) struct Shades {
-    known: BTreeMap<Uuid, Known>,
+    /// (An area knows what its level knew as the tick began.)
+    known: Arc<BTreeMap<Uuid, Known>>,
     /// What each player was told: how each structure looks (`Known::stamp`), and whether they
     /// have its entities.
     told: FxHashMap<i32, BTreeMap<Uuid, (u64, bool)>>,
@@ -37,20 +40,41 @@ pub(super) struct Shades {
     read: bool,
     /// The file is behind.
     dirty: bool,
+    /// These are an area's. What it has to tell its level: structures that are no more, and
+    /// players who left.
+    aside: bool,
+    lost: Vec<Uuid>,
+    left: Vec<i32>,
 }
 
 impl Shades {
-    /// There is no moving structure in the whole level, not even in chunks that are not loaded.
-    pub fn none(&self) -> bool {
-        self.read && self.known.is_empty() && !self.dirty && self.told.values().all(|t| t.is_empty())
+    /// The level can be in areas: it is known which structures there are.
+    pub fn were_read(&self) -> bool {
+        self.read
     }
 
-    /// Those of an area of a level that has `none`.
+    /// Those of an area.
     pub fn beside(&self) -> Shades {
-        Shades { read: true, ..Default::default() }
+        Shades { read: true, aside: true, ..Default::default() }
+    }
+
+    /// An area is about to have its turn.
+    pub fn follow(&mut self, all: &Shades) {
+        if !Arc::ptr_eq(&self.known, &all.known) {
+            self.known = all.known.clone();
+        }
+    }
+
+    /// An area has had its turn.
+    pub fn after(&mut self, of: &mut Shades) {
+        // (Not to be copied when it changes.)
+        of.known = Default::default();
+        of.lost.drain(..).for_each(|id| self.gone(id));
+        of.left.drain(..).for_each(|id| self.forget(id));
     }
 }
 
+#[derive(Clone)]
 struct Known {
     cells: Cells,
     /// The lowest and highest x and z of those.
@@ -76,7 +100,14 @@ fn room(cells: &Cells) -> [i32; 4] {
 impl Shades {
     /// A structure is no more.
     pub fn gone(&mut self, id: Uuid) {
-        self.dirty |= self.known.remove(&id).is_some();
+        if !self.known.contains_key(&id) {
+            return;
+        }
+        if self.aside {
+            return self.lost.push(id);
+        }
+        Arc::make_mut(&mut self.known).remove(&id);
+        self.dirty = true;
     }
 
     #[cfg(test)]
@@ -86,7 +117,10 @@ impl Shades {
 
     /// A player left the level.
     pub fn forget(&mut self, player: i32) {
-        self.told.remove(&player);
+        match self.aside {
+            true => self.left.push(player),
+            false => _ = self.told.remove(&player),
+        }
     }
 
     /// The structures too far away for this Bedrock player to see their entities, of which they
@@ -151,7 +185,7 @@ impl Shades {
                 only: mob::save::read_seen_by(c),
                 unsaved: false,
             };
-            self.known.entry(id).or_insert(k);
+            Arc::make_mut(&mut self.known).entry(id).or_insert(k);
         }
     }
 }
@@ -175,26 +209,44 @@ impl Sim {
                 shades.load(root.compound("data").unwrap_or(&root));
             }
         }
-        if !self.mobs.moving.is_empty() || !shades.known.is_empty() || shades.told.values().any(|t| !t.is_empty()) {
+        if self.mobs_of(self.dim()).any(|m| !m.moving.is_empty()) || !shades.known.is_empty() || shades.told.values().any(|t| !t.is_empty()) {
             self.look_at_structures(&mut shades);
             self.tell_shades(&mut shades, players);
         }
         self.mobs.shades = shades;
     }
 
+    /// `shade_structures` for a level that was in areas, when all of them have had their turns.
+    pub(super) fn shades_of_areas(&mut self, d: Dim) {
+        match self.scattered(d) {
+            true => self.enter_area(d, 0),
+            false => self.enter(d),
+        }
+        let mut shades = std::mem::take(&mut self.mobs.shades);
+        for l in self.areas[d.index()].iter_mut().flat_map(|a| a.parts.iter_mut().flatten()) {
+            shades.after(&mut l.mobs.shades);
+        }
+        self.mobs.shades = shades;
+        let area = std::mem::replace(&mut self.players.area, levels::EVERY);
+        self.shade_structures(&self.watchers());
+        self.players.area = area;
+    }
+
     fn look_at_structures(&mut self, shades: &mut Shades) {
         let now = self.tick;
-        for id in self.mobs.moving.keys() {
-            let Some(m) = self.mobs.list.get(id).filter(|m| !m.removed) else { continue };
+        let all: Vec<&mobs::Mobs> = self.mobs_of(self.dim()).collect();
+        let mut known = std::mem::take(&mut shades.known);
+        let structures = Arc::make_mut(&mut known);
+        for (id, m) in all.iter().flat_map(|a| a.moving.keys().filter_map(|id| Some((id, a.list.get(id)?)))).filter(|(_, m)| !m.removed) {
             let Some(s) = moving::of(m) else { continue };
             let chunk = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if let Some(k) = shades.known.get_mut(&m.uuid)
+            if let Some(k) = structures.get_mut(&m.uuid)
                 && (k.chunk, &k.only, k.unsaved) != (chunk, &m.seen_by, m.unsaved)
             {
                 (k.chunk, k.only, k.unsaved) = (chunk, m.seen_by.clone(), m.unsaved);
                 shades.dirty = true;
             }
-            let was = shades.known.get(&m.uuid);
+            let was = structures.get(&m.uuid);
             // Its place, its turn and its blocks all count in `version`.
             let same = was.is_some_and(|k| k.id == Some(*id) && k.version == s.version);
             let soon = was.is_some_and(|k| k.id == Some(*id) && now.wrapping_sub(k.looked) < if k.cells.len() > BIG { EVERY_BIG } else { EVERY });
@@ -214,19 +266,20 @@ impl Sim {
             };
             let (version, only, unsaved) = (s.version, m.seen_by.clone(), m.unsaved);
             let k = Known { room: room(&cells), cells, stamp, chunk, id: Some(*id), version, looked: now, missed: 0, only, unsaved };
-            shades.known.insert(m.uuid, k);
+            structures.insert(m.uuid, k);
         }
         // Those that are not in the world: put away with their chunk, or lost.
-        shades.known.retain(|_, k| {
-            if k.id.is_some_and(|id| self.mobs.list.contains_key(&id)) {
+        structures.retain(|_, k| {
+            if k.id.is_some_and(|id| all.iter().any(|a| a.list.contains_key(&id))) {
                 return true;
             }
             k.id = None;
-            k.missed = if self.entities_loaded(k.chunk) { k.missed + 1 } else { 0 };
+            k.missed = if all.iter().any(|a| a.entities_loaded(k.chunk)) { k.missed + 1 } else { 0 };
             let stays = !k.unsaved && k.missed < LOST;
             shades.dirty |= !stays;
             stays
         });
+        shades.known = known;
     }
 
     fn tell_shades(&self, shades: &mut Shades, players: &[Watcher]) {
@@ -234,7 +287,7 @@ impl Sim {
         for w in players {
             let Some(p) = self.players.get(&w.id) else { continue };
             let told = shades.told.entry(w.id).or_default();
-            let seen = self.mobs.seen.get(&w.id);
+            let seen = self.mobs_of(self.dim()).find_map(|a| a.seen.get(&w.id));
             let shown = |k: &Known| k.only.as_ref().is_none_or(|by| by.contains(&w.uuid));
             told.retain(|id, _| {
                 let stays = shades.known.get(id).is_some_and(shown);

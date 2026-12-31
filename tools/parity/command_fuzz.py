@@ -8,7 +8,7 @@
 Both servers: flat worlds of one seed, offline mode, RCON (password "parity"), pause-when-empty 0,
 spawn protection off, with the pack in the world before the start. Two scripted players join each.
 
-The commands are made from vanilla's command tree (assets/commands.json.z): a random way through it
+The commands are made from vanilla's command tree (src/assets/commands.json.z): a random way through it
 with random values for the arguments, most of them good, some at the edge and some wrong; one in
 five (-m) is then broken by a random change of its text. They run in batches of 40 (-k) that begin
 from the same prepared world. After each batch questions are asked about what is left. A batch with
@@ -516,7 +516,7 @@ class Maker:
 
     def __init__(self, rng, only):
         self.r, self.v = rng, Values(rng)
-        with open(os.path.join(HERE, "../../assets/commands.json.z"), "rb") as f:
+        with open(os.path.join(HERE, "../../src/assets/commands.json.z"), "rb") as f:
             self.root = json.loads(zlib.decompress(f.read(), 15))
         names = [n for n, _ in self.root["children"]]
         self.first = [n for n in names if n not in LEFT_OUT and (not only or n in only)]

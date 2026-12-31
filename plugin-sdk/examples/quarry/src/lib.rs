@@ -36,7 +36,7 @@ impl Quarry {
         Some(Quarry { middle: BlockPos::in_dimension(dimension, number("x")?, number("y")?, number("z")?), side: number("side")? })
     }
 
-    fn store(&self) -> Result<(), String> {
+    fn store(&self) -> Result<(), Error> {
         storage::set("dimension", self.middle.dimension.id())?;
         [("x", self.middle.x), ("y", self.middle.y), ("z", self.middle.z), ("side", self.side)].iter().try_for_each(|(key, n)| storage::set(key, n))
     }
@@ -94,7 +94,7 @@ impl Digs {
         }
         for p in server::online_players().iter().filter(|p| quarry.has(p, FELT)) {
             p.shake_camera(if quarry.has(p, 0) { 2.0 } else { 0.5 }, QUAKE);
-            server::play_sound("minecraft:entity.warden.sonic_charge", p.location, 1.0, 0.5, Some(p.id));
+            _ = server::play_sound("minecraft:entity.warden.sonic_charge", p.location, 1.0, 0.5, Some(&[p.id]));
             p.send_message(&format!("{}The ground trembles: the quarry fills up", color::GOLD));
         }
         let middle = quarry.middle;
@@ -169,7 +169,7 @@ impl Plugin for Digs {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         if self.quake == Some(task) {
             self.quake = None;
             if let Err(e) = self.renew() {
@@ -180,10 +180,9 @@ impl Plugin for Digs {
             // (One that fills up right now does not have to do it twice.)
             let _ = self.tremble();
         }
-        Outcome::Allow
     }
 
-    fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) -> Outcome {
+    fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) {
         if self.coming == Some(number) {
             self.coming = None;
             match changed {
@@ -191,17 +190,14 @@ impl Plugin for Digs {
                 Err(e) => flint_plugin::warn!("the quarry is not what it was: {e}"),
             }
         }
-        Outcome::Allow
     }
 
-    fn on_settings_change(&mut self, _settings: Vec<String>) -> Outcome {
+    fn on_settings_change(&mut self, _settings: Vec<String>) {
         self.wind_up();
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.looking.remove(&player.id);
-        Outcome::Allow
     }
 }
 

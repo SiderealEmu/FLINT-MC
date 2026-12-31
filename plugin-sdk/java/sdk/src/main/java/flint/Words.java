@@ -33,6 +33,36 @@ public final class Words {
         OWN.put(name, says);
     }
 
+    /**
+     * A text whose letters go from one colour to the next, each a number such as {@code 0xff8800}:
+     * {@code Words.gradient("Welcome", 0xff0000, 0xffff00)}. (A single colour is a code: {@code "§#ff8800Hello"}.
+     * Bedrock players see the nearest of the colours they have.)
+     */
+    public static String gradient(String text, int... colours) {
+        int[] letters = text.codePoints().toArray();
+        if (colours.length == 0) return text;
+        double step = (colours.length - 1) / (double) Math.max(1, letters.length - 1);
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < letters.length; i++) {
+            if (letters[i] != ' ') {
+                int at = Math.min((int) (i * step), colours.length - 1), from = colours[at], to = colours[Math.min(at + 1, colours.length - 1)];
+                out.append("§#");
+                for (int shift = 20; shift >= 0; shift -= 4) out.append(Character.forDigit(mixed(from, to, i * step - at) >> shift & 15, 16));
+            }
+            out.appendCodePoint(letters[i]);
+        }
+        return out.toString();
+    }
+
+    private static int mixed(int from, int to, double part) {
+        int out = 0;
+        for (int shift = 16; shift >= 0; shift -= 8) {
+            int a = from >> shift & 255, b = to >> shift & 255;
+            out |= (int) Math.round(a + (b - a) * part) << shift;
+        }
+        return out;
+    }
+
     static String said(String word, String detail, Player about) {
         Says says = OWN.get(word);
         return says == null ? null : says.say(detail, about);

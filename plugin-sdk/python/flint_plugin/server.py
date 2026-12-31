@@ -9,13 +9,17 @@ import flint_server as _raw
 from componentize_py_types import Err as _Err
 
 from . import _convert, _parts, _people, types as _types
-from ._meant import belongs as _belongs, hint as _hint
+from ._meant import belongs as _belongs, hint as _hint, only_said as _only_said
 
 __all__ = list(_tables.functions)
 
 
 class ServerError(Exception):
     """The server cannot do that; the text says why."""
+
+    def __init__(self, message, kind="other"):
+        super().__init__(message)
+        self.kind = _convert.convert("ErrorKind", kind, "ServerError: kind")
 
 
 # Whether this runs in a server, or is still being built.
@@ -107,34 +111,39 @@ def _in_data(name, params, values, own):
     return {**data, **own}
 
 
-def _as_place(name, params, at, values) -> list:
-    """`player.teleport(0, 64, 0)`: a number alone is no place, so three of them can only be one."""
+def _as_place(at, values) -> list | None:
+    """`player.teleport(0, 64, 0)`, `server.spawn_particle("flame", x, y, z, 5)`: a number alone is no place, so three of
+    them can only be one."""
+    values = [value for value in values if value is not _nothing]
     # (`server.drop_item(0, 64, 0, "bread")`: it can stand before what it is about.)
     for first in (at, at - 1):
         if 0 <= first <= len(values) - 3 - at + first and all(type(one) in (int, float) for one in values[first:first + 3]):
             return [*values[:first], tuple(values[first:first + 3]), *values[first + 3:]]
-    _too_many(name, params, values)
+    return None
 
 
 _nothing = object()
 
 
-def _make(name, params, fallible):
+def _make(name, params, how):
     whole = _whole(params)
     stands = len(params) > 1 and params[-1][:2] == ("block", "string")
     likes = len(params) > 1 and params[-1][1] in ("snbt", ("option", "snbt"))
     known = {"in_state": _in_state, "in_data": _in_data, "too_many": _too_many, "as_place": _as_place, "together": _together, "whole": whole, "nothing": _nothing, "call": _people.changing(getattr(_raw, name)) if name in _tables.changes_them else getattr(_raw, name), "state": _state, "too_early": _too_early, "Again": _convert.Again, "Err": _Err, "ServerError": ServerError, "convert_all": _convert.convert_all, "params": params}
     said, given = [], []
+    place = next((i for i, (_, type, *_) in enumerate(params) if type in ("BlockPos", "Location", "Vec3")), None)
+    # (What was given behind a place, and what is as usual.)
+    left_out = {param: left[0] for i, (param, _, *left) in enumerate(params) if left and place is not None and i > place}
     for i, (param, type, *left) in enumerate(params):
-        said.append(f"{param}={left[0]!r}" if left else f"{param}=nothing" if (whole or likes) and i == len(params) - 1 else param)
+        said.append(f"{param}=nothing" if param in left_out else f"{param}={left[0]!r}" if left else f"{param}=nothing" if (whole or likes) and i == len(params) - 1 else param)
         known[f"to_{i}"] = _convert.converter_of(name, param, type)
         given.append(f"to_{i}({param}, None)")
     values = "".join(f"{param}, " for param, *_ in params)
-    place = next((i for i, (_, type, *_) in enumerate(params) if type in ("BlockPos", "Location", "Vec3")), None)
     takes_own = whole or stands or likes
     lines = [
         f"def {name}({', '.join([*said, '*more', *(['**own'] if takes_own else [])])}):",
-        *([f"    if more and type({params[place][0]}) in (int, float): return {name}(*as_place({name!r}, params, {place}, [{values}*more]){', **own' if takes_own else ''})"] if place is not None else []),
+        *([f"    if type({params[place][0]}) in (int, float) and (all := as_place({place}, [{values}*more])): return {name}(*all{', **own' if takes_own else ''})"] if place is not None else []),
+        *[f"    if {param} is nothing: {param} = {usual!r}" for param, usual in left_out.items()],
         f"    if more or own or {params[-1][0]} is nothing: {params[-1][0]} = together({name!r}, params, whole, [{values}*more], own)"
         if whole
         else f"    if more or own: block = in_state({name!r}, params, [{values}*more], own)"
@@ -151,8 +160,13 @@ def _make(name, params, fallible):
         "    if not state['running']:",
         f"        too_early({name!r})",
     ]
-    if fallible:
-        lines += ["    try:", "        return call(*given)", "    except Err as error:", "        raise ServerError(error.value) from None"]
+    if how:
+        # (Nobody has to look first whether a player is still there: that is no error, but False. Where a value is asked for,
+        # whoever goes on with it has to hear that there is none.)
+        nothing = "False" if how == "done" or name == "damage" else "None"
+        lines += ["    try:", f"        {'' if how == 'done' else 'return '}call(*given)", "    except Err as error:"]
+        lines += [f"        if error.value.kind == 'gone': return {nothing}"] if how != "gives" else []
+        lines += ["        raise ServerError(error.value.message, error.value.kind) from None", *(["    return True"] if how == "done" else [])]
     else:
         lines += ["    return call(*given)"]
     exec("\n".join(lines), known)
@@ -162,6 +176,9 @@ def _make(name, params, fallible):
 
 
 def __getattr__(name):
+    # (`server.get_block(pos)`: as it was called before 0.157.)
+    if now := _tables.before.get(name):
+        return globals().get(now) or __getattr__(now)
     # (What the file names is what the server's owner is told that the plugin may do.)
     if name in _tables.unnamed:
         raise AttributeError(f"server.{name} was found nowhere in the plugin's code when it was built, so its file does not ask for it. Write the name out: server.{name}(...)")
@@ -169,8 +186,8 @@ def __getattr__(name):
     raise AttributeError(f"the server has no `{name}`{f': {said}' if said else ''}")
 
 
-for _name, (_params, _fallible) in _tables.functions.items():
-    globals()[_name] = _make(_name, _params, _fallible)
+for _name, (_params, _how) in _tables.functions.items():
+    globals()[_name] = _make(_name, _params, _how)
 _people.everybody["Player"].ask, _people.everybody["Entity"].ask = get_player, get_entity  # noqa: F821
 
 
@@ -227,7 +244,10 @@ def _with_ids(call):
 
 
 def _now(name):
-    return lambda id: getattr(get_player(int(id)) or get_entity(int(id)), name, None)
+    def refused(id, value):
+        raise AttributeError(_only_said(name))
+
+    return property(int if name == "id" else lambda id: getattr(get_player(int(id)) or get_entity(int(id)), name, None), refused)
 
 
 def _who(name):
@@ -235,7 +255,7 @@ def _who(name):
     def ask(id, *values, **named):
         found = get_player(int(id)) or get_entity(int(id))
         if found is None:
-            raise ServerError(f"{name}: nobody has the id {int(id)} (any more)")
+            raise ServerError(f"{name}: nobody has the id {int(id)} (any more)", "gone")
         return getattr(found, name)(*values, **named)
 
     return ask
@@ -245,7 +265,7 @@ def _each(wear):
     def put(id, slot, item=None, *more, **named):
         if not isinstance(id, _types.Player):
             return wear(id, slot, item, *more, **named)
-        set_slot(id, _slot_of(id, _convert.convert("EquipmentSlot", slot, "set_equipment: slot")), item, *more, **named)
+        return set_slot(id, _slot_of(id, _convert.convert("EquipmentSlot", slot, "set_equipment: slot")), item, *more, **named)
 
     def set_equipment(id, slot=None, *more, **named):
         # (`server.set_equipment(mob, head="iron_helmet", hand="bow")`: all of it at once.)
@@ -253,8 +273,7 @@ def _each(wear):
             slot, named = named, {}
         if not isinstance(slot, dict):
             return put(id, slot, *more, **named)
-        for one, item in slot.items():
-            put(id, one, item, *more, **named)
+        return all([put(id, one, item, *more, **named) for one, item in slot.items()])
 
     return set_equipment
 
@@ -284,6 +303,8 @@ def _by_any(get):
 def _in_column(highest):
     # (`server.highest_block(player)`: in the column where they stand.)
     def highest_block(dimension, *column, **named):
+        if len(column) == 1 and not named and type(dimension) in (int, float):
+            dimension, column = (dimension, 0, *column), ()  # (`server.highest_block(x, z)`: in the overworld, as any place without a dimension.)
         if column or named:
             return highest(dimension, *column, **named)
         at = _convert.convert("BlockPos", dimension, "highest_block: pos")
@@ -296,8 +317,8 @@ def _by_name(set_time):
     # (`server.set_time_of_day("noon")`: as `/time set` has them.)
     named = {"day": 1000, "noon": 6000, "sunset": 12000, "night": 13000, "midnight": 18000, "sunrise": 23000}
 
-    def set_time_of_day(ticks):
-        set_time(named.get(ticks, ticks) if isinstance(ticks, str) else ticks)
+    def set_time_of_day(ticks=None, *more, **own):
+        return set_time(named.get(ticks, ticks) if isinstance(ticks, str) else ticks, *more, **own)
 
     return set_time_of_day
 
@@ -329,9 +350,8 @@ def _of_words(say, in_parts: str):
         if (pieces := _parts.clickable(message)) is not None:
             return to(globals().get(in_parts) or __getattr__(in_parts), pieces, "parts")
         if isinstance(message, (list, tuple)) and message and all(isinstance(line, str) for line in message):
-            for line in message:
-                to(say, line)
-            return None
+            done = [to(say, line) for line in message]
+            return None if in_parts == "broadcast_parts" else all(done)
         return say(*values, **named)
 
     return send_message
@@ -339,10 +359,10 @@ def _of_words(say, in_parts: str):
 
 def _hides(hide):
     # (`other.hide_player(player)`, as others have it, would hide the other one from everybody.)
-    def hide_player(player, seen_by=None):
+    def hide_player(player, seen_by=None, *, only=None):
         if isinstance(seen_by, (int, _types.Player, _types.Entity)) or isinstance(seen_by, str) and re.fullmatch(r"[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}", seen_by):
-            raise TypeError("hide_player hides the player it is called on, `player.hide_player()`, from everybody but who has the permission `seen_by`. For some alone they are out of sight with `player.keep_out_of_view([other.uuid])`")
-        return hide(player, seen_by)
+            raise TypeError("hide_player hides the player it is called on, `player.hide_player()`, from everybody but who has the permission `seen_by`, or but for some: `player.hide_player(only=[friend])`. From some alone they are hidden with `player.keep_out_of_view([other.uuid])`")
+        return hide(player, seen_by if only is None else only if isinstance(only, (list, tuple, set)) else [only])
 
     return hide_player
 
@@ -374,7 +394,7 @@ for _name in _tables.ids:
 # Players and entities are asked themselves: `player.send_message("hi")` is `server.send_message(player, "hi")`.
 for _of, _calls in _tables.theirs.items():
     for _brief, _name in _calls.items():
-        for _one in (_name, _brief):
+        for _one in (_name, _brief, *(was for was, now in _tables.before.items() if now == _name)):
             if not hasattr(getattr(_types, _of), _one):
                 setattr(getattr(_types, _of), _one, globals()[_name])
     # (`player.play_sound("block.bell.use")` is heard where they are, and by them alone; that of a mob by everybody near.)
@@ -384,8 +404,8 @@ for _of, _calls in _tables.theirs.items():
 # (What both are asked is as an entity is asked.)
 for _of in ("Player", "Entity"):
     for _brief, _name in _tables.theirs.get(_of, {}).items():
-        for _one in (_name, _brief):
+        for _one in (_name, _brief, *(was for was, now in _tables.before.items() if now == _name)):
             setattr(_types.EntityId, _one, globals()[_name] if _tables.functions[_name][0][0][1] == "s32" else _who(_one))
     # (`boss.health`: what they are like now, and None once they are gone.)
     for _name, *_ in _tables.types[_of][1]:
-        setattr(_types.EntityId, _name, property(int if _name == "id" else _now(_name)))
+        setattr(_types.EntityId, _name, _now(_name))

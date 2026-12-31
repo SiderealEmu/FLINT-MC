@@ -10,7 +10,7 @@ tests or pictures. By opening a pull request you agree to this:
 
 1. **It is yours to give.** You made it, or you have the right to contribute it under these terms.
    If parts come from somebody else, say so in the pull request, with their license.
-2. **It is under the license of the part it belongs to,** as [LICENSING.md](LICENSING.md) lists
+2. **It is under the license of the part it belongs to,** as [LICENSING.md](docs/LICENSING.md) lists
    them, the additional permission there included.
 3. **The project may also license it differently.** You give SiderealEmu, who owns the project, and
    whoever takes the project over, a permanent, worldwide, non-exclusive, free and irrevocable

@@ -238,6 +238,11 @@ const AUTO: &str = "auto";
 
 /// A number, or "auto": then the usual one until the machine is known.
 fn view_or_auto<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(number_or_auto(d)?.unwrap_or(USUAL_VIEW))
+}
+
+/// A number, or "auto": None.
+fn number_or_auto<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Set {
@@ -245,8 +250,8 @@ fn view_or_auto<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error>
         Word(String),
     }
     match Set::deserialize(d) {
-        Ok(Set::Number(n)) => Ok(n),
-        Ok(Set::Word(w)) if w.eq_ignore_ascii_case(AUTO) => Ok(USUAL_VIEW),
+        Ok(Set::Number(n)) => Ok(Some(n)),
+        Ok(Set::Word(w)) if w.eq_ignore_ascii_case(AUTO) => Ok(None),
         _ => Err(serde::de::Error::custom(format!("expected a number or \"{AUTO}\""))),
     }
 }
@@ -288,11 +293,13 @@ pub struct CombatConfig {
     pub block_reach_buffer: f64,
     /// How Bedrock players see the attack cooldown: "actionbar", "title" or "off".
     pub bedrock_cooldown_indicator: String,
+    /// What Bedrock players may hold in the off hand: "java" (anything) or "bedrock".
+    pub bedrock_offhand: String,
 }
 
 impl Default for CombatConfig {
     fn default() -> Self {
-        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into() }
+        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into(), bedrock_offhand: "bedrock".into() }
     }
 }
 
@@ -337,6 +344,7 @@ impl CombatConfig {
             "off" | "none" | "false" => Indicator::Off,
             other => return Err(format!("[combat] bedrock_cooldown_indicator = \"{other}\": expected \"actionbar\", \"title\" or \"off\"")),
         };
+        r.any_offhand = flavor("bedrock_offhand", &self.bedrock_offhand)? == Flavor::Java;
         Ok(r)
     }
 }
@@ -520,15 +528,25 @@ impl Default for TuningConfig {
 #[serde(default)]
 pub struct FarTerrainConfig {
     pub enabled: bool,
-    /// Chunks around a player that are real (everything ticks and can be touched there).
-    pub real_distance: u32,
+    /// Chunks around a player that are real (everything ticks and can be touched there). None:
+    /// as far as the world runs, and never less than usual.
+    #[serde(deserialize_with = "number_or_auto")]
+    pub real_distance: Option<u32>,
     /// The most a player sees, surface chunks included (takes the place of `view_distance`).
-    pub view_distance: u32,
+    /// None: what `view_distance` says if the owner has set that, else `fitting`.
+    #[serde(deserialize_with = "number_or_auto")]
+    pub view_distance: Option<u32>,
+    /// The most for this machine, where the owner leaves it open (`crate::machine`).
+    #[serde(skip)]
+    pub fitting: u32,
 }
+
+/// How far the world is real under far terrain, at the least, unless the owner says so.
+const USUAL_REAL: u32 = 10;
 
 impl Default for FarTerrainConfig {
     fn default() -> Self {
-        Self { enabled: false, real_distance: 8, view_distance: 96 }
+        Self { enabled: true, real_distance: None, view_distance: None, fitting: crate::world::far::MAX_VIEW }
     }
 }
 
@@ -536,22 +554,29 @@ impl Config {
     /// The most chunks around a player that are sent: with far terrain on, surface chunks
     /// reach past `view_distance` (in worlds that have them).
     pub fn max_view(&self) -> u32 {
-        self.far_terrain.options().map_or(self.view_distance, |o| o.view_distance as u32)
+        self.far().map_or(self.view_distance, |o| o.view_distance as u32)
     }
 
     /// How far around a player the world is real: loaded, ticking, with its mobs.
     pub fn real_view(&self) -> u32 {
-        self.far_terrain.options().map_or(self.view_distance, |o| o.real_distance as u32)
+        self.far().map_or(self.view_distance, |o| o.real_distance as u32)
     }
-}
 
-impl FarTerrainConfig {
-    /// The settings in use, if far terrain is on.
-    pub fn options(&self) -> Option<crate::world::far::FarOptions> {
-        self.enabled.then(|| {
-            let view = self.view_distance.clamp(3, crate::world::far::MAX_VIEW) as i32;
-            crate::world::far::FarOptions { real_distance: (self.real_distance as i32).clamp(3, view), view_distance: view }
-        })
+    /// Far terrain's distances, if it is on. An owner who has set `view_distance` and says
+    /// nothing else has said how far players see: surface chunks then only fill what of that is
+    /// not real, and there are none if all of it is.
+    pub fn far(&self) -> Option<crate::world::far::FarOptions> {
+        let far = &self.far_terrain;
+        if !far.enabled {
+            return None;
+        }
+        let real = far.real_distance.unwrap_or(self.simulation_distance.max(USUAL_REAL));
+        let open = if self.left.view_distance { far.fitting } else { self.view_distance };
+        if far.view_distance.is_none() && open <= real {
+            return None;
+        }
+        let view = far.view_distance.unwrap_or(open).clamp(3, crate::world::far::MAX_VIEW) as i32;
+        Some(crate::world::far::FarOptions { real_distance: (real as i32).clamp(3, view), view_distance: view })
     }
 }
 
@@ -664,7 +689,8 @@ pub struct JavaConfig {
     pub oldest_version: String,
     /// Tell players of the world without waiting for answers that are known (java/conn/ahead.rs).
     pub quick_join: bool,
-    /// Send one biome in place of several high above the land (`world/high_air.rs`).
+    /// Send one biome in place of several high above the land (`world/high_air.rs`), and in far terrain wherever
+    /// nothing has a colour of them (`world/tinted.rs`).
     pub plain_high_air: bool,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
@@ -847,7 +873,8 @@ fit_to_machine = true
 # which the game itself limits to what the device can show (Java goes up to 32, the
 # strongest consoles to about 36, Windows PCs further still). Lower it to save memory
 # and bandwidth; [tuning] can give weak devices less. "auto": 36, or less (never under 10)
-# where the machine is slow or has little memory.
+# where the machine is slow or has little memory, and in the overworld as far as
+# [far_terrain] reaches, which costs far less.
 view_distance = "auto"
 # How far around each player the world runs: mobs move and spawn, crops grow, redstone and
 # furnaces work (vanilla's simulation-distance). Chunks farther away are only shown.
@@ -1041,8 +1068,9 @@ oldest_version = "1.20"
 # trips there and back, so who is far away is in sooner. A proxy or bot that cannot take that
 # is noticed when it fails to join, and is asked step by step from then on.
 quick_join = true
-# Where biomes meet high above the land is only told to players who get up there: land where
-# biomes meet is up to a tenth smaller to send, and nobody sees a difference.
+# Where biomes meet high above the land is only told to players who get up there, and in far
+# terrain only where grass, leaves or water take their colour from it: land where biomes meet
+# is a tenth to a fifth smaller to send, and nobody sees a difference.
 plain_high_air = true
 
 [bedrock]
@@ -1191,16 +1219,18 @@ min_view_distance = 4
 # underneath). They cost about a quarter of a real chunk to make, are never saved and never
 # tick, so players can see much further for the same work. When a player comes near, the
 # real chunk takes the surface chunk's place. Chunks that already exist are shown as they
-# are. Works on Java and Bedrock without mods.
+# are. Works on Java and Bedrock without mods. false: real chunks only, out to view_distance.
 [far_terrain]
-enabled = false
-# Chunks around each player that are real.
-real_distance = 8
+enabled = true
+# Chunks around each player that are real. "auto": simulation_distance, and never under 10.
+real_distance = "auto"
 # The most a player sees, surface chunks included. With far terrain on, this takes the
 # place of view_distance: each player still gets what their own game asks for, up to
 # this, and [tuning] still shortens it for a device that falls behind. 96 is the most
-# there is: Bedrock on a PC goes that far, consoles to 16 to 36, Java to 32.
-view_distance = 96
+# there is: Bedrock on a PC goes that far, consoles to 16 to 36, Java to 32. "auto": the
+# number view_distance has at the top of this file; if that is "auto" too, 96, or less
+# where the machine is slow or has little memory.
+view_distance = "auto"
 
 # Land made ahead (the overworld of a world with vanilla terrain or a plugin's): while the
 # server has little to do, it slowly makes the land around the spawn that nobody has been to
@@ -1242,6 +1272,13 @@ block_reach_buffer = 1.0
 # see Java's sword fill up (see [looks]). Without that pack, Flint draws dots: "actionbar"
 # (above the hotbar) or "title" (under the crosshair). "off": neither the sword nor the dots.
 bedrock_cooldown_indicator = "actionbar"
+# What Bedrock players can put into the off hand (the shield slot of the inventory):
+#   "bedrock" - what Bedrock Edition lets them: shields, totems, arrows, maps, fireworks.
+#   "java"    - anything, as on Java Edition, by moving it into the slot in the inventory. Blocks
+#               can be placed and items used from there, and the button that swaps the two hands
+#               works (F on a keyboard; on a controller the left face button: X on an Xbox).
+# "java" turns on "Off-hand Parity", which Mojang calls an experiment. The change takes a restart.
+bedrock_offhand = "bedrock"
 
 # Looks across editions: a small resource pack gives one edition's players the other's look,
 # so that what they see fits the rules above. It is made on this server from Mojang's own
@@ -1389,6 +1426,9 @@ impl Config {
                 let mut cfg = Self::parse(&moved.text)?;
                 (cfg.remarks, cfg.news) = (moved.remarks, moved.news);
                 cfg.remarks.extend(vanilla::beside(theirs.parent().unwrap_or(Path::new("."))));
+                if theirs.with_file_name("allowlist.json").exists() {
+                    cfg.news.extend(vanilla::lists_of_bedrock(theirs.parent().unwrap_or(Path::new("."))));
+                }
                 if let Err(e) = vanilla::write(path, &theirs, &moved.text) {
                     cfg.remarks.push(format!("Could not write {}, so the settings are read from {} at every start: {e}", path.display(), vanilla::FILE));
                 }
@@ -1425,6 +1465,28 @@ mod tests {
         assert_eq!(parsed.generator_settings, d.generator_settings);
         assert_eq!(parsed.java.lan_visibility, d.java.lan_visibility);
         assert_eq!(parsed.idle_terrain, d.idle_terrain);
+        assert_eq!(format!("{:?}", parsed.far_terrain), format!("{:?}", d.far_terrain));
+    }
+
+    /// Far terrain is on by itself, and never shows more than the owner allows or runs less of
+    /// the world than they ask for.
+    #[test]
+    fn far_terrain_keeps_to_the_other_distances() {
+        let far = |text: &str| Config::parse(text).unwrap().far().map(|o| (o.real_distance, o.view_distance));
+        assert_eq!((far(""), far(DEFAULT_FILE)), (Some((10, 96)), Some((10, 96))));
+        assert_eq!(far("view_distance = 24"), Some((10, 24)));
+        assert_eq!(far("view_distance = 10"), None);
+        assert_eq!(far("view_distance = 10\n[far_terrain]\nview_distance = 48"), Some((10, 48)));
+        assert_eq!(far("simulation_distance = 16"), Some((16, 96)));
+        assert_eq!(far("simulation_distance = 4"), Some((10, 96)));
+        assert_eq!(far("[far_terrain]\nreal_distance = 4\nview_distance = 16"), Some((4, 16)));
+        assert_eq!(far("[far_terrain]\nreal_distance = 12\nview_distance = 12"), Some((12, 12)));
+        assert_eq!(far("[far_terrain]\nenabled = false"), None);
+        // A file from before it was on by itself.
+        assert_eq!(far("[far_terrain]\nenabled = false\nreal_distance = 8\nview_distance = 96"), None);
+        let cfg = Config::parse("view_distance = 10").unwrap();
+        assert_eq!((cfg.max_view(), cfg.real_view()), (10, 10));
+        assert!(Config::parse("[far_terrain]\nview_distance = \"far\"").is_err());
     }
 
     #[test]
@@ -1449,6 +1511,16 @@ mod tests {
         assert_eq!(read("[combat]\nrules = \"bedrock\"\n[looks]\nstyle = \"java\"\nattack_indicator = \"hotbar\""), Ok((Some(Style::Java), SwordPlace::Hotbar)));
         assert_eq!(read("[looks]\nstyle = \"off\"").unwrap().0, None);
         assert!(read("[looks]\nstyle = \"pocket\"").is_err() && read("[looks]\nattack_indicator = \"left\"").is_err());
+    }
+
+    #[test]
+    fn anything_goes_into_the_off_hand_only_when_asked_for() {
+        let read = |text: &str| toml::from_str::<Config>(text).unwrap().combat.rules().map(|r| r.any_offhand);
+        for text in ["", DEFAULT_FILE, "[combat]\nrules = \"java\"", "[combat]\nbedrock_offhand = \"bedrock\""] {
+            assert_eq!(read(text), Ok(false));
+        }
+        assert_eq!(read("[combat]\nrules = \"bedrock\"\nbedrock_offhand = \"Java\""), Ok(true));
+        assert!(read("[combat]\nbedrock_offhand = \"any\"").is_err());
     }
 
     #[test]

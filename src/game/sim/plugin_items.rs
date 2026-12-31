@@ -96,7 +96,7 @@ impl Sim {
     }
 
     pub(super) fn plug_wear_item(&mut self, id: i32, hand: pl::Hand, amount: u16) -> Result<bool, String> {
-        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         let slot = if hand == pl::Hand::MainHand { p.inv.selected } else { inventory::OFFHAND };
         let stack = &p.inv.slots[slot];
         if stack.is_empty() {
@@ -117,7 +117,7 @@ impl Sim {
 
     pub(super) fn plug_set_cooldown(&mut self, id: i32, item: &str, ticks: u32) -> Result<(), String> {
         if !self.players.contains_key(&id) {
-            return Err("no such player".into());
+            return Err(pl::fails::NO_PLAYER.into());
         }
         let key = content::cooldown_named(item).ok_or_else(|| crate::plugin::near::item(item))?;
         self.start_group_cooldown(id, key, ticks.min(i32::MAX as u32) as i32);
@@ -155,7 +155,7 @@ impl Sim {
             None => ItemStack::EMPTY,
         };
         if !self.plug_find(shooter) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         let from = match self.shooter(shooter) {
             Some(s) => s,

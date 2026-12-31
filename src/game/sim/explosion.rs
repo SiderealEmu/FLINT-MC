@@ -36,7 +36,6 @@ pub(super) struct Tnt {
 
 /// `Level.ExplosionInteraction`: what the explosion may do to blocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // Block: beds and respawn anchors.
 pub(in crate::game) enum Interaction {
     None,
     Block,
@@ -156,10 +155,6 @@ enum Target {
 }
 
 impl Target {
-    fn id(&self) -> i32 {
-        let (Target::Player(id) | Target::Mob(id) | Target::Simple(id)) = *self;
-        id
-    }
 }
 
 /// `ExplosionDamageCalculator.getBlockExplosionResistance`: none for air without fluid.

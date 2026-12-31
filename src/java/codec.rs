@@ -2,7 +2,7 @@
 
 use crate::game::{Span, Wire};
 use crate::net::buf::{Put, Reader, varint_len};
-use crate::net::deflate::{SplicedTail, inflate, with_deflater, zlib_splice, zlib_splice_len};
+use crate::net::deflate::{SplicedTail, Stream, inflate, press, zlib_splice, zlib_splice_len};
 use bytes::{Buf, BytesMut};
 use std::io;
 
@@ -242,7 +242,7 @@ impl FrameWriter {
             Some(_) => {
                 self.tmp.clear();
                 let tmp = &mut self.tmp;
-                with_deflater(self.level, |d| d.zlib(body, tmp));
+                press(Stream::Zlib, self.level, body, tmp);
                 let data_len = body.len() as u32;
                 self.out.uvar((varint_len(data_len) + self.tmp.len()) as u32);
                 self.out.uvar(data_len);

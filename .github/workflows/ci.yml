@@ -13,6 +13,9 @@ name: CI
 #   waiting run is kept;
 # - When every job of a push to main has passed, its servers replace the development build on
 #   the Releases page.
+# - A release with only repairs is made beside main, on a branch. When the message of its last commit
+#   has "[release build]" in it, it is checked and built as main is, and the job "release build" says
+#   that all has passed (draft_release.sh asks for it).
 # - Changes that only touch docs or the branch cleanup skip CI.
 on:
   push:
@@ -35,9 +38,9 @@ concurrency:
 
 env:
   # How the server is built: main and manual runs make the real thing.
-  PROFILE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'release' || 'ci' }}
+  PROFILE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')) && 'release' || 'ci' }}
   # A branch's quick build has another name, so that nobody runs or measures it by mistake.
-  LINUX_SERVER: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'flint-linux-x86_64' || 'flint-linux-x86_64-quick-build' }}
+  LINUX_SERVER: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')) && 'flint-linux-x86_64' || 'flint-linux-x86_64-quick-build' }}
 
   # What `flint --version` names, beside the number.
   FLINT_COMMIT: ${{ github.sha }}
@@ -257,7 +260,7 @@ jobs:
   # The same for ARM and Windows, on main only, each in one job.
   tests-elsewhere:
     name: ${{ matrix.name }} tests
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -302,7 +305,7 @@ jobs:
   # C library it was built with: from ubuntu-latest it started only on Ubuntu 26.04 and the like.
   server:
     name: linux-x86_64 server
-    runs-on: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'ubuntu-22.04' || 'ubuntu-latest' }}
+    runs-on: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')) && 'ubuntu-22.04' || 'ubuntu-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -324,7 +327,7 @@ jobs:
         with:
           name: ${{ env.LINUX_SERVER }}
           path: target/${{ env.PROFILE }}/flint
-          retention-days: ${{ github.ref == 'refs/heads/main' && 90 || 3 }}
+          retention-days: ${{ (github.ref == 'refs/heads/main' || contains(github.event.head_commit.message, '[release build]')) && 90 || 3 }}
 
   starts:
     name: linux-x86_64 start and live update
@@ -430,13 +433,17 @@ jobs:
           # Fights between two Bedrock clients under Flint's default (Java) combat rules must
           # give vanilla Java's damage and knockback (docs/combat.md). Bedrock has no world
           # border to compare with, so Flint's stand-in is checked alone too, and so is the
-          # resource pack with Java's look (src/looks).
+          # resource pack with Java's look (src/looks). A player who got out of bed must be told that
+          # its body is as big as before (siesta, sizes), or it suffocates beside the next block.
           if [ ${{ matrix.part }} = 1 ]; then
-            ./bedrock_diff run -flint "$FLINT" -only pvpj,border -out out_pvpj
+            ./bedrock_diff run -flint "$FLINT" -only pvpj,border,siesta,sizes -out out_pvpj
             BEDROCK_DIFF_FLINT_CONFIG=$'[looks]\nstyle = "java"' ./bedrock_diff run -flint "$FLINT" -only look -out out_look || {
               # (Whether a file of Mojang's did not arrive is only said there.)
               grep -hE "WARN|ERROR" out_look/*/server-output.txt; exit 1
             }
+            # Anything in the off hand (docs/combat.md): beside Mojang's server with that experiment on.
+            BDS=(); if [ -x bds/bedrock_server ]; then BDS=(-bds bds); fi
+            EXPERIMENTS=offhand_parity BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nbedrock_offhand = "java"' ./bedrock_diff run -flint "$FLINT" "${BDS[@]}" -only offhand,bothhands -out out_offhand
           fi
           # All that the published plugins bring, before the same strict client.
           if [ ${{ matrix.part }} = 4 ]; then
@@ -458,7 +465,7 @@ jobs:
   # The release server for ARM and Windows, on main only.
   build:
     name: ${{ matrix.name }} server
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -531,7 +538,7 @@ jobs:
   # the time, and on Linux the server was no slower with it (mobs, making land).
   macos:
     name: macos-arm64 server and tests
-    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
     continue-on-error: true
@@ -548,7 +555,7 @@ jobs:
     name: macos-arm64 server and tests, second try
     needs: [macos]
     if: >-
-      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')) &&
       needs.macos.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -564,7 +571,7 @@ jobs:
     name: macos-arm64 server and tests, third try
     needs: [macos, macos-second]
     if: >-
-      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')) &&
       needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -580,7 +587,7 @@ jobs:
     name: macos-arm64 server and tests, fourth try
     needs: [macos, macos-second, macos-third]
     if: >-
-      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') &&
+      always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')) &&
       needs.macos.outputs.found != 'true' && needs.macos-second.outputs.found != 'true' && needs.macos-third.outputs.found != 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 150
@@ -595,7 +602,7 @@ jobs:
   macos-result:
     name: macos-arm64
     needs: [macos, macos-second, macos-third, macos-fourth]
-    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: always() && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -608,6 +615,20 @@ jobs:
           if [ "$FOUND" = true ]; then echo "::error::macOS failed: see the macos-arm64 job."; exit 1; fi
           echo "::error::GitHub had no macOS machine, four times: this commit is not tested on macOS."
           exit 1
+
+  release-build:
+    name: release build
+    if: >-
+      always() && github.ref != 'refs/heads/main' && github.event_name == 'push' && contains(github.event.head_commit.message, '[release build]') &&
+      needs.tests.result == 'success' && needs.tests-elsewhere.result == 'success' &&
+      needs.server.result == 'success' &&
+      needs.starts.result == 'success' && needs.bedrock.result == 'success' &&
+      needs.build.result == 'success' && needs.macos-result.result == 'success'
+    needs: [tests, tests-elsewhere, server, starts, bedrock, build, macos-result]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo "Every check has passed on every system."
 
   # The newest build of main that passed everything, as a pre-release that anyone can download.
   # Never from a branch or a pull request, and not when any job failed, was cancelled or skipped.

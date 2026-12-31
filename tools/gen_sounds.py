@@ -1,5 +1,5 @@
 # Packs the Java -> Bedrock sound name table for /playsound and plugin sounds
-# (assets/bedrock_sounds.z, read by src/bedrock/sounds.rs).
+# (src/assets/bedrock_sounds.z, read by src/bedrock/sounds.rs).
 #
 # Bedrock's PlaySound packet takes Bedrock's own sound names ("mob.endermen.portal" for
 # Java's "minecraft:entity.enderman.teleport"). The names come from GeyserMC's mappings
@@ -26,6 +26,6 @@ for java, to in sorted(sounds.items()):
     if name and (name != java or pitch != 1 or volume != 1):
         lines.append(f'{java}\t{name}\t{pitch:g}\t{volume:g}')
 text = '\n'.join(lines) + '\n'
-out = f'{ROOT}/assets/bedrock_sounds.z'
+out = f'{ROOT}/src/assets/bedrock_sounds.z'
 open(out, 'wb').write(zlib.compress(text.encode(), 9))
 print(f'{len(lines)} of {len(sounds)} sounds differ; {len(text)} bytes, {os.path.getsize(out)} packed')

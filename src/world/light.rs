@@ -82,7 +82,7 @@ pub const DOWN: usize = 0;
 pub const UP: usize = 1;
 
 /// The faces vanilla's light engine sees on each block state (`LightEngine.getOcclusionShape`),
-/// from assets/light_faces.bin (tools/extractor/LightDump.java): per state and face 0 when
+/// from src/assets/light_faces.bin (tools/extractor/LightDump.java): per state and face 0 when
 /// light passes freely, 1 when the face is covered whole, 2 + i for partial face i, with a
 /// table saying which pairs of partial faces close the gap together.
 struct Faces {
@@ -94,7 +94,7 @@ struct Faces {
 fn faces() -> &'static Faces {
     static F: std::sync::OnceLock<Faces> = std::sync::OnceLock::new();
     F.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../assets/light_faces.bin");
+        static RAW: &[u8] = include_bytes!("../assets/light_faces.bin");
         let mut out = Vec::new();
         assert!(crate::net::deflate::inflate(false, RAW, &mut out, 1 << 20), "light_faces.bin");
         let u16_at = |o: usize| u16::from_le_bytes([out[o], out[o + 1]]);

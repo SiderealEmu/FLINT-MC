@@ -293,7 +293,6 @@ mod tests {
                     Terrain::Flat(_) => "flat".into(),
                     Terrain::Debug => "debug".into(),
                     Terrain::Own(_) => "own".into(),
-                    Terrain::Own(_) => "own".into(),
                 };
                 let want = match d {
                     Dim::Overworld => want,

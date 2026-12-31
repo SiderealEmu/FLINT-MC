@@ -199,7 +199,7 @@ fn a_sheet_lies_on_what_is_below_it() {
     let p = s.players.get_mut(&id).unwrap();
     let slot = p.inv.selected;
     p.inv.set(slot, c.stack(&c.items[c.block(TEST_PAD).unwrap().item], 64));
-    let mut lay = |s: &mut Sim, x: i32, y: i32| {
+    let lay = |s: &mut Sim, x: i32, y: i32| {
         s.use_item_on(id, 0, x, y - 1, 5, 1, [0.5, 1.0, 0.5], false);
         assert_eq!(name(s, [x, y, 5]), TEST_PAD, "{x} {y}");
     };

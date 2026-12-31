@@ -43,7 +43,7 @@ def _to_all(value: str) -> str | None:
 
 def someone(where, value) -> str:
     """What belongs where a number does: `give_item: player` is a player."""
-    name = "player" if (where or "").startswith("get_player: id") else (where or "").rpartition(" ")[2]
+    name = "player" if (where or "").startswith("get_player: id") else re.sub(r"\[\d+\]$", "", (where or "").rpartition(" ")[2])
     if name not in people and name not in entities:
         return "a whole number"
     wanted = "a player or its id" if name in people else "an entity or its id"
@@ -56,7 +56,8 @@ def someone(where, value) -> str:
     uuid = len(value) == 36 and value.count("-") == 4
     if uuid and where.startswith("statistic:"):
         return f"{wanted}: server.statistic_of(uuid, ...) says it of anybody by their UUID"
-    return f"{wanted}: ask server.{('player_by_uuid' if name in people else 'entity_by_uuid') if uuid else 'find_player'}(...) for it"
+    each = f". And {where.split(':')[0]} is for one of them: for player in server.online_players(): ... goes through all" if name in people and name != "only" and not uuid and not where.startswith("get_player") else ""
+    return f"{wanted}: ask server.{('player_by_uuid' if name in people else 'entity_by_uuid') if uuid else 'find_player'}(...) for it{each}"
 
 
 def wrong(where, wanted: str, value):
@@ -876,7 +877,14 @@ def skin_named(value):
     return raw.NpcSkin_Custom(value) if ":" in value or value in skins else raw.NpcSkin_Player(value)
 
 
-as_named = {"NpcSkin": skin_named, "WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
+def viewers_named(value):
+    """`seen_by="staff.vanish"`: who has that right. `seen_by=[friend, another]`: they alone."""
+    if isinstance(value, str):
+        return raw.Viewers_WithPermission(value)
+    return raw.Viewers_Only(persons(value, None)) if isinstance(value, (list, tuple, set)) else None
+
+
+as_named = {"Viewers": viewers_named, "NpcSkin": skin_named, "WorldGround": ground_named, "BlockDrops": drops_named, "ButtonPicture": lambda value: raw.ButtonPicture_Item(value) if isinstance(value, str) else None, "Leftover": lambda value: raw.Leftover_Item(value) if isinstance(value, str) else None}
 
 
 #: What others call the rows of a form.
@@ -1035,8 +1043,18 @@ def persons(value, where):
     return [person(one, where and f"{where}[{i}]") for i, one in enumerate(value if isinstance(value, (list, tuple, set)) else [value])]
 
 
+def listeners(value, where):
+    """Who alone hears or sees something: one, or several. (None: everybody.)"""
+    if value is None:
+        return None
+    to = converter("s32")
+    return [to(one, where and f"{where}[{i}]") for i, one in enumerate(value)] if isinstance(value, (list, tuple, set)) else [to(value, where)]
+
+
 def converter_of(name: str, param: str, type):
     """What makes a value of a call into what it takes."""
+    if param == "only":
+        return listeners
     if param in ("of", "players") and type in (("list", "string"), ("option", ("list", "string"))):
         return persons
     return holder if param == "holder" else person if param in ("who", "uuid") and type == "string" and name != "ask" else converter(type)
@@ -1053,6 +1071,12 @@ def _turned(params, values) -> list:
             if says(values[wrong]) and not isinstance(values[right], (int, type(None))) and not says(values[right]):
                 values[i : i + 2] = values[i + 1], values[i]
             break
+    # (`join_team("red", player)`, `send_message("Hi", player)`)
+    for i, (param, *_) in enumerate(params[:-1]):
+        if param in (*people, *entities, "holder"):
+            if says(values[i]) and isinstance(values[i + 1], (raw.Player, raw.Entity)) and params[i + 1][0] not in (*people, *entities):
+                values[i : i + 2] = values[i + 1], values[i]
+            break
     return values
 
 
@@ -1062,7 +1086,7 @@ def convert_all(name: str, params, values) -> tuple:
     for (param, type_, *_), value in zip(params, values):
         try:
             to = converter_of(name, param, type_)
-            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person, persons) else to(value, f"{name}: {param}"))
+            out.append(convert(type_, value, f"{name}: {param}") if to not in (holder, person, persons, listeners) else to(value, f"{name}: {param}"))
         except TypeError as error:
             # Which value belongs where, if it was one of the call's own.
             if len(params) > 1 and str(error).startswith((f"{name}: {param} is ", *([f"{name}: {param} "] if "nothing there: it can" in str(error) else []))):

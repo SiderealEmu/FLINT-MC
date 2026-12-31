@@ -26,7 +26,6 @@ pub const EVERY: u16 = 6;
 /// What a move says anew: a bit for x, y, z, pitch, yaw, the head's yaw, and whether it stands on
 /// something (which is always said, and alone makes a move worth telling).
 pub type News = u8;
-pub const PLACE: News = 0b111;
 pub const TURN: News = 0b11000;
 pub const HEAD: News = 0b100000;
 pub const GROUND: News = 0b1000000;
@@ -72,6 +71,12 @@ pub fn waits(u: &MobUpdate, eye: [f64; 3]) -> bool {
 /// not stand where the display is, but where its transformation has it, and no seat could say so.
 pub fn goes_alone(ty: u16) -> bool {
     matches!(ty, id::ITEM_DISPLAY | id::BLOCK_DISPLAY)
+}
+
+/// How many of the next ticks have nothing to say here, if nothing happens to the mob.
+pub fn silent(m: &Mob) -> i32 {
+    let (far, every) = (&m.tracker.far, EVERY as i32);
+    if far.due || far.air { (-m.tracker.ticks).rem_euclid(every) } else { i32::MAX }
 }
 
 /// After what a mob had to say in a tick went to `out`, from `first` on.

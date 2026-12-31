@@ -44,7 +44,6 @@ const fn idx(name: &str) -> usize {
 }
 
 /// The triggers the game fires, by name.
-#[allow(dead_code)]
 pub(in crate::game::sim) mod kind {
     use super::idx;
     pub const ALLAY_DROP_ITEM_ON_BLOCK: usize = idx("allay_drop_item_on_block");
@@ -1451,7 +1450,7 @@ mod tests {
         }
         let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
         s.adv_join(p);
-        let mut heard = |s: &mut Sim, block: u16, held: &str| {
+        let heard = |s: &mut Sim, block: u16, held: &str| {
             s.set_block(2, -60, 2, block, false);
             let pl = s.players.get_mut(&p).unwrap();
             let slot = pl.inv.selected;

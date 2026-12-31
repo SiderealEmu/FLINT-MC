@@ -113,7 +113,7 @@ fn cuts(state: u16) -> Option<&'static [Vec<f32>; 3]> {
     }
     static G: OnceLock<Grids> = OnceLock::new();
     let g = G.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../assets/shape_grids.bin");
+        static RAW: &[u8] = include_bytes!("../assets/shape_grids.bin");
         let mut out = Vec::new();
         assert!(crate::net::deflate::inflate(false, RAW, &mut out, 1 << 20), "shape_grids.bin");
         let mut at = 0;

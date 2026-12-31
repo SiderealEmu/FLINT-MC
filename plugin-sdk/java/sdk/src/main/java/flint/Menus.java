@@ -17,17 +17,17 @@ public final class Menus {
         return open;
     }
 
-    static Outcome clicked(int menu, int slot, MenuClick click) {
+    static boolean clicked(int menu, int slot, MenuClick click) {
         OpenMenu open = SHOWN.get(menu);
-        if (open == null) return null;
+        if (open == null) return false;
         open.clicked(new SlotClick(slot, click));
-        return Outcome.ALLOW;
+        return true;
     }
 
-    static Outcome closed(int menu, List<MenuItem> items) {
+    static boolean closed(int menu, List<MenuItem> items) {
         OpenMenu open = SHOWN.remove(menu);
-        if (open == null) return null;
+        if (open == null) return false;
         open.closed(items);
-        return Outcome.ALLOW;
+        return true;
     }
 }

@@ -136,7 +136,6 @@ pub struct Reader<'a> {
     pub buf: &'a [u8],
 }
 
-#[allow(dead_code)]
 impl<'a> Reader<'a> {
     #[inline]
     pub fn new(buf: &'a [u8]) -> Self {

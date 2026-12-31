@@ -226,9 +226,8 @@ impl Plugin for Bank {
 
     /// Nobody is left who would take the coins that were set aside for it, or let go of them. (It
     /// may start again in a moment, but knows nothing of them then.)
-    fn on_plugin_stop(&mut self, id: String, _why: PluginEnd) -> Outcome {
+    fn on_plugin_stop(&mut self, id: String, _why: PluginEnd) {
         self.held.retain(|(by, _), _| *by != id);
-        Outcome::Allow
     }
 
     fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {
@@ -242,8 +241,8 @@ impl Plugin for Bank {
         Some(format!("{} ({})", row[0].as_str()?, row[1].as_i64()?))
     }
 
-    fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) -> Outcome {
-        let Some(payer) = self.posts.remove(&request) else { return Outcome::Allow };
+    fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, String>) {
+        let Some(payer) = self.posts.remove(&request) else { return };
         let note = match response {
             Ok(r) if r.ok() => format!("§7(The payment was posted: {})", r.status),
             Ok(r) => format!("§7(The web service refused the payment's post: {} {})", r.status, r.text().chars().take(80).collect::<String>()),
@@ -252,7 +251,6 @@ impl Plugin for Bank {
         if let Some(p) = server::get_player(payer) {
             p.send_message(&note);
         }
-        Outcome::Allow
     }
 }
 

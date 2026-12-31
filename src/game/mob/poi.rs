@@ -418,10 +418,16 @@ impl Poi {
     /// The columns for which `whose` names somebody else become theirs (`give`), with the villages
     /// known there.
     pub fn hand_over(&mut self, whose: impl Fn((i32, i32)) -> Option<usize>, mut give: impl FnMut(usize, Poi)) {
-        let mut out = BTreeMap::<usize, Poi>::new();
+        // (Each gets its columns in order, so that a whole tree is made of them at once.)
+        let mut cols = Vec::<Vec<((i32, i32), Column)>>::new();
         for (c, col) in self.cols.extract_if(.., |c, _| whose(*c).is_some()) {
-            out.entry(whose(c).expect("it goes")).or_default().cols.insert(c, col);
+            let a = whose(c).expect("it goes");
+            if cols.len() <= a {
+                cols.resize_with(a + 1, Vec::new);
+            }
+            cols[a].push((c, col));
         }
+        let mut out: BTreeMap<usize, Poi> = cols.into_iter().enumerate().filter(|(_, l)| !l.is_empty()).map(|(a, l)| (a, Poi { cols: l.into_iter().collect(), ..Poi::empty() })).collect();
         for c in self.centers.extract_if(.., |c| whose((c.0, c.1)).is_some()) {
             out.entry(whose((c.0, c.1)).expect("it goes")).or_default().centers.insert(c);
         }
@@ -435,8 +441,11 @@ impl Poi {
     }
 
     /// Those that `hand_over` gave.
-    pub fn take_over(&mut self, from: Poi) {
+    pub fn take_over(&mut self, mut from: Poi) {
         self.version += 1;
+        if self.cols.is_empty() {
+            std::mem::swap(&mut self.cols, &mut from.cols);
+        }
         self.cols.extend(from.cols);
         self.centers.extend(from.centers);
         self.past_centers.extend(from.past_centers);

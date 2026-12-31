@@ -487,6 +487,10 @@ pub fn bedrock_moving_block(pos: [i32; 3], moved: u16, piston: [i32; 3], expandi
 
 pub fn bedrock_block_actor(x: i32, y: i32, z: i32, state: u16, be: Option<&crate::nbt::Compound>) -> Option<crate::nbt::Compound> {
     use crate::nbt::Tag;
+    // (With a look of a resource pack it is a block that has none: a pot with its flower is one model.)
+    if crate::plugin::block_looks::has(state) {
+        return None;
+    }
     let name = registry().block_of(state).name;
     if name == "campfire" || name == "soul_campfire" {
         return be.map(|be| bedrock_campfire(x, y, z, be));
@@ -677,7 +681,6 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
     let range = c.dim.bedrock_range();
     let first = range.start;
     let count = c.highest_non_empty_section().map(|s| (s as i32 + 1 - first as i32).clamp(0, range.len() as i32) as u32).unwrap_or(0);
-    let ys = super::min_y() + first as i32 * 16..super::min_y() + range.end as i32 * 16;
     let mut out = take_buffer();
     for si in first..first + count as usize {
         let s = &c.sections[si];
@@ -829,7 +832,7 @@ mod tests {
     /// light for the same sections (vanilla sends some that are dark as 2048 zeros).
     #[test]
     fn java_flat_chunk_matches_vanilla() {
-        let vanilla = &include_bytes!("../../tests/fixtures/vanilla_flat_chunk.bin")[8..];
+        let vanilla = &include_bytes!("../test_data/vanilla_flat_chunk.bin")[8..];
         let ours = java_tail(&flat_template());
         let mut light = Vec::new();
         java_light(&flat_template(), &mut light);

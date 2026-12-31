@@ -13,7 +13,7 @@ use crate::game::stats::{self, Stat};
 use crate::plugin::{self as pl, own_names};
 use crate::world::worldgen::structure;
 
-const GONE: &str = "that player is not online";
+const GONE: &str = pl::fails::NO_PLAYER;
 
 /// The points of interest a name or a tag stands for.
 fn points(what: &str) -> Result<Vec<Kind>, String> {
@@ -246,7 +246,7 @@ impl Sim {
             return Err(crate::plugin::near::of("loot table", table, "loot_table"));
         }
         if who.is_some_and(|id| self.entity_position(id).is_none()) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         self.plug_enter(at.dimension)?;
         let at = LootCtx { this: who, origin: Some([at.x, at.y, at.z]), luck, random: self.sequences.dice(), ..Default::default() };

@@ -455,6 +455,11 @@ impl Sim {
     #[track_caller]
     pub(super) fn enter(&mut self, d: Dim) {
         let from = self.dim();
+        if self.looks_over()
+            && let Some(a) = self.areas.get(d.index()).and_then(|a| a.as_ref()?.here)
+        {
+            return self.enter_area(d, a);
+        }
         if from == d {
             if self.apart.is_none() && self.scattered(d) && !self.stays_in(d) {
                 self.be_whole(d);
@@ -491,6 +496,7 @@ impl Sim {
         self.swap_level(&mut l);
         self.levels[from.index()] = Some(l);
         self.players.dim = d;
+        self.rules_here();
         self.players.area = self.area_here(d);
         self.forced.active = d.index();
     }
@@ -637,6 +643,7 @@ impl Sim {
         if from == to {
             return;
         }
+        self.waypoints_told();
         // Leave the old level (and whatever the player rode there).
         self.remove_vehicle(id);
         self.close_screen(id, true);
@@ -644,7 +651,9 @@ impl Sim {
         self.mobs.seen.remove(&id);
         self.mobs.grips.remove(&id);
         self.mobs.shades.forget(id);
-        self.mobs.solids.feet.remove(&id);
+        if self.mobs.solids.feet.remove(&id).is_some_and(|f| f.stands_still()) {
+            self.broadcast(Event::StandsAboard { id, on: false });
+        }
         // (What was over their head stays behind; there is another where they come to.)
         if let Some(p) = self.players.get_mut(&id) {
             p.lid = None;
@@ -678,8 +687,9 @@ impl Sim {
         self.mobs.look_now = true;
         let sky = self.under_new_sky(id);
         let Some(p) = self.players.get(&id) else { return };
-        let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
+        let (time, weather) = (Self::time_for(p, self.time_told_in(to)), self.weather_for(p));
         let border = self.border_event(id, to);
+        self.tell_rules_there(id, from, to);
         let Some(p) = self.players.get_mut(&id) else { return };
         let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), why, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));

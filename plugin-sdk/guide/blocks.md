@@ -53,7 +53,7 @@ shape (see [Models and shapes](#models-and-shapes)). Any side can have a picture
 `bottom`, `front`, `back`, and `left` and `right`, as you see them when you look at the front.
 
 - **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
-  everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
+  everywhere: `set_block("gems:ruby_ore")`, `server::block`, and the block events
   (`on_block_place`, `on_block_break`, `on_block_change`) name it the same way.
 - **The item** that places the block comes with it, under the same id: `give(player,
   "gems:ruby_ore", 4)`. It is in the plugin's category of the creative inventory on Bedrock,
@@ -75,7 +75,7 @@ shape (see [Models and shapes](#models-and-shapes)). Any side can have a picture
   east. (A block that lies along an axis has only a `top`, a `bottom` and sides.) Each way is a state
   of the block under vanilla's property, so its id can say which:
   `set_block("gems:gem_cutter[facing=up]")`, `/setblock ~ ~ ~ gems:ruby_pillar[axis=x]`,
-  and `get_block` and the block events give it that way. `gems:gem_cutter` alone is the
+  and `server::block` and the block events give it that way. `gems:gem_cutter` alone is the
   first way (north, or `y` for an axis). In JavaScript and Python the state can stand beside the
   block as well: `server.setBlock(pos, 'oak_stairs', { facing: 'east' })`, and
   `server.set_block(pos, "oak_stairs", facing="east")`.
@@ -141,14 +141,13 @@ off a signal for a second while it works:
 
 <!-- code: self.cutting: HashMap<u32, BlockPos> -->
 ```rust
-fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) {
     if block.starts_with("gems:gem_cutter") && was == 0 && power > 0 {
         // ... drop the ruby ...
         if server::set_redstone_output(pos, 15).is_ok() {
             self.cutting.insert(server::schedule(20, 0), pos); // on_timer sets it back to 0
         }
     }
-    Outcome::Allow
 }
 ```
 
@@ -624,12 +623,11 @@ themselves is not told. The gems example's crusher makes three rubies of each ru
 <!-- code: self.crushing: HashMap<u32, BlockPos>; fn next_ore(slots: &[Option<ItemStack>]) -> Option<usize> { any() }
   -->
 ```rust
-fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
+fn on_contents_change(&mut self, pos: BlockPos, block: String) {
     let ready = block.starts_with("gems:crusher") && server::container(pos).is_some_and(|slots| next_ore(&slots).is_some());
     if ready && !self.crushing.values().any(|p| *p == pos) {
         self.crushing.insert(server::schedule(20, 0), pos); // on_timer swaps the ore for rubies
     }
-    Outcome::Allow
 }
 ```
 
@@ -720,7 +718,7 @@ CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png
   changes it. It stays the same block: the way it is turned, the items it holds, an open
   screen and the redstone it gives stay as they are. (The call works on vanilla's blocks too:
   `("lit", "true")` on a furnace, `("open", "true")` on a door.)
-- Its id says which value it has, in events, commands and `server::get_block`:
+- Its id says which value it has, in events, commands and `server::block`:
   `gems:crusher[lit=true]`. `block_property(&block, "lit")` reads it.
 - What a value does not say is as the block itself says. The item looks like the first value.
 - A block can have several, up to 6: say `property` again for each. It then has a state for
@@ -1047,14 +1045,13 @@ Honey, oil, acid: `CustomBlock::fluid` makes a block that flows. From
   <!-- code: const ACID: &str = "vats:acid"; impl Shown { fn dissolve(&mut self, entity: &Entity, item: &ItemStack) {} }
     -->
   ```rust
-  fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
+  fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) {
       match (fluid.as_str(), &entity.item) {
           (ACID, Some(item)) => self.dissolve(&entity, item),
           // Twice as bad for who is in over their head.
           (ACID, None) => _ = entity.damage(if eyes { 4.0 } else { 2.0 }),
           _ => {}
       }
-      Outcome::Allow
   }
   ```
 

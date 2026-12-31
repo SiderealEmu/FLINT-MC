@@ -214,8 +214,8 @@ async function main() {
   const md = (p, k) => { const e = p && p.metadata && p.metadata.find(x => x.key === k); return e && e.value }
   if (clouds.length) {
     const cl = clouds[0]
-    check('radius 3, 6 wide, mob_spell particles in the potion colour', md(cl, 'area_effect_cloud_radius') === 3 && md(cl, 'boundingbox_width') === 6 &&
-      md(cl, 'area_effect_cloud_particle_id') === 32 && md(cl, 'potion_color') === (0xFFCD5CAB | 0), short(cl.metadata))
+    check('radius 3, 6 wide, particles of an effect in the potion colour', md(cl, 'area_effect_cloud_radius') === 3 && md(cl, 'boundingbox_width') === 6 &&
+      md(cl, 'area_effect_cloud_particle_id') === 35 && md(cl, 'potion_color') === (0xFFCD5CAB | 0), short(cl.metadata))
     check('the client timer is off', md(cl, 'area_effect_cloud_duration') === 2147483647, short(cl.metadata))
     const upd = since(m, 'set_entity_data').filter(p => String(p.runtime_entity_id) === String(cl.runtime_id)).map(p => md(p, 'area_effect_cloud_radius'))
     check('it shrinks as it gives its effect', upd.length && upd[upd.length - 1] < 2.5, short(upd.slice(-3)))

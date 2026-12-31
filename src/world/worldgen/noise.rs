@@ -802,10 +802,209 @@ impl NoiseStack {
     }
 
     pub fn add_to_volume(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
+        // (With few columns most of a layer would be worked out for nobody.)
+        if vol.size_x * vol.size_z >= 8 && self.layers.iter().all(|(n, _, _)| n.fudge_y.is_none()) {
+            #[cfg(target_arch = "x86_64")]
+            if is_x86_feature_detected!("avx2") {
+                // SAFETY: the processor has it.
+                return unsafe { self.add_layers_wide(buf, vol, xz_scale, y_scale, amplitude) };
+            }
+            return self.add_layers(buf, vol, xz_scale, y_scale, amplitude);
+        }
         let mut along = Along::default();
         for (n, f, a) in &self.layers {
             n.add_to_volume(buf, vol, xz_scale * f, y_scale * f, amplitude * a, &mut along);
         }
+    }
+}
+
+// The noise of a grid by layers: all columns' values at one height side by side.
+
+/// How many columns are worked out side by side, and how many places along one axis.
+const COLUMNS: usize = 16;
+const PLACES: usize = 8;
+
+/// The corners' gradients along X, Y and Z (`GRADIENT` plus 1), two bits for each of the 16. (Shifting
+/// by many numbers at once is quick, looking them up in a table is not.)
+const GRADIENT_BITS: [u32; 3] = {
+    let mut out = [0; 3];
+    let mut i = 0;
+    while i < 48 {
+        out[i % 3] |= ((GRADIENT[i / 3][i % 3] + 1) as u32) << (i / 3 * 2);
+        i += 1;
+    }
+    out
+};
+
+/// Places one after the other along an axis: the cube each is in, where in it, and the smoothstep of that.
+struct Places {
+    cube: [i32; PLACES],
+    within: [f32; PLACES],
+    smooth: [f32; PLACES],
+}
+
+impl Places {
+    /// (There are always as many, also when nobody asks for the last ones.)
+    #[inline(always)]
+    fn new(first: i32, step: i32, scale: f64, offset: f64) -> Self {
+        let mut at = [0f64; PLACES];
+        for i in 0..PLACES {
+            at[i] = first.wrapping_add((i as i32).wrapping_mul(step)) as f64 * scale;
+        }
+        // Hardly any land is so far out that `wrap` changes a thing.
+        let mut near = true;
+        for v in at {
+            near &= v.abs() < 16777215.0;
+        }
+        if !near {
+            for v in &mut at {
+                *v = wrap(*v);
+            }
+        }
+        let mut out = Self { cube: [0; PLACES], within: [0.0; PLACES], smooth: [0.0; PLACES] };
+        for i in 0..PLACES {
+            at[i] += offset;
+        }
+        for i in 0..PLACES {
+            let whole = at[i] as i32;
+            out.cube[i] = whole - (at[i] < whole as f64) as i32;
+        }
+        for i in 0..PLACES {
+            out.within[i] = (at[i] - out.cube[i] as f64) as f32;
+        }
+        for i in 0..PLACES {
+            out.smooth[i] = smoothstep(out.within[i]);
+        }
+        out
+    }
+}
+
+/// A value for each column.
+type Layer = [f32; COLUMNS];
+
+impl NoiseStack {
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn add_layers_wide(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
+        self.add_layers(buf, vol, xz_scale, y_scale, amplitude);
+    }
+
+    /// `add_to_volume` for plain octaves, up to `COLUMNS` columns at a time.
+    #[inline(always)]
+    fn add_layers(&self, buf: &mut [f32], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
+        let (size_x, size_y, size_z) = (vol.size_x as usize, vol.size_y as usize, vol.size_z as usize);
+        let deep = size_z.min(PLACES);
+        let wide = (COLUMNS / deep).min(PLACES);
+        let mut layers: Vec<Layer> = vec![[0.0; COLUMNS]; size_y];
+        let mut corners = [[[0.0; COLUMNS]; 8]; 2];
+        for x in (0..size_x).step_by(wide) {
+            for z in (0..size_z).step_by(deep) {
+                let (wide, deep) = (wide.min(size_x - x), deep.min(size_z - z));
+                let part = Volume { size_x: wide as i32, size_z: deep as i32, min_x: vol.block_x(x as i32), min_z: vol.block_z(z as i32), ..*vol };
+                let columns = (x..x + wide).flat_map(|x| (z..z + deep).map(move |z| (x * size_z + z) * size_y));
+                for (i, from) in columns.clone().enumerate() {
+                    for (layer, v) in layers.iter_mut().zip(&buf[from..from + size_y]) {
+                        layer[i] = *v;
+                    }
+                }
+                for (n, f, a) in &self.layers {
+                    n.add_to_layers(&mut layers, &mut corners, &part, xz_scale * f, y_scale * f, amplitude * a);
+                }
+                for (i, from) in columns.enumerate() {
+                    for (layer, v) in layers.iter().zip(&mut buf[from..from + size_y]) {
+                        *v = layer[i];
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Perlin {
+    /// The noise at every point of a grid, times `amplitude`, added to its layers from the lowest up. To the
+    /// last bit what `add_to_volume` adds.
+    #[inline(always)]
+    fn add_to_layers(&self, layers: &mut [Layer], corners: &mut [[Layer; 8]; 2], vol: &Volume, xz_scale: f64, y_scale: f64, amplitude: f32) {
+        let along_x = Places::new(vol.min_x, vol.step_x, xz_scale, self.ox);
+        let along_z = Places::new(vol.min_z, vol.step_z, xz_scale, self.oz);
+        let (wide, deep) = (vol.size_x as usize, vol.size_z as usize);
+        // Of each column: the way to the cube's lower side along X, to the higher one, and the same along Z.
+        let (mut xs, mut zs) = ([[0f32; COLUMNS]; 2], [[0f32; COLUMNS]; 2]);
+        let (mut ax, mut az) = ([0f32; COLUMNS], [0f32; COLUMNS]);
+        for x in 0..wide {
+            for z in 0..deep {
+                let i = x * deep + z;
+                (xs[0][i], ax[i]) = (along_x.within[x], along_x.smooth[x]);
+                (zs[0][i], az[i]) = (along_z.within[z], along_z.smooth[z]);
+            }
+        }
+        for i in 0..COLUMNS {
+            xs[1][i] = xs[0][i] - 1.0;
+            zs[1][i] = zs[0][i] - 1.0;
+        }
+        // Of the eight corners of each column's cube: what the gradient gives along X and Z, and its part
+        // along Y. In the order of `corners`, first those at the lower X.
+        let [flat, up] = corners;
+        let mut last = None;
+        for (part, layers) in layers.chunks_mut(PLACES).enumerate() {
+            let along_y = Places::new(vol.block_y((part * PLACES) as i32), vol.step_y, y_scale, self.oy);
+            for (y, layer) in layers.iter_mut().enumerate() {
+                let (cube, ry, ay) = (along_y.cube[y], along_y.within[y], along_y.smooth[y]);
+                if last != Some(cube) {
+                    last = Some(cube);
+                    let hashes = self.hashes(&along_x.cube[..wide], cube, &along_z.cube[..deep]);
+                    for corner in 0..8 {
+                        let (x, z) = (&xs[corner / 4], &zs[corner / 2 % 2]);
+                        let (hashes, flat, up) = (&hashes[corner], &mut flat[corner], &mut up[corner]);
+                        for i in 0..COLUMNS {
+                            let shift = (hashes[i] as u32 & 15) * 2;
+                            let along = |bits: u32| (bits.wrapping_shr(shift) & 3) as f32 - 1.0;
+                            flat[i] = along(GRADIENT_BITS[0]) * x[i] + along(GRADIENT_BITS[2]) * z[i];
+                            up[i] = along(GRADIENT_BITS[1]);
+                        }
+                    }
+                }
+                let below = ry - 1.0;
+                let ([f0, f1, f2, f3, f4, f5, f6, f7], [u0, u1, u2, u3, u4, u5, u6, u7]) = (&*flat, &*up);
+                for i in 0..COLUMNS {
+                    let across0 = lerp(ax[i], f0[i] + u0[i] * ry, f4[i] + u4[i] * ry);
+                    let across1 = lerp(ax[i], f1[i] + u1[i] * below, f5[i] + u5[i] * below);
+                    let across2 = lerp(ax[i], f2[i] + u2[i] * ry, f6[i] + u6[i] * ry);
+                    let across3 = lerp(ax[i], f3[i] + u3[i] * below, f7[i] + u7[i] * below);
+                    layer[i] += amplitude * lerp(az[i], lerp(ay, across0, across1), lerp(ay, across2, across3));
+                }
+            }
+        }
+    }
+
+    /// What the permutations say to the eight corners of each column's cube, in the order of `corners`, first
+    /// those at the lower X.
+    #[inline]
+    fn hashes(&self, cubes_x: &[i32], cube_y: i32, cubes_z: &[i32]) -> [[u8; COLUMNS]; 8] {
+        let of = |i: u8| self.perms[i as usize];
+        let mut out = [[0; COLUMNS]; 8];
+        // Often one cube holds all columns.
+        let (last_x, last_z) = (cubes_x.len() - 1, cubes_z.len() - 1);
+        if last_x + last_z > 0 && cubes_x[0] == cubes_x[last_x] && cubes_z[0] == cubes_z[last_z] {
+            let one = self.hashes(&cubes_x[..1], cube_y, &cubes_z[..1]);
+            for (out, one) in out.iter_mut().zip(one) {
+                *out = [one[0]; COLUMNS];
+            }
+            return out;
+        }
+        let [low00, low10, low01, low11, high00, high10, high01, high11] = &mut out;
+        for (x, &cube_x) in cubes_x.iter().enumerate() {
+            let (low, high) = (of(cube_x as u8).wrapping_add(cube_y as u8), of((cube_x as u8).wrapping_add(1)).wrapping_add(cube_y as u8));
+            let (low0, low1, high0, high1) = (of(low), of(low.wrapping_add(1)), of(high), of(high.wrapping_add(1)));
+            for (z, &cube_z) in cubes_z.iter().enumerate() {
+                let i = (x * cubes_z.len() + z) % COLUMNS;
+                let z = cube_z as u8;
+                (low00[i], low10[i], high00[i], high10[i]) = (of(low0.wrapping_add(z)), of(low1.wrapping_add(z)), of(high0.wrapping_add(z)), of(high1.wrapping_add(z)));
+                let z = z.wrapping_add(1);
+                (low01[i], low11[i], high01[i], high11[i]) = (of(low0.wrapping_add(z)), of(low1.wrapping_add(z)), of(high0.wrapping_add(z)), of(high1.wrapping_add(z)));
+            }
+        }
+        out
     }
 }
 
@@ -1291,6 +1490,52 @@ mod tests {
         let of = NoiseStack::new((0..8).map(|_| (Perlin::new(&mut r), 1.0, 1.0)).collect());
         assert!(of.get(f64::NAN, 0.0, 0.0).is_nan());
         assert!(of.get(0.0, f64::INFINITY, 0.0).is_nan());
+    }
+
+    /// The noise of a grid worked out by layers is what its octaves add point by point, near and far, for grids of
+    /// all shapes and cubes of all sizes.
+    #[test]
+    fn layers_are_the_same_noise() {
+        let mut r = Random::xoroshiro(17);
+        for i in 0..1500 {
+            let of = NoiseStack::new((0..1 + i % 3).map(|k| (Perlin::new(&mut r), f64::from(1 << k), 1.3 / (k + 1) as f32)).collect());
+            let far = [300, 40_000, 29_999_000][i as usize % 3];
+            let mut any = |most: i32| r.next_int_bound(2 * most) - most;
+            let (min_x, min_y, min_z) = (any(far), any(400), any(far));
+            let mut some = |from: &[i32]| from[r.next_int_bound(from.len() as i32) as usize];
+            let vol = Volume {
+                size_x: some(&[1, 2, 4, 5, 9, 17]),
+                size_y: some(&[1, 3, 8, 9, 11, 49]),
+                size_z: some(&[1, 3, 4, 5, 8, 16, 17]),
+                min_x,
+                min_y,
+                min_z,
+                step_x: some(&[1, 4]),
+                step_y: some(&[1, 4, 8]),
+                step_z: some(&[1, 4]),
+            };
+            // (Scales of 1 and more bring far land out of the reach of `wrap`.)
+            let scales = [0.0009, 0.004, 0.03, 0.2, 1.0, 3.7];
+            let (xz, y) = (scales[i as usize % 6], [scales[i as usize / 6 % 6], 0.0][(i % 7 == 0) as usize]);
+            let before: Vec<f32> = (0..vol.size()).map(|_| r.next_float() * (i % 2) as f32).collect();
+            let (mut layers, mut points) = (before.clone(), before.clone());
+            of.add_layers(&mut layers, &vol, xz, y, 0.7);
+            let mut along = Along::default();
+            for (n, f, a) in &of.layers {
+                n.add_to_volume(&mut points, &vol, xz * f, y * f, 0.7 * a, &mut along);
+            }
+            let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits());
+            assert!(same(&layers, &points), "{vol:?} at scales {xz} {y}");
+            // Whichever way it goes on this machine.
+            let mut asked = before;
+            of.add_to_volume(&mut asked, &vol, xz, y, 0.7);
+            assert!(same(&asked, &points), "{vol:?} at scales {xz} {y}, asked as usual");
+        }
+        // What is no number is none here either.
+        let of = NoiseStack::new(vec![(Perlin::new(&mut r), 1.0, 1.0)]);
+        let mut b = vec![0f32; 16];
+        of.add_to_volume(&mut b, &Volume::blocks(4, 1, 4, 5, 5, 5), f64::INFINITY, 1.0, 1.0);
+        assert!(b.iter().all(|v| v.is_nan()));
     }
 
     /// The old blended noise of a grid is what vanilla gets from all three of its noises, octave by octave,

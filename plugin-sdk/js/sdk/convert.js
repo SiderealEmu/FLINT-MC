@@ -141,13 +141,14 @@ function withComponents(item, of) {
 const people = { player: 'findPlayer', viewer: 'findPlayer', only: 'findPlayer' }
 const entities = ['attacker', 'entity', 'id', 'ignore', 'owner', 'shooter', 'target', 'vehicle', 'who']
 const slots = ': 0 to 8 are the hotbar (server.heldSlot(player) is in the hand), 9 to 35 the rest, 36 to 39 the armor from the feet to the head, 40 the other hand'
-const isWho = (where, name = where?.slice(where.lastIndexOf(' ') + 1) ?? '') => Object.hasOwn(people, name) || entities.includes(name)
+const lastOf = where => where?.slice(where.lastIndexOf(' ') + 1).replace(/\[\d+\]$/, '')
+const isWho = (where, name = lastOf(where) ?? '') => Object.hasOwn(people, name) || entities.includes(name)
 /** Who writes `'@a'` as in a command, or `'all'`. */
 const toAll = value =>
   /^(@a|all|everyone|everybody|\*)$/i.test(value) ? 'for (const player of server.onlinePlayers()) ... goes through all of them' : /^@[a-z]/.test(value) ? `server.select(${shown(value)}, at) says whom it means` : undefined
 /** What belongs where a number does: `giveItem: player` is a player. */
 function numbered(where, value, least, most) {
-  const name = where?.slice(where.lastIndexOf(' ') + 1)
+  const name = lastOf(where)
   const player = Object.hasOwn(people, name ?? '') || where?.startsWith('getPlayer: id')
   if (typeof value === 'number' || (!player && !entities.includes(name))) return `a whole number from ${least} to ${most}`
   const wanted = player ? 'a player or its id' : 'an entity or its id'
@@ -156,7 +157,8 @@ function numbered(where, value, least, most) {
   if (toAll(value)) return `${wanted}: ${toAll(value)}`
   const uuid = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(value)
   if (uuid && where.startsWith('statistic:')) return `${wanted}: server.statisticOf(uuid, ...) says it of anybody by their UUID`
-  return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it`
+  const each = player && !uuid && name !== 'only' && !where.startsWith('getPlayer') ? `. And ${where.split(':')[0]} is for one of them: for (const player of server.onlinePlayers()) ... goes through all` : ''
+  return `${wanted}: ask server.${uuid ? (player ? 'playerByUuid' : 'entityByUuid') : 'findPlayer'}(...) for it${each}`
 }
 const some = names => (names.length > 12 ? `${names.slice(0, 12).join(', ')}...` : names.join(', '))
 
@@ -350,6 +352,8 @@ const asNamed = {
     return typeof value === 'string' ? { items: value } : value
   },
   ButtonPicture: value => (typeof value === 'string' ? { item: value } : value),
+  // `player.hidePlayer('staff.vanish')`, `player.hidePlayer({ only: [friend] })`
+  Viewers: value => (typeof value === 'string' ? { 'with-permission': value } : value.only === undefined ? value : { only: [value.only].flat().map(one => (isObject(one) && one.uuid) || one) }),
   Leftover: value => (typeof value === 'string' ? { item: value } : value),
   // `skin: 'Steve'` is a player's, unless the plugin has one of that name.
   NpcSkin: value => (typeof value === 'string' && known.skins ? { [value.includes(':') || known.skins.has(value) ? 'custom' : 'player']: value } : value),
@@ -726,6 +730,8 @@ function namedFrom(params, at) {
   // (An entity has an `id`, too.)
   if (type === 's32' && (Object.hasOwn(people, param) || entities.includes(param))) return undefined
   while (type[0] === 'option' || type[0] === 'time') type = type[1]
+  // (`playSound('block.bell.use', at, { only: player })`)
+  if (param === 'only') return { names: [param], own: {}, only: false }
   if (Array.isArray(type) || type === 'snbt' || type === 'bytes') return undefined
   const names = params.slice(at).map(([param]) => param)
   const own = types[type]?.[1] ?? {}
@@ -744,6 +750,9 @@ const areSeers = (param, type) => ['of', 'players'].includes(param) && String(ty
 /** Several of those, or one alone. */
 const persons = (value, where) => (value === undefined || value === null ? undefined : (Array.isArray(value) ? value : [value]).map((one, i) => person(one, where && `${where}[${i}]`)))
 
+/** Who alone hears or sees something: one, or several. */
+const listeners = (value, where) => (value === undefined || value === null ? undefined : Array.isArray(value) ? value.map((one, i) => converter('s32')(one, where && `${where}[${i}]`)) : [converter('s32')(value, where)])
+
 /** The levels of the log, and what else they are called. */
 const levels = { trace: 'trace', debug: 'debug', info: 'info', warn: 'warn', warning: 'warn', error: 'error', err: 'error', severe: 'error', fatal: 'error' }
 
@@ -756,16 +765,22 @@ export function converterOfAll(name, params) {
     const [{ names, own, only }, said] = [later[at], Object.keys(last)]
     if (!(only || said.some(one => names.includes(one))) || said.some(one => Object.hasOwn(own, one))) return values
     const odd = said.find(one => !names.includes(one))
+    // (`spawnNpc({ at: spawn, name: 'Bob', skin: 'Steve' })`: what it is like stands beside where.)
+    const whole = kind === 'record' && names.includes(called) && last[called] === undefined && !calledHere(name, odd)
+    if (odd !== undefined && whole) {
+      const like = Object.fromEntries(Object.entries(last).filter(([key]) => !names.includes(key)))
+      return [...values.slice(0, at), ...names.map(one => (one === called ? like : last[one]))]
+    }
     if (odd !== undefined) {
       const [meant] = [calledHere(name, odd) ?? close(odd, names)].flat()
       throw new TypeError(`${name} takes no "${odd}": ${meant ? `did you mean ${meant}? What` : 'what'} can be named there is ${names.join(', ')}`)
     }
     return [...values.slice(0, at), ...names.map(one => last[one])]
   }
-  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : ['who', 'uuid'].includes(param) && type === 'string' && name !== 'ask' ? person : areSeers(param, type) ? persons : converter(type), left: left ?? undefined }))
+  const all = params.map(([param, type, left]) => ({ param, to: param === 'holder' ? holder : ['who', 'uuid'].includes(param) && type === 'string' && name !== 'ask' ? person : areSeers(param, type) ? persons : param === 'only' ? listeners : converter(type), left: left ?? undefined }))
   const names = params.map(p => p[0]).join(', ')
   // What the last value begins with can stand before the rest of it: `giveItem(player, 'bow', { count: 1, lore: 'Old' })`.
-  const [, lastType] = params.at(-1) ?? []
+  const [called, lastType] = params.at(-1) ?? []
   const [kind, fields] = types[lastType?.[0] === 'option' ? lastType[1] : lastType] ?? []
   const [begins, [ofBegin] = []] = kind === 'record' ? Object.entries(fields)[0] : []
   // (`spawnNpc({ name: 'Bob', location: [0, 64, 0] })`)
@@ -795,13 +810,19 @@ export function converterOfAll(name, params) {
   const pair = params.findIndex(([, one], i) => i + 1 < params.length && ((isPlace(one) && isThing(params[i + 1][1])) || (isThing(one) && isPlace(params[i + 1][1]))))
   const place = pair >= 0 && isPlace(params[pair + 1][1]) ? pair + 1 : pair
   const says = value => typeof value === 'string' || (isPlain(value) && typeof value.id === 'string' && value.x === undefined)
-  // (`player.teleport(0, 64, 0)`: a number alone is no place, so three of them can only be one.)
+  // (`joinTeam('red', player)`, `sendMessage('Hi', player)`)
+  const isOne = param => Object.hasOwn(people, param) || entities.includes(param) || param === 'holder'
+  const who = params.findIndex(([param]) => isOne(param))
+  const turns = who >= 0 && who + 1 < params.length && !isOne(params[who + 1][0])
+  const isSomebody = value => isObject(value) && typeof value.uuid === 'string' && typeof value.id === 'number'
+  // (`player.teleport(0, 64, 0)`, `spawnParticle('flame', x, y, z, 5)`: a number alone is no place, so three of them can only be one.)
   const spots = [params.findIndex(([, type]) => loose.has(type)), pair].filter(at => at >= 0)
   return given => {
-    const spot = given.length > params.length ? spots.find(at => given.length >= at + 3 && given.slice(at, at + 3).every(one => typeof one === 'number')) : undefined
+    const spot = spots.find(at => given.length >= at + 3 && given.slice(at, at + 3).every(one => typeof one === 'number'))
     if (spot !== undefined) given = [...given.slice(0, spot), given.slice(spot, spot + 3), ...given.slice(spot + 3)]
     const values = asOneValue(spread(given))
     if (pair >= 0 && says(values[place]) && isObject(values[2 * pair + 1 - place]) && !says(values[2 * pair + 1 - place])) values.splice(pair, 2, values[pair + 1], values[pair])
+    if (turns && says(values[who]) && isSomebody(values[who + 1])) values.splice(who, 2, values[who + 1], values[who])
     // (`server.log('Ready')`, `server.log('Players:', 5)`: as `console.log` does.)
     if (name === 'log' && values.length) {
       const level = values.length > 1 && typeof values[0] === 'string' ? levels[values[0].toLowerCase()] : undefined

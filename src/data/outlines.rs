@@ -1,5 +1,5 @@
 //! Block outlines (`BlockState.getShape`): what a player aims at and what a cushion rests
-//! on, from assets/block_outlines.bin (tools/extractor/OutlineDump.java). The registry's
+//! on, from src/assets/block_outlines.bin (tools/extractor/OutlineDump.java). The registry's
 //! `shapes` are collision shapes; the two differ for fences and walls (collision half a
 //! block higher), plants and torches (outline only), snow layers, soul sand, cactus and more.
 
@@ -29,7 +29,7 @@ struct Outlines {
 fn outlines() -> &'static Outlines {
     static O: OnceLock<Outlines> = OnceLock::new();
     O.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../assets/block_outlines.bin");
+        static RAW: &[u8] = include_bytes!("../assets/block_outlines.bin");
         let mut out = Vec::new();
         assert!(crate::net::deflate::inflate(false, RAW, &mut out, 1 << 20), "block_outlines.bin");
         let mut i = 0;

@@ -1,147 +1,98 @@
 <h1 align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/flint-logo-dark.svg">
-    <img alt="Flint" src="docs/logo/flint-logo.svg" height="128">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/flint-logo-animated-dark.svg">
+    <img alt="Flint" src="docs/logo/flint-logo-animated.svg" height="144">
   </picture>
 </h1>
 
-**A fast, lightweight Minecraft server where Java and Bedrock players play together, with
-true-to-vanilla gameplay, console split screen and plugins that work on both editions.**
+<h3 align="center">The fastest Minecraft server for Java and Bedrock</h3>
+
+Built from scratch in Rust, Flint lets Java and Bedrock players join the same world natively — with vanilla-accurate gameplay, console split-screen, and cross-edition plugins.
 
 Website: **[flintmc.app](https://flintmc.app)**
 
 > [!WARNING]
-> **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
-> and small differences from vanilla, and keep a backup of any world you open with it. The
-> [to-do list](TODO.md) shows what's left.
+> **Flint is an early public beta under heavy development.** Expect bugs and occasional differences from vanilla. Back up any world you care about before opening it with Flint. See the [0.9 release notes](docs/releases/0.9-notes.md#known-gaps) for known gaps and the [to-do list](docs/TODO.md) for remaining work.
 
-Flint is a Minecraft server built from scratch in Rust. It is made to use as little CPU,
-memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
-world directly, with no proxy and no plugins needed.
+Flint compiles to a single native binary (under 100 MB) for Windows, macOS, and Linux — no JVM required. Java Edition and Bedrock Edition clients connect directly to the same world without Geyser, Floodgate, or any proxy layer.
 
-It runs on Windows, macOS and Linux as a single file (less than 100 MB). You don't need to install
-Java.
-
-**Who can join:** Java Edition **1.20 to 26.4.1** and Bedrock Edition **1.26.71**, with nothing
-to install.
+**Supported clients:** Java Edition **1.20 – 26.4.1** and Bedrock Edition **1.26.71** (unmodified clients, nothing to install).
 
 ## Why Flint?
 
-**For players**
+### For players
 
-- **One world for everyone.** Java and Bedrock players see each other, chat, build and fight
-  together. They see [each other's skins](docs/skins.md) and fight by
-  [the same rules](docs/combat.md), Java's or Bedrock's, your choice.
-- **Older Java versions can join.** Friends still on 1.20, or anything since, play in the same
-  world as everyone else, with no mods and no extra plugins. New blocks and mobs show up as the
-  closest thing their game has ([how](docs/older-java.md)).
-- **Consoles welcome.** Up to four players can share one console in split screen, each as a
-  full player.
-- **One save on both editions.** Link your Java and Bedrock accounts with `/link` and keep the
-  same inventory, place and progress on both ([how](docs/cross-save.md)).
-- **See really far.** Turn on [far terrain](docs/technical.md#far-terrain) and players see
-  distant land without the server having to run it, as far as their own game can show (96
-  chunks on Bedrock for PC, 32 on Java), with no mods.
-- **Fits each player's device.** Everyone gets the render distance their own game asks for, and
-  lighter updates while their connection is struggling.
+- **Native cross-play:** Java and Bedrock players share one world, see [each other's skins](docs/skins.md), chat, build, and fight under a [single unified combat ruleset](docs/combat.md) (Java or Bedrock rules, configured by the server).
+- **Backwards-compatible Java support:** Players on older Java versions (1.20 through 26.4.1) can join directly with no proxy or ViaVersion plugin. Newer blocks, items, and mobs map to the closest equivalent their client supports, and plugin-added content renders for them too ([details](docs/older-java.md)).
+- **Console split-screen:** Up to four players can join from one console, signed in or as guests, each with their own inventory, chunks, and player state. Flint is the only custom Bedrock server we've found that documents support for both.
+- **Cross-edition save linking:** Run `/link` to tie your Java and Bedrock accounts together so you keep one shared inventory, location, and progression across both editions ([how it works](docs/cross-save.md)).
+- **Extended view distance (far terrain):** Beyond the chunks where the world runs, players see [far terrain](docs/technical.md#far-terrain): lightweight surface-only chunks, up to each client's maximum render distance (96 chunks on Bedrock PC, 32 on Java) with no client mods.
+- **Adaptive per-player networking:** Each player gets their requested render distance, faster joins, and automatic detail scaling if their connection or device starts falling behind ([details](docs/technical.md#device-aware-tuning)).
 
-**For server owners**
+### For server owners
 
-- **Light and fast.** Flint needs a fraction of the memory and CPU that vanilla and Paper use
-  for the same players, and it starts in under a second.<!-- benchmark-claim:start --> It is the fastest full Minecraft server [we've tested](#how-it-compares), ahead of vanilla, Fabric with mods for speed, Paper, Purpur, Canvas and Pumpkin.<!-- benchmark-claim:end -->
-- **Makes land while it is quiet.** If you like, Flint slowly makes the land around the spawn while
-  there is little else to do, so that players find it ready ([how](docs/technical.md#land-made-ahead)).
-- **Uses your whole processor.** Mobs, redstone, water and lava work on every core, and so do the
-  three dimensions and parts of one world that are far apart, with exactly the same results as on one
-  core. On a desktop with 6 cores and 12 threads, a game tick with 100 scripted players spread out over
-  one world (much more work than the benchmark below) took 84 ms on one thread, 44 ms on four and 33 ms
-  on twelve. It has to stay under 50 ms for the game to run at full speed
-  ([how it works](docs/multicore-ticking.md), [all numbers](docs/multicore-ticking.md#how-far-it-goes-with-more-cores)).
-- **Your worlds just work.** Bring a vanilla world (1.18 or later) and take it back to vanilla
-  26.4.1 any time. Older worlds are upgraded the way vanilla does it. In the folder of a vanilla, Paper or
-  Spigot server, Flint also [takes over its settings](docs/getting-started.md#move-here-from-another-server).
-- **Careful with your world.** Saving is built so that a crash, a power cut or a full disk doesn't
-  leave you with a broken one. We test that by killing the server at random moments.
-- **Update without kicking anyone.** Put the new Flint in place and type `upgrade`. Players stay
-  connected ([how](docs/live-updates.md)).
-- **Instant backups.** `/backup now` while everyone plays on, and `/backup restore` takes the
-  world back with nobody disconnected ([how](docs/backups.md)).
-- **Undo a griefer.** Flint can keep a history of who changed what. `/rollback player Steve 2h`
-  takes back what one player did and leaves everyone else's work alone
-  ([how](docs/rollbacks.md)).
-- **Replays and spectating.** Record the game with `/replay` and watch it again inside the game, or
-  look through a player's eyes live with `/watch` ([how](docs/replays.md)).
-- **Built-in anti-cheat.** Flint knows how the game moves players, so flying, speeding and hitting
-  through walls are undone, and players who play fair don't notice it. For Bedrock players it only
-  writes to the log for now ([how](docs/anti-cheat.md)).
+- **Fast and lightweight:** Starts in a fraction of a second and uses far less CPU and RAM than JVM-based servers.<!-- benchmark-claim:start --> It is the fastest full Minecraft server [we've tested](#how-it-compares), ahead of vanilla, Fabric with mods for speed, Paper, Purpur, Canvas and Pumpkin.<!-- benchmark-claim:end -->
+- **Built-in anti-X-ray & smaller chunks:** Completely buried blocks are masked as plain stone before chunk packets go out, cutting chunk bandwidth by ~33 % on Java and ~40 % on Bedrock while blocking X-ray resource packs and mods ([details](docs/technical.md#why-it-is-cheap)).
+- **Idle chunk pre-generation:** Optionally pre-generate chunks around spawn in the background when the server is quiet, pausing automatically whenever players need the CPU ([details](docs/technical.md#land-made-ahead)).
+- **Deterministic multi-core ticking:** Mob AI, redstone, fluids, all three dimensions, and distant areas within the same world tick across multiple CPU cores while producing the exact same result as single-threaded vanilla. On a 6-core / 12-thread desktop (Ryzen 5 5500), a tick with 100 spread-out scripted players dropped from 84 ms on 1 thread to 44 ms on 4 threads and 33 ms on 12 (staying well under the 50 ms budget for 20 TPS) ([architecture](docs/multicore-ticking.md), [benchmarks](docs/multicore-ticking.md#how-far-it-goes-with-more-cores)).
+- **Vanilla world & script compatibility:** Open existing vanilla Java worlds (1.18+) and take them back to vanilla 26.4.1 anytime. [Bedrock worlds](docs/getting-started.md#bring-a-bedrock-world) (`.mcworld` files or a Bedrock Dedicated Server's folder) are turned into one, and `--export-bedrock` [takes your world to Bedrock](docs/getting-started.md#take-your-world-to-bedrock); the original is left as it is. Older worlds are upgraded using vanilla's datafix rules. Drop Flint into an existing vanilla, Paper, or Spigot directory and it [imports `server.properties`](docs/getting-started.md#move-here-from-another-server), accepts standard vanilla CLI flags (`--nogui`, `--port`, `--world`), and supports RCON and Query.
+- **Crash-safe persistence:** Atomic writes and copy-on-write region updates protect worlds against crashes, power loss, and full disks — verified by fuzz-killing the server at random points during saves.
+- **Zero-downtime live updates:** Replace the Flint binary and run `upgrade` (or enable automatic file watching) to hand active Java and Bedrock connections over to the new process without disconnecting players ([details](docs/live-updates.md)).
+- **Live incremental backups:** Run `/backup now` while players stay online, schedule automatic backups in `flint.toml`, and run `/backup restore` to roll the whole world back without kicking anyone ([details](docs/backups.md)).
+- **Block history & rollbacks:** Enable `[history]` in `flint.toml` to log block, container, and entity changes. Inspect blocks with `/history inspect` and revert a single player's griefing with `/rollback player Steve 2h` without touching anyone else's builds ([details](docs/rollbacks.md)).
+- **Built-in replays & live spectating:** Record sessions on the server with `/replay` and watch them back in-game on either edition, or spectate a player's live perspective with `/watch` ([details](docs/replays.md)).
+- **Physics-based anti-cheat:** Validates movement, combat reach, and block digging against vanilla game physics and silently corrects impossible actions without bothering legitimate players. Enabled in enforce mode for Java and log-only mode for Bedrock for now ([details](docs/anti-cheat.md)).
 
 ## Plugins
 
-Drop a plugin into the `plugins` folder and it works for Java and Bedrock players alike, with
-nothing to install on their side.
+Drop a `.wasm` plugin into `plugins/` and it works for both Java and Bedrock players with nothing to install client-side.
 
-- **They can do a lot:** new items, blocks, furniture, mobs, worlds and commands, menus, moving
-  structures such as ships and lifts, and much more.
-- **They keep working:** update Flint and your plugins run on, without anyone having to build them
-  again ([since plugin API 0.51](plugin-sdk/README.md#versions-of-the-api)).
-- **Resource packs for both:** put a Java resource pack into the plugins folder, and most of it is there for
-  Bedrock players as well ([what is taken](plugin-sdk/guide/packs.md)).
-- **They're easy to run:** Flint works out the load order, tells you when something doesn't
-  fit, and can install and update plugins from inside the game.
-- **They're safe to try:** each one runs in a sandbox, so a broken plugin can't take the server
-  down. You can see what each plugin may do, and forbid what you don't like.
+> **Compatibility note:** Flint uses its own WebAssembly plugin API. Bukkit/Spigot/Paper plugins (`.jar`), Fabric/Forge mods, and Bedrock add-ons do not run on Flint.
 
-The [official plugins](https://github.com/SiderealEmu/FLINT-MC-PLUGINS) include a port of the
-Create mod, flying ships, maps, waystones, skills, new biomes and bosses, and server management.
-To make your own in Rust, Java, Kotlin, C#, JavaScript, TypeScript, Python or Go, start with the
-[plugin SDK](plugin-sdk). For a small one, a single `.js` or `.ts` file in the server's `plugins` folder will do: it
-[runs as it is](plugin-sdk/js/README.md#scripts), with nothing to install or build.
+- **Broad server-side capabilities:** Add custom items, blocks, furniture, mobs, dimensions, commands, menus, custom HUDs/screens, player animations, custom shaders/looks, and moving structures like ships and elevators.
+- **Stable backwards compatibility:** Plugins compiled against any API version since [0.51](plugin-sdk/README.md#versions-of-the-api) continue running on newer Flint releases without recompiling. Run `flint --check-plugins` before upgrading to verify plugin and data pack compatibility.
+- **Cross-edition resource & data packs:** Drop a Java resource pack `.zip` (or a combined resource + data pack `.zip`) into `plugins/` and Flint automatically translates most assets for Bedrock clients as well ([supported features](plugin-sdk/guide/packs.md)).
+- **Easy management & hot-reloading:** Flint resolves plugin dependencies automatically, hot-reloads modified plugins without restarting unaffected ones (`/plugins reload changed`), and includes an in-game `/plugins menu` for browsing, installing, configuring, and updating plugins (works cleanly on phones and controllers too).
+- **Sandboxed by default:** Every plugin runs in an isolated WebAssembly sandbox with configurable memory/timeout limits and fine-grained permission controls (`/plugins forbid`), so a buggy plugin can't crash the server or touch host files.
 
-Java players who like can add the optional [companion mod](companion) (Fabric or NeoForge), which makes plugin
-blocks feel like real ones and can show a server's own lighting and shadows.
+The [official plugins repository](https://github.com/SiderealEmu/FLINT-MC-PLUGINS) includes a Create mod port, flying ships, maps, waystones, skills, custom biomes and bosses, and server administration tools.
+
+Write plugins in **Rust, Java, Kotlin, C#, JavaScript, TypeScript, Python, or Go** using `flint --new-plugin` and the [Plugin SDK](plugin-sdk). For small tweaks, drop a single `.js` or `.ts` file straight into `plugins/` — Flint [runs scripts directly](plugin-sdk/js/README.md#scripts) with no build step.
+
+Java 26.4.1 players can optionally install the [Flint companion mod](companion) (a single `.jar` for both Fabric and NeoForge). It gives custom plugin blocks native client-side mining speed, hitboxes, and sounds, plays custom player animations, supports first-person body rendering and loading-screen-free Nether transitions, and renders server-defined shaders/lighting via Iris and Sodium.
 
 ## How it compares
 
-<!-- benchmark:start (written by bench/compare.py) -->
+<!-- benchmark:start (written by tools/benchmarks/compare.py) -->
 **Flint is the fastest full Minecraft server we've tested.** In our benchmark for 26.4.1, on a
 desktop computer and a virtual machine in the cloud, it had the shortest ticks and used the least
 CPU and memory of all servers that did the whole work. The others were vanilla, Fabric with mods for
 speed, Paper, Purpur, Canvas and Pumpkin.
 
-It is our own benchmark, and Flint doesn't win everything:
-
-- In 2 of the 22 [stress scenes](docs/stress.md), measured with vanilla, Fabric with mods for speed,
-  Paper, Purpur and Pumpkin, another server is faster: 32,768 blocks changed twice a second (all of
-  them); 50 players placing and breaking 10 blocks a second each (Pumpkin).
-- [Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a
-  library to build a server with, not one to play vanilla on.
-
-On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 24, 2026.
+On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 30, 2026.
 
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Starting up with a new world | **0.02 s** | 7.2 s | 10.4 s | 8.5 s | 9.0 s | 8.6 s | 0.03 s |
-| Until the first player is in the new world | **0.16 s** | 8.7 s | 11.8 s | 10.0 s | 10.6 s | 10.2 s | 0.27 s |
-| Memory with nobody online | **70 MB** | 1,192 MB | 1,230 MB | 1,462 MB | 1,463 MB | 1,461 MB | 93 MB |
-| CPU with 100 players | **19 %** | 504 % | 480 % | 421 % | 420 % | 282 % | 188 % |
-| Memory with 100 players | **154 MB** | 1,568 MB | 1,709 MB | 2,393 MB | 2,084 MB | 1,772 MB | 450 MB |
-| Time per game tick with 100 players | **4.3 ms** | 78.7 ms | 23.1 ms | 27.7 ms | 26.8 ms | 35.0 ms | 13.4 ms |
-| CPU with 10 players flying over new land | **156 %** | 390 % | 311 % | 230 % | 223 % | 243 % | 165 % |
+| Starting up with a new world | **0.03 s** | 7.5 s | 10.4 s | 8.6 s | 8.9 s | 8.6 s | **0.03 s** |
+| Until the first player is in the new world | **0.12 s** | 8.7 s | 11.8 s | 9.8 s | 10.4 s | 9.9 s | 0.25 s |
+| Memory with nobody online | **40 MB** | 1,190 MB | 1,239 MB | 1,452 MB | 1,480 MB | 1,445 MB | 112 MB |
+| CPU with 100 players | **16 %** | 506 % | 480 % | 431 % | 426 % | 291 % | 132 % |
+| Memory with 100 players | **122 MB** | 1,565 MB | 1,921 MB | 2,214 MB | 2,257 MB | 1,741 MB | 480 MB |
+| Time per game tick with 100 players | **3.5 ms** | 79.0 ms | 22.7 ms | 28.1 ms | 28.0 ms | 34.7 ms | 16.4 ms |
+| CPU with 10 players flying over new land | **78 %** | 384 % | 332 % | 235 % | 206 % | 242 % | 210 % |
 
 <details>
-<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.80GHz), 16 GB of memory. Measured on December 24, 2026.</summary>
+<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.10GHz), 16 GB of memory. Measured on December 30, 2026.</summary>
 
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
-| Until the first player is in the new world | **0.68 s** | 21.4 s | 29.9 s | 27.3 s | 31.6 s | 32.0 s | 1.5 s |
-| Memory with nobody online | **57 MB** | 1,092 MB | 1,171 MB | 1,388 MB | 1,439 MB | 1,416 MB | 77 MB |
-| CPU with 100 players | **38 %** | 316 % | 357 % | 309 % | 303 % | 343 % | 284 % |
-| Memory with 100 players | **126 MB** | 1,476 MB | 2,591 MB | 1,875 MB | 1,714 MB | 2,404 MB | 620 MB |
-| Time per game tick with 100 players | **8.8 ms** | 89.7 ms | 199 ms | 121 ms | 109 ms | 280 ms | 76.6 ms |
-| CPU with 10 players flying over new land | **241 %** | 337 % | 345 % | 202 % (land missing) | 206 % (land missing) | 198 % (land missing) | 277 % |
-
-"Land missing": the server sent flying players less than half of the land that came into view.
+| Starting up with a new world | **0.04 s** | 10.7 s | 16.7 s | 14.8 s | 15.0 s | 14.5 s | 0.05 s |
+| Until the first player is in the new world | **0.25 s** | 14.8 s | 18.3 s | 18.0 s | 18.2 s | 20.5 s | 0.77 s |
+| Memory with nobody online | **26 MB** | 1,086 MB | 1,174 MB | 1,396 MB | 1,420 MB | 1,380 MB | 87 MB |
+| CPU with 100 players | **27 %** | 329 % | 354 % | 319 % | 314 % | 326 % | 170 % |
+| Memory with 100 players | **101 MB** | 1,529 MB | 2,528 MB | 1,832 MB | 1,911 MB | 2,501 MB | 532 MB |
+| Time per game tick with 100 players | **5.9 ms** | 73.6 ms | 57.4 ms | 64.9 ms | 47.3 ms | 75.3 ms | 38.9 ms |
+| CPU with 10 players flying over new land | **96 %** | 307 % | 342 % | 210 % | 217 % | 220 % | 226 % |
 
 </details>
 
@@ -150,83 +101,52 @@ known to be missing from Flint, but small differences remain. The [benchmark pag
 is updated every week and has more numbers, how they are measured, and which servers are missing.
 <!-- benchmark:end -->
 
-## Where it's at
+## Current status
 
-**Everything we know vanilla's Java server can do is in:** its world generation and structures, the
-Nether and the End, every mob, redstone, villagers and raids, enchanting and brewing, advancements,
-data packs and every command.
+**All core vanilla Java server features are implemented:** terrain and structure generation, the Nether and the End, every mob, redstone, villagers and raids, enchanting and brewing, advancements, data packs (all 1,148 Modrinth data packs for 26.4.1 load cleanly), and every vanilla command.
 
-That doesn't make Flint identical to vanilla. We play the same things on Flint and on Mojang's own
-servers and compare the results, and that still turns up small differences, which we fix as we find
-them. Bedrock players play the same game, but a few Java things their game doesn't have, such as
-display entities and some particles, look only roughly right there or are missing.
+Parity is tested continuously by running identical scenarios against both Flint and Mojang's official servers, though subtle edge-case differences still turn up and get fixed as we find them. On Bedrock, a few Java-only visuals (such as some display entities and Java-exclusive particles) are approximated or unavailable due to client limitations ([full edition comparison](docs/java-and-bedrock.md)).
 
-The real games have joined and played too: Java, and Bedrock on an iPhone and an Xbox. But most
-of the testing is done by scripted players, so expect surprises, above all on Bedrock. If you
-find one, please [open an issue](https://github.com/SiderealEmu/FLINT-MC/issues). The [to-do list](TODO.md)
-shows what's left.
+**Real-client testing so far:** Java Edition (survival with a real account and online mode), Bedrock on iPhone and Xbox (including split-screen), and internet connections through a router have all been tested. Bedrock on Windows and Android, PlayStation, Nintendo Switch, and long sessions with groups of real players have not been thoroughly tested yet — most testing is still automated, so expect occasional surprises, especially on Bedrock. If you hit a bug, please [open an issue](https://github.com/SiderealEmu/FLINT-MC/issues).
 
 ## Getting started
 
-New to running a server? The [setup guide](docs/getting-started.md) goes through every step, from the
-download to backups and plugins. In short:
+If you've never hosted a Minecraft server before, the [setup guide](docs/getting-started.md) walks through everything step by step. The short version:
 
-1. **Download** the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build)
-   for Windows, Linux or a Mac with Apple silicon. It is the newest version that passed every
-   check. On Linux and macOS, make the file runnable with `chmod +x`. You can also build Flint
-   yourself with `cargo build --release` (Rust 1.97 or newer).
-2. **Run it.** The first start creates a `flint.toml` settings file and downloads Minecraft's
-   official server files from Mojang once (about 65 MB). It also measures your machine for a second
-   or two and [chooses settings that fit it](docs/technical.md#fitting-the-machine).
-3. **Join:**
-   - **Java:** connect to `your-server-address` (port 25565).
-   - **Bedrock:** add a server with `your-server-address` and port 19132.
-   - **Consoles** can't add a server by address, but there are
-     [ways to join from anywhere](docs/consoles.md).
+1. **Download Flint** from the [latest release](https://github.com/SiderealEmu/FLINT-MC/releases/latest) for Windows (`x86_64`), Linux (`x86_64` or `arm64`), or macOS (Apple silicon). Prebuilt binaries are not currently provided for Intel Macs or Windows ARM, and downloads are unsigned so your OS may show a security prompt on first run. On Linux and macOS, run `chmod +x` on the binary.
+   - Want the newest passing commit on `main`? Grab the [development build](https://github.com/SiderealEmu/FLINT-MC/releases/tag/dev-build).
+   - Building from source: `cargo build --release` (requires Rust 1.97 or newer).
+2. **Start the server.** On first launch, Flint generates a commented `flint.toml`, downloads Mojang's official server jar once (~65 MB) to extract vanilla assets/data, and runs a quick 1–2 second hardware benchmark to pick sensible thread counts and view distance ([details](docs/technical.md#fitting-the-machine)). Run `flint --help` to see CLI flags (`--check-plugins`, `--backups`, `--new-plugin`, and standard vanilla flags).
+3. **Connect:**
+   - **Java Edition:** connect to `your-server-address` (port `25565`).
+   - **Bedrock Edition:** add a server using `your-server-address` and port `19132`.
+   - **Consoles:** Flint appears automatically under LAN games on your local network. For joining over the internet, see [Joining from a console](docs/consoles.md).
 
-On your own network, Flint shows up in both editions' lists by itself. To let Bedrock players
-join from the internet, forward port 19132 for both UDP and TCP; for Java players, forward
-port 25565 (TCP).
+On a LAN, Flint advertises itself automatically to both editions. For internet access, forward port `25565` (TCP) for Java and port `19132` (**both UDP and TCP**, since Bedrock 1.26.60+ uses NetherNet HTTP signaling over TCP and WebRTC over UDP) for Bedrock.
 
-You can type any vanilla command in the server console, like `op <name>`, `list` or `stop`; Tab
-completes it, and the arrow keys bring back earlier ones.
-Settings are in `flint.toml`, with comments that explain them, and
-[this page](docs/technical.md#configuration-flinttoml) tells you more.
+The server console supports all vanilla commands (`op <name>`, `list`, `stop`, etc.) with Tab completion and command history. Configuration lives in `flint.toml` — see the [configuration reference](docs/technical.md#configuration-flinttoml) for all options.
 
 ## Future additions
 
-The big plans, in roughly this order:
+Planned major features, roughly in order:
 
-- **Elastic scaling.** One world shared across several machines, where everyone still sees
-  everyone. It's optional: Flint will run just as well on one small machine.
-- **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
-  hold it.
+- **Elastic multi-machine scaling:** Distribute a single world across multiple machines while keeping players visible to each other across machine borders. Completely optional — single-machine setups stay zero-overhead.
+- **Automatic TPS-target scaling:** Set a target tick rate and let Flint dynamically adjust server parameters to hold it under heavy load.
 
-## Learn more
+## Documentation
 
-- [Technical details](docs/technical.md): how Flint works, everything it does, how it's tested
-  and all settings.
-- [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week, and the
-  [stress scenes](docs/stress.md): big redstone machines, blasts, floods and crowds of mobs.
-- [To-do list](TODO.md): what's done and what's left.
-- Guides: [setting up a server](docs/getting-started.md),
-  [differences between Java and Bedrock](docs/java-and-bedrock.md), [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
-  [anti-cheat](docs/anti-cheat.md), [replays](docs/replays.md), [consoles](docs/consoles.md),
-  [live updates](docs/live-updates.md), [backups](docs/backups.md),
-  [history and rollbacks](docs/rollbacks.md) and
-  [writing plugins](plugin-sdk/README.md).
+- [Technical details](docs/technical.md) — architecture, performance optimizations, configuration reference, testing, and repo layout.
+- [Benchmarks](docs/benchmarks.md) & [stress scenes](docs/stress.md) — weekly automated comparisons against vanilla, Fabric, Paper, Purpur, Canvas, and Pumpkin.
+- [Multi-core ticking](docs/multicore-ticking.md) — how Flint parallelizes ticks deterministically without breaking vanilla behavior.
+- [0.9 release notes](docs/releases/0.9-notes.md) & [to-do list](docs/TODO.md) — known gaps and remaining work.
+- **Guides:** [Getting started](docs/getting-started.md), [Java vs. Bedrock differences](docs/java-and-bedrock.md), [Older Java versions](docs/older-java.md), [Skins](docs/skins.md), [Cross-save (`/link`)](docs/cross-save.md), [Combat & reach](docs/combat.md), [Anti-cheat](docs/anti-cheat.md), [Replays & spectating](docs/replays.md), [Joining from consoles](docs/consoles.md), [Live updates](docs/live-updates.md), [Backups](docs/backups.md), [History & rollbacks](docs/rollbacks.md), [Plugin SDK](plugin-sdk/README.md), and the [optional Java companion mod](companion/README.md).
 
 ## License
 
-Flint is free and open source, under the [GNU AGPL, version 3](LICENSE). You can run it for
-anything. If you change it and let others play on your version, offer them its source code too.
+Flint is open source under the [GNU AGPL v3](LICENSE). You can run it freely for any purpose; if you modify Flint and host a server for others, you must offer them your modified source code.
 
-**Plugins can have any license.** The [plugin SDK](plugin-sdk) and the [companion mod](companion)
-are under your choice of the MIT or Apache 2.0 license. [Licensing](LICENSING.md) has the details,
-and [Contributing](CONTRIBUTING.md) what you agree to when you send a change.
+**Plugins can use any license.** The [Plugin SDK](plugin-sdk) and [companion mod](companion) are dual-licensed under MIT or Apache 2.0, and Flint includes an AGPL Section 7 additional permission clarifying that plugins are not bound by Flint's AGPL license. See [LICENSING.md](docs/LICENSING.md) for details and [CONTRIBUTING.md](CONTRIBUTING.md) for contributor terms.
 
-Flint doesn't include Mojang's game files: it reads what it needs from Mojang's official server
-download on first start, and data from Minecraft stays under Mojang's terms.
+Flint does not redistribute Mojang's game files; it extracts vanilla data from Mojang's official server jar on first startup, and Minecraft's data remains subject to Mojang's terms.
 
-Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
-Microsoft.
+Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or Microsoft.

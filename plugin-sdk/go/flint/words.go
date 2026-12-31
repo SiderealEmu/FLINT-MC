@@ -2,6 +2,7 @@ package flint
 
 import (
 	"fmt"
+	"math"
 	"strings"
 )
 
@@ -75,6 +76,34 @@ func Fill(text string, about *Player) string {
 		done = end + 1
 	}
 	rest(text[done:])
+	return out.String()
+}
+
+// Gradient is a text whose letters go from one colour to the next, each a number such as 0xff8800:
+//
+//	flint.Gradient("Welcome", 0xff0000, 0xffff00)
+//
+// (A single colour is a code: `"§#ff8800Hello"`. Bedrock players see the nearest of the colours they have.)
+func Gradient(text string, colors ...uint32) string {
+	letters := []rune(text)
+	if len(colors) == 0 || len(letters) == 0 {
+		return text
+	}
+	step := float64(len(colors)-1) / float64(max(1, len(letters)-1))
+	var out strings.Builder
+	for i, letter := range letters {
+		if letter != ' ' {
+			whole, part := math.Modf(float64(i) * step)
+			from := colors[min(int(whole), len(colors)-1)]
+			to := colors[min(int(whole)+1, len(colors)-1)]
+			mixed := func(shift int) int {
+				a, b := float64(from>>shift&255), float64(to>>shift&255)
+				return int(math.Round(a + (b-a)*part))
+			}
+			fmt.Fprintf(&out, "§#%02x%02x%02x", mixed(16), mixed(8), mixed(0))
+		}
+		out.WriteRune(letter)
+	}
 	return out.String()
 }
 

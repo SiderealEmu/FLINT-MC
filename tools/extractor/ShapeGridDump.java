@@ -15,7 +15,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Dumps where vanilla cuts each block's collision shape into cells, into
- * assets/shape_grids.bin (raw deflate of the table below). What is caught inside a block is
+ * src/assets/shape_grids.bin (raw deflate of the table below). What is caught inside a block is
  * stopped at these cuts.
  *
  *   u16 grid_count, then per grid, for x, y and z: u8 cut_count, f32 per cut

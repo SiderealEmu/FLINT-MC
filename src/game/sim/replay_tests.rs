@@ -169,7 +169,7 @@ fn a_game_is_recorded_and_watched() {
 
     // To the end: the cow is gone, the sign too.
     s.player_command(a.id, "replay speed 8");
-    until(&mut s, "the end", |s| lines(&heard(&mut a)).contains("That was all of it."));
+    until(&mut s, "the end", |_| lines(&heard(&mut a)).contains("That was all of it."));
     assert_eq!(stage_of(&s, a.id).get_block(3, y, 3), 0);
     let pos = |s: &Sim| s.gaze_in_show(1, a.id + APART).map(|g| (g.feet.x, g.feet.yaw)).unwrap();
     assert_eq!(pos(&s), (5.5, 45.0));

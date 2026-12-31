@@ -24,10 +24,6 @@ fn turn(s: &mut Sim) {
     super::decor_tests::step(s, 1);
 }
 
-fn speed(v: [f64; 3]) -> f64 {
-    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
-}
-
 fn name_at(s: &Sim, p: [i32; 3]) -> &'static str {
     registry().block_of(s.world.get_block(p[0], p[1], p[2])).name
 }

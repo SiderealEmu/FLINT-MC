@@ -43,6 +43,11 @@ pub struct Felt {
 }
 
 impl Felt {
+    /// So many ticks have passed in which it was as wet or dry as before.
+    pub fn stood(&mut self, ticks: u32) {
+        self.still = self.still.saturating_add(ticks.min(255) as u8);
+    }
+
     /// Mob `id` moves at `vel` from now on, for those who watch it.
     pub fn motion(&mut self, id: i32, vel: [f64; 3]) -> MobUpdate {
         self.unsaid = !self.now;

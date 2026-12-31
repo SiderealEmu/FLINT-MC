@@ -58,7 +58,7 @@ impl Misbehave {
     fn short_life(&self) {
         let at = Location { dimension: Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
         if let Ok(id) = server::spawn_entity("minecraft:silverfish", at, None) {
-            server::damage(id, 1000.0, None);
+            _ = server::damage(id, 1000.0, None, None);
         }
     }
 }
@@ -147,10 +147,10 @@ impl Plugin for Misbehave {
             "tune" => {
                 let at = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
                 for name in ["Big Bang", "a:b:c", "§6ding", "", "block.bell.use", "gems:chime"] {
-                    server::play_sound(name, at, 1.0, 1.0, None);
-                    server::stop_sound(1, Some(name));
+                    _ = server::play_sound(name, at, 1.0, 1.0, None);
+                    _ = server::stop_sound(1, Some(name));
                 }
-                server::stop_sound(1, None);
+                _ = server::stop_sound(1, None);
             }
             "pardon" => {
                 let said = server::run_command(&format!("execute run pardon {}", args.join(" ")));
@@ -160,7 +160,7 @@ impl Plugin for Misbehave {
             "quietly" => server::reply(&format!("{:?}", server::run_quietly(&args.join(" ")))),
             "as" => {
                 if let CommandSender::Player(p) = sender {
-                    server::run_command_as(p.id, &args.join(" "));
+                    _ = server::run_command_as(p.id, &args.join(" "));
                 }
             }
             "circle" => {
@@ -244,16 +244,14 @@ impl Plugin for Misbehave {
         Outcome::Allow
     }
 
-    fn on_entity_death(&mut self, _entity: Entity, _killer: Option<i32>) -> Outcome {
+    fn on_entity_death(&mut self, _entity: Entity, _killer: Option<i32>) {
         (0..self.litter).for_each(|_| self.short_life());
-        Outcome::Allow
     }
 
-    fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
+    fn on_change_dimension(&mut self, player: Player, from: Dimension) {
         if self.pingpong {
             player.teleport(Location { dimension: from, ..player.location });
         }
-        Outcome::Allow
     }
 
     fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
@@ -305,19 +303,20 @@ impl Plugin for Misbehave {
         }
     }
 
-    fn on_job_progress(&mut self, job: u32, name: String, data: Vec<u8>) -> Outcome {
+    fn on_job_progress(&mut self, job: u32, name: String, data: Vec<u8>) {
         server::broadcast(&format!("{job} {name}: {}", String::from_utf8_lossy(&data)));
-        Outcome::Allow
     }
 
-    fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+    fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) {
         server::broadcast(&format!("{job} {name} is done: {:?}", end.map(|d| String::from_utf8_lossy(&d).into_owned())));
-        Outcome::Allow
     }
 
     fn on_ask(&mut self, from: String, question: String, details: String) -> Reply {
         match question.as_str() {
-            "back" => Reply::Answer(format!("{:?}", server::ask(&from, "joins", ""))),
+            "back" => Reply::Answer(match server::ask(&from, "joins", "") {
+                Ok(reply) => format!("{reply:?}"),
+                Err(why) => why.to_string(),
+            }),
             "slow" => {
                 let (began, ms) = (std::time::Instant::now(), details.parse().unwrap_or(0));
                 while began.elapsed().as_millis() < ms {}

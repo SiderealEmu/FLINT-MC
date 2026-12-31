@@ -35,7 +35,7 @@ func init() {
 		return strings.Join(out, " ")
 	}
 	scenarios = append(scenarios, &Scenario{
-		Name: "bedtime", What: "six villagers go to bed, somebody comes near while they sleep, and they get up (run with -only)",
+		Name: "bedtime", What: "six villagers go to bed, somebody comes near while they sleep, their chunk is unloaded and loaded, and they get up (run with -only)",
 		Measure: true, Spot: [2]int{2300, 900},
 		Run: func(e *Env) {
 			flint := e.Srv.Kind == "flint"
@@ -146,7 +146,8 @@ func init() {
 					}
 				})
 				for i, l := range out {
-					e.Check(fmt.Sprintf("%s %02d", phase, i), true, "%s", l)
+					// (28 is the bed, of which Mojang's server says nothing: a client keeps it.)
+					e.Check(fmt.Sprintf("%s %02d", phase, i), !strings.Contains(l, " 28="), "%s", l)
 				}
 				i := 0
 				for id, p := range last {
@@ -168,6 +169,19 @@ func init() {
 			e.Place(b, float64(x)+18.5, float64(z)-7.5)
 			b.Ticks(40)
 			tell("somebody comes", b, 0)
+			// Everybody goes far away, so that the chunk is saved, and comes back: those who were
+			// loaded asleep must be told as those who lay down while somebody watched.
+			e.Phase("comes back")
+			b.Close()
+			e.Place(a, float64(x)+1500.5, float64(z)-7.5)
+			a.Ticks(400)
+			mark = a.seq()
+			// (First to where they are seen but stand still, if simulation_distance is 3.)
+			e.Place(a, float64(x)+18.5, float64(z)-59.5)
+			a.Ticks(100)
+			e.Place(a, float64(x)+18.5, float64(z)-7.5)
+			a.Ticks(100)
+			tell("comes back", a, mark)
 			e.Phase("morning")
 			mark = a.seq()
 			e.Console("time set 2500")
@@ -176,7 +190,7 @@ func init() {
 		},
 	})
 	scenarios = append(scenarios, &Scenario{
-		Name: "siesta", What: "a player lies down in a bed and gets up again: what they, somebody who watches and somebody who comes later are told (run with -only)",
+		Name: "siesta", What: "a player lies down in a bed and gets up again: what they, somebody who watches and somebody who comes later are told, and how big their body is after each way out of bed (run with -only)",
 		Measure: true, Spot: [2]int{2300, 960},
 		Run: func(e *Env) {
 			flint := e.Srv.Kind == "flint"
@@ -248,6 +262,65 @@ func init() {
 			a.Ticks(20)
 			tell("gets up", "itself", a, ma)
 			tell("gets up", "watcher", b, mb)
+
+			// The game shrinks its own player in bed and stays small unless it is told that it has
+			// grown again: then it walks part of the way into blocks and suffocates in them.
+			size := func(mark int) string {
+				w, h := "?", "?"
+				a.State(func() {
+					for _, r := range a.recs[mark:] {
+						if p, ok := r.Pk.(*packet.SetActorData); ok && p.EntityRuntimeID == a.RuntimeID {
+							if v, ok := p.EntityMetadata[protocol.EntityDataKeyWidth]; ok {
+								w = fmt.Sprint(v)
+							}
+							if v, ok := p.EntityMetadata[protocol.EntityDataKeyHeight]; ok {
+								h = fmt.Sprint(v)
+							}
+						}
+					}
+				})
+				return w + " x " + h
+			}
+			grown := func(how string, mark int) {
+				got := size(mark)
+				e.Check("grown again after "+how, got == "0.6 x 1.8", "%s", got)
+			}
+			grown("leaving the bed", ma)
+			a.Ticks(60)
+			e.Console("gamemode survival %s", a.Name)
+			for _, way := range []struct{ how, order string }{
+				{"being hurt", fmt.Sprintf("damage %s 1", a.Name)},
+				{"the bed is broken", fmt.Sprintf("setblock %d -60 %d air", x, z)},
+			} {
+				e.Phase(way.how)
+				e.Place(a, float64(x)+1.5, float64(z)+0.5)
+				a.Ticks(20)
+				ma = a.seq()
+				a.useBlock(bed, 1, [3]float32{0.5, 0.56, 0.5})
+				a.Ticks(30)
+				got := size(ma)
+				e.Check("small in bed before "+way.how, got == "0.2 x 0.2", "%s", got)
+				ma = a.seq()
+				e.Console("%s", way.order)
+				a.Ticks(20)
+				grown(way.how, ma)
+			}
+			// The morning, which comes when one of them has slept.
+			e.Phase("the morning")
+			if flint {
+				e.Console("setblock %d -60 %d red_bed[part=foot,facing=south]", x, z-1)
+				e.Console("setblock %d -60 %d red_bed[part=head,facing=south]", x, z)
+				e.Console("gamerule players_sleeping_percentage 1")
+			} else {
+				e.Console(`setblock %d -60 %d bed ["direction"=0,"head_piece_bit"=false]`, x, z)
+				e.Console("gamerule playerssleepingpercentage 1")
+			}
+			e.Place(a, float64(x)+1.5, float64(z)+0.5)
+			a.Ticks(20)
+			ma = a.seq()
+			a.useBlock(bed, 1, [3]float32{0.5, 0.56, 0.5})
+			a.Ticks(160)
+			grown("the night", ma)
 		},
 	})
 }

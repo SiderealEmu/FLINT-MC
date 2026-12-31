@@ -42,6 +42,7 @@ impl Default for Rules {
 
 impl Rules {
     pub const OFF: Rules = Rules { movement: Act::Off, combat: Act::Off, blocks: Act::Off, bedrock: Act::Off, tolerance: 1.0, tell_operators: false, kick_after: 0 };
+    #[cfg(test)]
     pub const ON: Rules = Rules { movement: Act::Correct, combat: Act::Correct, blocks: Act::Correct, bedrock: Act::Watch, tolerance: 1.0, tell_operators: true, kick_after: 0 };
 
     pub fn any(&self) -> bool {

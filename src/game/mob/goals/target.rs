@@ -205,19 +205,20 @@ impl NearestAttackableTarget {
         let d = follow_distance(m) * self.base.range_scale;
         let cond = self.conditions(m);
         let from = [m.pos[0], m.eye()[1], m.pos[2]];
-        let mut cands: Vec<(f64, Ent)> = if self.players {
-            cx.scene.players().filter(|e| self.matches(m, cx, e)).map(|e| (e.dist_sqr(from), e.clone())).collect()
+        let scene = cx.scene;
+        let mut cands: Vec<(f64, &Ent)> = if self.players {
+            scene.players().filter(|e| self.matches(m, cx, e)).map(|e| (e.dist_sqr(from), e)).collect()
         } else {
             let area = m.bb().inflate(d, d, d);
             #[cfg(test)]
-            cx.scene.check_kinds(&area, self.kinds, |e| self.matches(m, cx, e));
-            cx.scene.search(&area, self.kinds).filter(|e| e.id != m.id && self.matches(m, cx, e)).map(|e| (e.dist_sqr(from), e.clone())).collect()
+            scene.check_kinds(&area, self.kinds, |e| self.matches(m, cx, e));
+            scene.search(&area, self.kinds).filter(|e| e.id != m.id && self.matches(m, cx, e)).map(|e| (e.dist_sqr(from), e)).collect()
         };
         // getNearestEntity keeps the first of equal distances, in list order.
         cands.sort_by(|a, b| a.0.total_cmp(&b.0));
         self.target = None;
         for (_, e) in cands {
-            if cond.test(m, cx, &e) {
+            if cond.test(m, cx, e) {
                 self.target = Some(e.id);
                 return;
             }

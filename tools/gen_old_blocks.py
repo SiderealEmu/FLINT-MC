@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write assets/old_blocks.z: what blocks and items of older versions are called today, for buildings
+"""Write src/assets/old_blocks.z: what blocks and items of older versions are called today, for buildings
 saved by other programs (src/world/building/old.rs). Everything comes from vanilla's own upgrade of
 saved data (tools/OldBlocks.java) and from what each version had.
 
@@ -128,6 +128,6 @@ for (kind, name), all_ in sorted(changes.items()):
 lines += bedrocks
 text = '\n'.join(lines) + '\n'
 packed = zlib.compress(text.encode(), 9)
-open(f'{ROOT}/assets/old_blocks.z', 'wb').write(packed)
+open(f'{ROOT}/src/assets/old_blocks.z', 'wb').write(packed)
 kinds = {k: sum(l.startswith(k + ' ') for l in lines) for k in 'DIBR'}
 print(f'{kinds}, {len(text)} bytes, {len(packed)} packed')

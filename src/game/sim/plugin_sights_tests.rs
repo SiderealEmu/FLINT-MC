@@ -134,7 +134,7 @@ fn particles_near_and_from_afar() {
     let shown = |far| pl::Particles { particle: "minecraft:flame", at, count: 5, spread: pl::Vec3 { x: 0.0, y: 0.0, z: 0.0 }, speed: 0.1, far };
     let mut seen = |s: &mut Sim, far, only: Option<usize>| -> Vec<Vec<bool>> {
         let only = only.map(|i| hearers[i].0);
-        s.spawn_particle(shown(far), only).unwrap();
+        s.spawn_particle(shown(far), only.as_slice().first().map(std::slice::from_ref)).unwrap();
         let forced = |e: &Event| match e {
             Event::Cmd(e) => {
                 if let CmdEvent::Particle { force, .. } = &**e {

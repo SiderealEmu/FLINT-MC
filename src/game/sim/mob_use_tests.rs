@@ -22,7 +22,7 @@ fn hold(t: &mut Sim, p: i32, item: &str, n: u8) {
 #[test]
 fn a_players_reach_is_an_attribute() {
     let (mut t, p) = world("mob-use-reach");
-    let mut fed = |t: &mut TestSim, far: f64| {
+    let fed = |t: &mut TestSim, far: f64| {
         let c = t.summon_nbt("cow", [0.5, -60.0, far], &nbt("{NoAI:1b}")).unwrap();
         hold(t, p, "wheat", 9);
         t.interact_mob(p, c, 0);
@@ -40,7 +40,7 @@ fn a_players_reach_is_an_attribute() {
 #[test]
 fn a_chest_closes_out_of_reach() {
     let (mut t, p) = world("mob-use-chest");
-    let mut open = |t: &mut TestSim, z: i32, far: f64| {
+    let open = |t: &mut TestSim, z: i32, far: f64| {
         t.command_setblock([0, -60, z], "chest");
         t.players.get_mut(&p).unwrap().snap.pos.z = z as f64 - 1.0;
         t.handle(ToGame::UseItemOn { id: p, x: 0, y: -60, z, face: 2, cursor: [0.5; 3], hand: 0, sneaking: false, seq: 1 });

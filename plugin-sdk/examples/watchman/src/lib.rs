@@ -37,7 +37,7 @@ fn news() -> String {
     match Raid::all(Dimension::Overworld).iter().find(|r| r.state == RaidState::Ongoing) {
         Some(r) if r.raiders.is_empty() => format!("They come! {} of {} waves are to come", r.waves - r.wave, r.waves),
         Some(r) => format!("{} raiders are out there, wave {} of {}", r.raiders.len(), r.wave, r.waves),
-        None if NIGHT.contains(&server::time_of_day()) => "All is quiet. Go to bed!".into(),
+        None if NIGHT.contains(&server::time_of_day(None)) => "All is quiet. Go to bed!".into(),
         None => "All is quiet".into(),
     }
 }
@@ -55,7 +55,7 @@ impl Plugin for Watchman {
             hire(p)
         } else {
             let omen = args.first().and_then(|a| a.parse().ok()).unwrap_or(1);
-            Raid::start(p.block_pos(), omen).map(|r| format!("A raid of {} waves is on its way", r.waves))
+            Raid::start(p.block_pos(), omen).map(|r| format!("A raid of {} waves is on its way", r.waves)).map_err(String::from)
         };
         match done {
             Ok(done) => server::reply(&format!("{}{done}", color::GREEN)),
@@ -104,15 +104,14 @@ impl Plugin for Watchman {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, timer: u32) -> Outcome {
+    fn on_timer(&mut self, timer: u32) {
         if self.rang == Some(timer) {
             self.rang = None;
         }
-        Outcome::Allow
     }
 
     fn on_note(&mut self, _block: BlockPos, _instrument: String, _note: u32, player: Option<Player>) -> Outcome {
-        if !NIGHT.contains(&server::time_of_day()) {
+        if !NIGHT.contains(&server::time_of_day(None)) {
             return Outcome::Allow;
         }
         if let Some(p) = player {

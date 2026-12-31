@@ -14,7 +14,7 @@ import net.minecraft.world.phys.shapes.Shapes;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * Dumps the face shapes the light engine uses into assets/light_faces.bin (raw deflate of the
+ * Dumps the face shapes the light engine uses into src/assets/light_faces.bin (raw deflate of the
  * table below), so Flint's light stops at faces a block covers the way vanilla's does
  * (LightEngine.shapeOccludes, ChunkSkyLightSources.isEdgeOccluded).
  *
@@ -27,7 +27,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  *
  * Build and run (server jar unpacked from the bundler, libraries on the class path):
  *   javac -cp "server.jar:libs/*" -d out LightDump.java
- *   java -cp "out:server.jar:libs/*" LightDump assets/light_faces.bin
+ *   java -cp "out:server.jar:libs/*" LightDump src/assets/light_faces.bin
  */
 public class LightDump {
     public static void main(String[] args) throws Exception {

@@ -21,7 +21,7 @@ class Made(unittest.TestCase):
         stubs = generate.Stubs(API, build.defaults())
         for name in ("types", "server", "on"):
             compile(getattr(stubs, name)(), f"{name}.pyi", "exec")
-        self.assertIn("def send_message(player: HasId, message: Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | str) -> None:", stubs.server())
+        self.assertIn("def send_message(player: HasId, message: Mapping[str, Any] | Sequence[str | Mapping[str, Any]] | str) -> bool:", stubs.server())
         self.assertIn("def __init__(self, x: int, y: int, z: int, dimension: DimensionLike = 'overworld') -> None: ...", stubs.types())
 
 
@@ -41,7 +41,7 @@ class Asked(unittest.TestCase):
     def test_a_plugin_asks_for_what_it_names(self):
         little = self.asked("server.add_ban('Eve')")
         self.assertTrue("add-ban" in little and "log" in little and len(little) < 80, little)
-        self.assertFalse({"kick", "http-send", "create-world", "tcp-listen"} & set(little))
+        self.assertFalse({"kick", "http-send", "create-world", "tcp-listen", "set-operator", "drop-item"} & set(little))
         for code, call in {"fetch('https://a.org')": "http-send", "websocket('wss://a.org')": "socket-open", "tcp.listen(25)": "tcp-listen"}.items():
             self.assertIn(call, self.asked(code))
         for code in ("getattr(server, name)()", "vars(server)", "server.__dict__[name]"):
@@ -98,13 +98,13 @@ class Unknown(unittest.TestCase):
                 "there is no who.foo: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.damage tells player, amount, cause, attacker)",
             ],
         )
-        self.assertEqual(odd("block_break", "pos.block, pos.offset(0, 1, 0)", "player", "pos", "block"), ["there is no pos.block: server.get_block(pos) says what stands there (on.block_break tells player, pos, block)"])
+        self.assertEqual(odd("block_break", "pos.block, pos.offset(0, 1, 0)", "player", "pos", "block"), ["there is no pos.block: server.block(pos) says what stands there (on.block_break tells player, pos, block)"])
         self.assertEqual(
             odd("damage", "attacker.heal(3), attacker.item_in_hand, attacker.set_health(3), player.device", "player", "attacker"),
             [
                 "there is no attacker.heal: did you mean attacker.set_health(...)?",
                 "there is no attacker.item_in_hand: did you mean attacker.held_item?",
-                "there is no player.device: a player has it: `edition`, and server.get_client says more (on.damage tells player, amount, cause, attacker)",
+                "there is no player.device: a player has it: `edition`, and server.client says more (on.damage tells player, amount, cause, attacker)",
             ],
         )
         self.assertEqual(odd("entity_death", "return entity.kind == 'zombie' or entity.kind in ('pig', 'a:b') or entity.name == 'x'", "entity"), [f"entity.kind is never '{kind}': it is the whole id, 'minecraft:{kind}'" for kind in ("pig", "zombie")])
@@ -117,6 +117,61 @@ class Unknown(unittest.TestCase):
         self.assertEqual(
             odd("death", "a = [i for i in player.inventory if i]; len(server.online_players); player.location.block.x; f'{player.killer}'; player.kick(player.name)", "player"),
             [f"{one} is a function, and what it gives is {one}()" for one in ("player.inventory", "player.killer", "player.location.block", "server.online_players")],
+        )
+        # What is only said of them.
+        self.assertEqual(
+            odd("join", "player.health = 20; player.op_level += 1; player.kills = 3; player.name = 'Al'", "player"),
+            [
+                "player.health is only what the server said, and to set it changes nothing in the game: player.set_health(...) does",
+                "player.name is only what the server said, and to set it changes nothing in the game",
+                "player.op_level is only what the server said, and to set it changes nothing in the game: server.set_operator(player.name, ...) does",
+            ],
+        )
+        # The plugin's own is wherever it was put, and nobody calls their own `hp`.
+        self.assertEqual(
+            self.odd("from flint_plugin import *\n@on.join\ndef a(player): player.mined = 1; player.hp = 5\n@on.quit\ndef b(player): player.mined, player.mind"),
+            [
+                "plugin.py:3: there is no player.hp, and to set it changes nothing in the game: player.set_health(...) does",
+                "plugin.py:5: there is no player.mind: it has id, uuid, name, edition, location, game_mode, health, max_health, food, level, op_level, held_item, sneaking (on.quit tells player)",
+            ],
+        )
+        # What a plugin keeps: of one kind, wherever it is put there.
+        self.assertEqual(
+            self.odd('''from flint_plugin import *
+boss = other = None
+count = 0
+class Boss:
+    def __init__(self, at):
+        self.mob = server.spawn_entity("pig", at)
+        self.phase, self.either = 1, server.block(at)
+        self.either = 5
+    def tick(self):
+        if self.mob.hp < 5 or self.mob.kind == "pig":
+            self.mob.health = 9
+        self.mob.add_effect("speed"); self.phase.x; self.either.x
+@on.join
+def a(player):
+    global boss, other, count
+    boss = server.spawn_entity("pig", player)
+    boss.health = 5
+    count += boss.health
+    other = server.spawn_entity("pig", player)
+    other = Boss(player)
+def b():
+    boss.hp; other.hp; count.x
+    for one in [1]: one.hp
+def c(boss): boss.hp
+def d():
+    boss = Boss()
+    boss.hp
+'''),
+            [
+                "plugin.py:10: self.mob.kind is never 'pig': it is the whole id, 'minecraft:pig'",
+                "plugin.py:10: there is no self.mob.hp: did you mean self.mob.health?",
+                "plugin.py:11: self.mob.health is only what the server said, and to set it changes nothing in the game: self.mob.set_health(...) does",
+                "plugin.py:17: boss.health is only what the server said, and to set it changes nothing in the game: boss.set_health(...) does",
+                "plugin.py:22: there is no boss.hp: did you mean boss.health?",
+            ],
         )
         # What somebody has is asked of them.
         self.assertEqual(

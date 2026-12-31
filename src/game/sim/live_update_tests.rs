@@ -295,6 +295,48 @@ fn whoever_joins_anew_never_left() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Whoever is sent away while their game joins anew is not let in again, as if they had been here.
+#[test]
+fn whoever_joins_anew_may_still_be_here() {
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("welcome");
+    let mut s = open(&dir, 0);
+    let uuid = Uuid::from_u128(31);
+    let back = |s: &mut Sim| {
+        let ((tx, _rx), (reply, mut told)) = (super::super::post::post(), tokio::sync::oneshot::channel());
+        let resume = crate::game::Resume { id: 5000, sprinting: false, sneaking: false, from: None, busy: Default::default(), anew: true };
+        s.handle(ToGame::Join { uuid, name: "Ada".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: Some([192, 0, 2, 7].into()), saved: None, resume: Some(resume), tx, reply });
+        let id = told.try_recv().unwrap().map(|j| j.id).ok();
+        if let Some(id) = id {
+            s.handle(ToGame::Leave { id });
+        }
+        id.is_some()
+    };
+    let ban = |target: &str, uuid| super::commands::admin::BanEntry { target: target.into(), uuid, created: String::new(), source: String::new(), expires: None, reason: None };
+    assert!(back(&mut s));
+    // (Who is online stays when a whitelist that is not enforced is switched on.)
+    s.cmd.admin.settings.white_list = true;
+    assert!(back(&mut s));
+    s.cmd.admin.settings.enforce_whitelist = true;
+    assert!(!back(&mut s));
+    s.cmd.admin.settings.white_list = false;
+    for enforced in [true, false] {
+        s.cmd.admin.settings.enforce_whitelist = enforced;
+        s.admin_ban_ip(ban("192.0.2.8", None));
+        assert!(back(&mut s));
+        s.admin_ban_ip(ban("192.0.2.7", None));
+        assert!(!back(&mut s));
+        s.cmd.admin.ip_bans.clear();
+        s.admin_ban(ban("Ada", Some(uuid)));
+        assert!(!back(&mut s));
+        s.cmd.admin.bans.clear();
+        assert!(back(&mut s));
+    }
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The server stops: everybody leaves as ever, out of their beds, and what was on a cursor falls down.
 #[test]
 fn a_stop_is_a_leave() {

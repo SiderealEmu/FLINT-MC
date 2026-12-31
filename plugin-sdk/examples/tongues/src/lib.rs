@@ -52,13 +52,12 @@ impl Plugin for Tongues {
         Ok(Tongues::default())
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         player.send_translated("welcome", &[&player.name]);
-        Outcome::Allow
     }
 
     fn on_interact(&mut self, player: Player, hand: Hand, _item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
-        if hand == Hand::MainHand && !player.sneaking && block.is_some_and(|pos| server::get_block(pos) == "tongues:talking_stone") {
+        if hand == Hand::MainHand && !player.sneaking && block.is_some_and(|pos| server::block(pos) == "tongues:talking_stone") {
             player.send_translated("stone_says", &[]);
         }
         Outcome::Allow
@@ -88,14 +87,13 @@ impl Plugin for Tongues {
         Ok(Vec::new())
     }
 
-    fn on_job_done(&mut self, job: u32, _name: String, _end: Result<Vec<u8>, String>) -> Outcome {
+    fn on_job_done(&mut self, job: u32, _name: String, _end: Result<Vec<u8>, String>) {
         if let Some((player, language)) = self.asked.remove(&job) {
             if let Some(player) = server::get_player(player) {
                 tell(&player, &language);
             }
             self.at_hand.insert(language);
         }
-        Outcome::Allow
     }
 }
 

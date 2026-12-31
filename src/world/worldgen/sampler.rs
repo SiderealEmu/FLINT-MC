@@ -634,16 +634,9 @@ impl Sampler {
                     Sub(..) => out.iter_mut().zip(&rb).for_each(|(o, r)| *o += -*r),
                     Mul(..) => out.iter_mut().zip(&rb).for_each(|(o, r)| *o *= *r),
                     Div(..) => out.iter_mut().zip(&rb).for_each(|(o, r)| *o /= *r),
-                    Min(..) => out.iter_mut().zip(&rb).for_each(|(o, r)| {
-                        if *r < *o {
-                            *o = *r
-                        }
-                    }),
-                    Max(..) => out.iter_mut().zip(&rb).for_each(|(o, r)| {
-                        if *r > *o {
-                            *o = *r
-                        }
-                    }),
+                    // (Writing in both cases lets four go at once; an `if` round the writing is a jump for each.)
+                    Min(..) => out.iter_mut().zip(&rb).for_each(|(o, r)| *o = if *r < *o { *r } else { *o }),
+                    Max(..) => out.iter_mut().zip(&rb).for_each(|(o, r)| *o = if *r > *o { *r } else { *o }),
                     RoundMultiple(t, ..) => out.iter_mut().zip(&rb).for_each(|(o, m)| {
                         *o = if *m == 0.0 { *o } else { round_to_int(*o / *m, *t) * *m };
                     }),
@@ -702,7 +695,7 @@ impl Sampler {
                 }
                 ctx.release(fb);
             }
-            RangeChoice { input, min, max, inside, outside } => choose(ctx, input, |v| v >= *min && v < *max, inside, outside, out, vol),
+            RangeChoice { input, min, max, inside, outside } => choose(ctx, input, |v| (v >= *min) & (v < *max), inside, outside, out, vol),
             Select1 { input, threshold, below, above } => choose(ctx, input, |v| v < *threshold, below, above, out, vol),
             Select { input, thresholds, samplers } => {
                 let pick = |v: f32| thresholds.iter().position(|t| v < *t).unwrap_or(samplers.len() - 1);
@@ -1142,39 +1135,51 @@ fn choose(ctx: &mut Ctx, input: &Sampler, pick: impl Fn(f32) -> bool, yes: &Samp
     let rows = vol.size_y as usize;
     let mut ib = ctx.acquire(vol.size());
     input.sample_volume(ctx, &mut ib, vol);
+    // At each height, how many columns pick `yes`.
+    let mut picked = ctx.acquire(rows);
+    picked.fill(0.0);
+    for column in ib.chunks_exact(rows) {
+        for (n, &v) in picked.iter_mut().zip(column) {
+            *n += pick(v) as u8 as f32;
+        }
+    }
+    let columns = (vol.size_x * vol.size_z) as f32;
+    // From where to where `no` is asked for, and `yes`.
+    let range = |asked: &dyn Fn(f32) -> bool| picked.iter().position(|&n| asked(n)).zip(picked.iter().rposition(|&n| asked(n)).map(|y| y + 1));
+    let ranges = (range(&|n| n < columns), range(&|n| n > 0.0));
+    ctx.release(picked);
+    let mut ranges = match ranges {
+        (Some(no), Some(yes)) => [no, yes],
+        (all_no, _) => {
+            ctx.release(ib);
+            return if all_no.is_some() { no } else { yes }.sample_volume(ctx, out, vol);
+        }
+    };
+    if ranges != [(0, rows); 2] && !(vol.step_y > 1 && yes.of_place_here() && no.of_place_here()) {
+        ranges = [(0, rows); 2];
+    }
     let first = pick(ib[0]);
-    let [of_first, other] = if first { [yes, no] } else { [no, yes] };
-    if ib.iter().all(|&v| pick(v) == first) {
-        ctx.release(ib);
-        return of_first.sample_volume(ctx, out, vol);
-    }
-    // From where to where each is asked for: the first, the other.
-    let (mut from, mut to) = ([0; 2], [rows; 2]);
-    if vol.step_y > 1 {
-        (from, to) = ([rows; 2], [0; 2]);
-        for column in ib.chunks_exact(rows) {
-            for (y, &v) in column.iter().enumerate() {
-                let which = (pick(v) != first) as usize;
-                from[which] = from[which].min(y);
-                to[which] = to[which].max(y + 1);
-            }
-        }
-        if (from, to) != ([0; 2], [rows; 2]) && !(yes.of_place_here() && no.of_place_here()) {
-            (from, to) = ([0; 2], [rows; 2]);
-        }
-    }
-    for (which, s) in [of_first, other].into_iter().enumerate() {
-        let (from, n) = (from[which], to[which] - from[which]);
-        if which == 0 && n == rows {
+    for which in [first, !first] {
+        let (s, (from, to)) = (if which { yes } else { no }, ranges[which as usize]);
+        if which == first && (from, to) == (0, rows) {
             s.sample_volume(ctx, out, vol);
             continue;
         }
-        let part = Volume { min_y: vol.block_y(from as i32), size_y: n as i32, ..*vol };
+        let part = Volume { min_y: vol.block_y(from as i32), size_y: (to - from) as i32, ..*vol };
         let mut b = ctx.acquire(part.size());
         s.sample_volume(ctx, &mut b, &part);
-        for ((out, input), b) in out.chunks_exact_mut(rows).zip(ib.chunks_exact(rows)).zip(b.chunks_exact(n)) {
-            for ((o, &i), &v) in out[from..].iter_mut().zip(&input[from..]).zip(b) {
-                *o = if (pick(i) != first) as usize == which { v } else { *o };
+        let n = to - from;
+        for column in 0..b.len() / n {
+            let at = column * rows + from;
+            let (out, input, b) = (&mut out[at..at + n], &ib[at..at + n], &b[column * n..][..n]);
+            if which {
+                for i in 0..n {
+                    out[i] = if pick(input[i]) { b[i] } else { out[i] };
+                }
+            } else {
+                for i in 0..n {
+                    out[i] = if pick(input[i]) { out[i] } else { b[i] };
+                }
             }
         }
         ctx.release(b);
@@ -1396,4 +1401,51 @@ fn place_in(part: &Volume, grid: &Volume) -> Option<[i32; 3]> {
         along(part.min_y, part.step_y, part.size_y, grid.min_y, grid.step_y, grid.size_y)?,
         along(part.min_z, part.step_z, part.size_z, grid.min_z, grid.step_z, grid.size_z)?,
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::noise::Perlin;
+    use super::super::rand::Random;
+    use super::*;
+
+    /// What is picked at each point is what vanilla gets, which samples both for the whole grid, whether one is
+    /// asked for everywhere, at some heights, or all over the place.
+    #[test]
+    fn picks_what_was_asked_for() {
+        let mut r = Random::xoroshiro(23);
+        let mut noise = |xz: f64, y: f64| Sampler::Noise { n: Arc::new(NoiseStack::new(vec![(Perlin::new(&mut r), 1.0, 1.0)])), xz, y };
+        let mut seen = [0; 3];
+        for i in 0..600 {
+            let (yes, no) = (noise(0.01, 0.02), noise(0.1, 0.1));
+            let input = noise([0.0, 0.003, 0.3][i % 3], [0.004, 0.02, 0.3][i / 3 % 3]);
+            let vol = Volume::stepped(4, [1, 5, 22, 48][i / 9 % 4], 4, i as i32 * 16, -64, 48, 4, [8, 1][i % 2], 4);
+            let mut ctx = Ctx::uncached();
+            let mut of = |s: &Sampler| {
+                let mut b = vec![0f32; vol.size()];
+                s.sample_volume(&mut ctx, &mut b, &vol);
+                b
+            };
+            let (picked, first, second) = (of(&input), of(&yes), of(&no));
+            let mut check = |s: Sampler, pick: &dyn Fn(f32) -> bool| {
+                let many = picked.iter().filter(|&&v| pick(v)).count();
+                seen[(many > 0) as usize + (many == picked.len()) as usize] += 1;
+                for (j, v) in of(&s).iter().enumerate() {
+                    let want = if pick(picked[j]) { first[j] } else { second[j] };
+                    assert_eq!(v.to_bits(), want.to_bits(), "{vol:?} at {j}, {many} picked");
+                }
+            };
+            let [input, input2, yes, yes2, no, no2] = [&input, &input, &yes, &yes, &no, &no].map(|s| Box::new(copy(s)));
+            check(Sampler::Select1 { input, threshold: 0.1, below: yes, above: no }, &|v| v < 0.1);
+            check(Sampler::RangeChoice { input: input2, min: -0.2, max: 0.3, inside: yes2, outside: no2 }, &|v| (-0.2..0.3).contains(&v));
+        }
+        assert!(seen.iter().all(|&n| n > 50), "{seen:?}");
+    }
+
+    fn copy(of: &Sampler) -> Sampler {
+        match of {
+            Sampler::Noise { n, xz, y } => Sampler::Noise { n: n.clone(), xz: *xz, y: *y },
+            _ => unreachable!(),
+        }
+    }
 }

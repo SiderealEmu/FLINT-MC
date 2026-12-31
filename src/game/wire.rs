@@ -325,13 +325,13 @@ fn typed(name: &str) -> Tag {
     Tag::Compound(c)
 }
 
-/// The names of Java's sound events, by registry id (`assets/java_sounds.z`, from the
+/// The names of Java's sound events, by registry id (`src/assets/java_sounds.z`, from the
 /// `registries.json` of vanilla's `--reports`).
 fn sounds() -> &'static (Vec<&'static str>, HashMap<&'static str, i32>) {
     static T: OnceLock<(Vec<&'static str>, HashMap<&'static str, i32>)> = OnceLock::new();
     T.get_or_init(|| {
         let mut s = String::new();
-        flate2::read::ZlibDecoder::new(&include_bytes!("../../assets/java_sounds.z")[..]).read_to_string(&mut s).expect("java_sounds.z");
+        flate2::read::ZlibDecoder::new(&include_bytes!("../assets/java_sounds.z")[..]).read_to_string(&mut s).expect("java_sounds.z");
         let names: Vec<&'static str> = s.leak().lines().collect();
         let ids = names.iter().enumerate().map(|(i, &n)| (n, i as i32)).collect();
         (names, ids)

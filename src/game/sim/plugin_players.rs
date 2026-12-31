@@ -13,7 +13,7 @@ use crate::text::Text;
 /// A time of day only one player sees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::game) enum OwnTime {
-    /// The sun stands still here.
+    /// The sun stands still here: at a time of the world's day, or from a day's length on, of that day.
     Fixed(i64),
     /// This many ticks ahead of the world's clock.
     Ahead(i64),
@@ -32,9 +32,9 @@ impl OwnTime {
     fn apply(self, mut t: TimeSync) -> TimeSync {
         for (_, c) in t.clocks.iter_mut().filter(|(i, _)| *i == OVERWORLD) {
             match self {
-                // The day stays the world's: the moon goes by it.
+                // The day stays the world's unless one is said: the moon goes by it.
                 OwnTime::Fixed(ticks) => {
-                    c.total = c.total - c.total.rem_euclid(DAY) + ticks;
+                    c.total = if ticks < DAY { c.total - c.total.rem_euclid(DAY) + ticks } else { ticks };
                     (c.partial, c.rate) = (0.0, 0.0);
                 }
                 OwnTime::Ahead(ticks) => c.total += ticks,
@@ -45,7 +45,7 @@ impl OwnTime {
 }
 
 /// Rain and thunder strengths of a weather.
-fn strengths(w: pl::Weather) -> (f32, f32) {
+pub(super) fn strengths(w: pl::Weather) -> (f32, f32) {
     match w {
         pl::Weather::Clear => (0.0, 0.0),
         pl::Weather::Rain => (1.0, 0.0),
@@ -115,10 +115,10 @@ impl Sim {
 
     // ---------- hiding ----------
 
-    pub(super) fn plug_hide(&mut self, id: i32, seen_by: Option<Option<String>>) {
+    pub(super) fn plug_hide(&mut self, id: i32, hidden: Option<SeenBy>) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.hidden != seen_by {
-            p.hidden = seen_by;
+        if p.hidden != hidden {
+            p.hidden = hidden;
             self.refresh_sight();
         }
     }
@@ -128,7 +128,7 @@ impl Sim {
         let mut uuids = of.iter().map(|u| Uuid::parse_str(u).map_err(|_| format!("{u} is not a UUID"))).collect::<Result<Vec<_>, _>>()?;
         uuids.sort_unstable();
         uuids.dedup();
-        self.players.get_mut(&id).ok_or("no such player")?.out_of_view_of = uuids;
+        self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?.out_of_view_of = uuids;
         Ok(())
     }
 
@@ -173,8 +173,9 @@ impl Sim {
             .filter(|p| p.snap.id != id)
             .filter(|p| match &p.hidden {
                 None => false,
-                Some(None) => true,
-                Some(Some(node)) => !self.plugins.perms.has(uuid, self.cmd.admin.level(uuid, name), node),
+                Some(SeenBy::Nobody) => true,
+                Some(SeenBy::Holders(node)) => !self.plugins.perms.has(uuid, self.cmd.admin.level(uuid, name), node),
+                Some(SeenBy::Only(who)) => !who.contains(&uuid),
             })
             .map(|p| p.snap.id)
             .collect();
@@ -236,12 +237,17 @@ impl Sim {
     }
 
     pub(super) fn plug_player_time(&mut self, id: i32, time: Option<pl::PlayerTime>) {
-        let clock = self.clock_ticks(OVERWORLD);
-        let all = self.full_time_sync();
+        let Some(dim) = self.players.get(&id).map(|p| p.snap.dim) else { return };
+        let clock = self.time.clock_in(dim, OVERWORLD).total;
+        let all = self.time_told_in(dim);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.own_time = time.map(|t| {
-            let ticks = t.ticks as i64 % DAY;
-            if t.moving { OwnTime::Ahead((ticks - clock).rem_euclid(DAY)) } else { OwnTime::Fixed(ticks) }
+            let ticks = t.ticks as i64;
+            match t.moving {
+                false => OwnTime::Fixed(ticks),
+                true if ticks < DAY => OwnTime::Ahead((ticks - clock).rem_euclid(DAY)),
+                true => OwnTime::Ahead(ticks - clock),
+            }
         });
         p.send(Event::Time(Self::time_for(p, all)));
     }
@@ -259,8 +265,9 @@ impl Sim {
 
     /// One of the world's clocks as only this player sees it.
     pub(super) fn plug_player_clock(&mut self, id: i32, clock: usize, time: Option<pl::PlayerTime>) {
-        let now = self.clock_ticks(clock);
-        let mut all = self.full_time_sync();
+        let Some(dim) = self.players.get(&id).map(|p| p.snap.dim) else { return };
+        let now = self.time.clock_in(dim, clock).total;
+        let mut all = self.time_told_in(dim);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.own_clocks.retain(|c| c.0 != clock);
         if let Some(t) = time {
@@ -300,7 +307,7 @@ impl Sim {
     /// Put a screen without a block in front of a player.
     pub(super) fn plug_screen(&mut self, id: i32, title: Option<Tag>, menu: impl FnOnce(u8) -> Menu) -> Result<(), String> {
         match self.players.get(&id) {
-            None => return Err("that player is not online".into()),
+            None => return Err(pl::fails::NO_PLAYER.into()),
             Some(p) if p.dead => return Err("that player is dead".into()),
             Some(p) if p.gamemode == 3 => return Err("that player is a spectator".into()),
             Some(_) => {}
@@ -308,7 +315,7 @@ impl Sim {
         // Screens reach into the level their player is in.
         self.enter_player(id);
         self.close_screen(id, true);
-        let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let window = p.next_window();
         p.menu = menu(window);
         p.using = None;
@@ -342,12 +349,12 @@ impl Sim {
         if title.chars().count() > 256 {
             return Err("a screen's title is at most 256 characters".into());
         }
-        self.plug_screen(id, Some(Tag::String(title.into())), |window| Menu::disposal(rows, window))
+        self.plug_screen(id, Some(Text::plain(title).0), |window| Menu::disposal(rows, window))
     }
 
     pub(super) fn plug_open_inventory(&mut self, viewer: i32, owner: i32, items: pl::PlayerItems, change: bool) -> Result<(), String> {
         let ender = items == pl::PlayerItems::EnderChest;
-        let Some(name) = self.players.get(&owner).map(|p| p.snap.name.to_string()) else { return Err("that player is not online".into()) };
+        let Some(name) = self.players.get(&owner).map(|p| p.snap.name.to_string()) else { return Err(pl::fails::NO_PLAYER.into()) };
         if viewer == owner && !ender {
             return Err("a player's own inventory is on their own screen".into());
         }

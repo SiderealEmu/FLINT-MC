@@ -283,7 +283,7 @@ fn plugins_teleport_mobs_to_other_dimensions() {
     let uuid = mob(&mut t, old).uuid;
     t.enter(Dim::Overworld);
     let to = Location { dimension: Dimension::Nether, x: 4.5, y: 90.0, z: -3.5, yaw: 90.0, pitch: 0.0 };
-    Host::teleport(&mut *t, old.1, to);
+    Host::teleport(&mut *t, old.1, to).unwrap();
     let now = found(&mut t, "cow");
     assert_eq!((now.len(), now[0].0), (1, Dim::Nether));
     let m = mob(&mut t, now[0]);

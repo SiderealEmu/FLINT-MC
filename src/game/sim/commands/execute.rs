@@ -374,6 +374,12 @@ impl Sim {
                     Some(Arg::Test(test)) => test.cond().map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![Text::plain(e)]))?,
                     _ => return Ok(0),
                 };
+                // (Of the area that has the place: what is known about its chunks is there.)
+                let at = [src.pos[0], src.pos[2]];
+                if self.looks_over() && !(self.goes_between(src.dim, at, at) && self.dim() == src.dim) {
+                    self.stay_in(None);
+                    self.enter(src.dim);
+                }
                 let ctx = super::predicate::LootCtx { this: src.entity, origin: Some(src.pos), ..Default::default() };
                 Ok(self.test_cond(&cond, &ctx, 0) as i32)
             }
@@ -543,7 +549,7 @@ impl Sim {
                     holders.first().into_iter().for_each(|h| self.cmd.scores.score_in(at, h, |_, _| ()));
                     self.break_chain(super::scores::READ_ONLY_SCORE);
                 }
-                Some(at) => holders.iter().for_each(|h| drop(self.change_score(at, h, |_| v))),
+                Some(at) => holders.iter().for_each(|h| _ = self.change_score(at, h, |_| v)),
                 None => {}
             },
             StoreTarget::Bossbar { id, max } => self.store_bossbar(id, *max, v),

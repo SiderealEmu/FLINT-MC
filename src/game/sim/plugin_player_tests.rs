@@ -221,7 +221,7 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
 
     // Hidden from everyone without a permission: operators see them (it is not declared).
     let (uuid, name) = (s.players[&b].snap.uuid, s.players[&b].snap.name.clone());
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(seen(&mut s, &mut rb), gone);
     s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
     s.tick = 20;
@@ -276,7 +276,7 @@ fn the_locator_bar_does_not_give_hidden_players_away() {
     }
     let uuid = s.players[&a].snap.uuid;
     // What a client is told of the hidden one: 0 track, 1 untrack, 2 update. Nobody moves.
-    let mut bar = |s: &mut Sim, rx: &mut Rx| -> Vec<u8> {
+    let bar = |s: &mut Sim, rx: &mut Rx| -> Vec<u8> {
         s.tick_waypoints();
         let mut ops = Vec::new();
         for e in drain(rx) {
@@ -291,7 +291,7 @@ fn the_locator_bar_does_not_give_hidden_players_away() {
     // Hidden from all but the staff, who are told nothing new.
     let (id, name) = (s.players[&c].snap.uuid, s.players[&c].snap.name.clone());
     s.cmd.admin.ops.push(commands::admin::OpEntry { uuid: id, name: name.to_string(), level: 4, bypasses_limit: false });
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(bar(&mut s, &mut rb), [1]);
     assert!(bar(&mut s, &mut rc).is_empty());
     // Walking about does not bring the dot back, not even for a spectator.
@@ -493,6 +493,17 @@ fn a_sky_of_ones_own() {
     assert_eq!(clock(&mut ra), Some((3 * DAY + 6500, 1.0)));
     s.set_player_time(a, None);
     assert_eq!(clock(&mut ra), Some((3 * DAY + 2500, 1.0)));
+    // Of another day, earlier or later: the moon goes by it.
+    s.set_player_time(a, Some(pl::PlayerTime { ticks: (DAY + 18000) as u32, moving: false }));
+    assert_eq!(clock(&mut ra), Some((DAY + 18000, 0.0)));
+    for day in [1, 7] {
+        s.set_player_time(a, Some(pl::PlayerTime { ticks: (day * DAY + 2500) as u32, moving: true }));
+        assert_eq!(clock(&mut ra), Some((day * DAY + 2500, 1.0)));
+    }
+    s.set_clock(0, 3 * DAY + 2600);
+    assert_eq!(clock(&mut ra), Some((7 * DAY + 2600, 1.0)), "it goes on as the world's does");
+    s.set_player_time(a, None);
+    assert_eq!(clock(&mut ra), Some((3 * DAY + 2600, 1.0)));
 
     let rain = |rx: &mut Rx| {
         drain(rx).iter().rev().find_map(|e| match &**e {
