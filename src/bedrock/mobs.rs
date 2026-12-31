@@ -2560,6 +2560,12 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
     b
 }
 
+/// Whether a rider sees the hearts of what they ride: only of what is alive, which displays, boats,
+/// minecarts and armor stands are not.
+pub fn has_hearts(vehicle: u16) -> bool {
+    vehicle != ty::ARMOR_STAND && types::get(vehicle).has(types::MobType::LIVING)
+}
+
 /// How far off the camera is behind a rider's back, and how softly it follows (0: as usual).
 fn seat_camera(vehicle: u16) -> (f32, f32) {
     match vehicle {
@@ -4038,6 +4044,16 @@ mod tests {
         }
         assert!(kinds > 120, "{kinds}");
         assert!(wrong.is_empty(), "{} differences:\n{}", wrong.len(), wrong.join("\n"));
+    }
+
+    #[test]
+    fn only_what_is_alive_has_hearts_for_its_rider() {
+        for seat in [ty::TEXT_DISPLAY, ty::ITEM_DISPLAY, ty::BLOCK_DISPLAY, ty::INTERACTION, ty::ARMOR_STAND, ty::OAK_BOAT, ty::MINECART] {
+            assert!(!has_hearts(seat), "{}", types::get(seat).name);
+        }
+        for mount in [ty::HORSE, ty::CAMEL, ty::PIG, ty::STRIDER, ty::HAPPY_GHAST, ty::NAUTILUS] {
+            assert!(has_hearts(mount), "{}", types::get(mount).name);
+        }
     }
 
     #[test]

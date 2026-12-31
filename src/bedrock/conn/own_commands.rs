@@ -1,7 +1,7 @@
 //! What the commands do that only Bedrock has (`game::sim::commands::bedrock_own`): its packets,
 //! laid out as Mojang's server (1.26.71) sends them.
 
-use super::super::packets::{ANIMATE_ENTITY, BedrockPut, CAMERA_AIM_ASSIST, CAMERA_INSTRUCTION, CAMERA_SHAKE, CONTROL_SCHEME_SET, LEVEL_EVENT_GENERIC, LOCK_JUMP, LOCK_WALK, ON_SCREEN_TEXTURE_ANIMATION, SET_HUD, UPDATE_CLIENT_INPUT_LOCKS};
+use super::super::packets::{ANIMATE_ENTITY, BedrockPut, CAMERA_AIM_ASSIST, CAMERA_INSTRUCTION, CAMERA_SHAKE, CONTROL_SCHEME_SET, LEVEL_EVENT_GENERIC, LOCK_JUMP, LOCK_WALK, ON_SCREEN_TEXTURE_ANIMATION, UPDATE_CLIENT_INPUT_LOCKS};
 use super::Conn;
 use crate::game::command_out::{CameraWord, ForBedrock, TitleKind};
 use crate::net::buf::Put;
@@ -146,11 +146,9 @@ impl Conn {
                 for p in parts {
                     self.hidden_hud = if *shown { self.hidden_hud & !(1 << p) } else { self.hidden_hud | 1 << p };
                 }
-                self.send(SET_HUD, |b| {
-                    b.uvar(parts.len() as u32);
-                    parts.iter().for_each(|p| b.zz32(*p as i32));
-                    b.zz32(*shown as i32);
-                });
+                // (What is put back but stays hidden for another reason: a seat's hearts.)
+                let off = if *shown { self.hud_off() } else { 0 };
+                self.put_hud(parts.iter().map(|p| *p as u32).filter(|p| off & (1 << p) == 0), *shown);
             }
             ForBedrock::Locks(bits) => {
                 self.locks = *bits;

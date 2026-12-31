@@ -12,6 +12,8 @@ use crate::net::buf::Put;
 const FREE: i32 = 3;
 /// Everything `/hud` can hide: from the paper doll and the hotbar to the name of the held item.
 const HUD: u32 = 13;
+/// The hearts of what the player rides (`horse_health`).
+const MOUNT_HEARTS: u32 = 10;
 
 /// A time in seconds.
 fn seconds(ticks: u32) -> f32 {
@@ -92,13 +94,37 @@ impl Conn {
 
     /// (What `/hud` hid stays so after a scene.)
     fn hud(&mut self, shown: bool) {
-        let hidden = if shown { self.hidden_hud } else { 0 };
-        let parts = (0..HUD).filter(|e| hidden & (1 << e) == 0);
+        let hidden = if shown { self.hud_off() } else { 0 };
+        self.put_hud((0..HUD).filter(|e| hidden & (1 << e) == 0), shown);
+    }
+
+    /// What of the screen stays hidden outside a scene, a bit for each part: what `/hud` hid, and
+    /// the hearts of a seat.
+    pub(super) fn hud_off(&self) -> u32 {
+        self.hidden_hud | (self.on_seat as u32) << MOUNT_HEARTS
+    }
+
+    pub(super) fn put_hud(&mut self, parts: impl Iterator<Item = u32> + Clone, shown: bool) {
+        if parts.clone().next().is_none() {
+            return;
+        }
         self.send(SET_HUD, |b| {
             b.uvar(parts.clone().count() as u32);
             parts.for_each(|e| b.zz32(e as i32));
             b.zz32(shown as i32); // 0 hides, 1 puts it back
         });
+    }
+
+    /// The player sits down on something that isn't alive, or no longer does. A display is an
+    /// armor stand or a fox to the client (`display::bedrock_type`), which would show its hearts
+    /// over the food as those of a mount.
+    pub(super) fn seat_hearts(&mut self, on_seat: bool) {
+        let before = self.hud_off();
+        self.on_seat = on_seat;
+        // (In a scene nothing shows, and its end knows what stays hidden.)
+        if self.hud_off() != before && !self.in_scene {
+            self.put_hud(std::iter::once(MOUNT_HEARTS), !on_seat);
+        }
     }
 
     pub(super) fn fade(&mut self, f: &Fade) {
