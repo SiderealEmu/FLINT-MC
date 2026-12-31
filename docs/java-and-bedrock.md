@@ -103,7 +103,7 @@ Apart from combat rules, world simulation follows **Java Edition mechanics** int
 Tracked in [TODO.md](TODO.md):
 - Accurate weapon damage tooltips on Bedrock under Java rules
 - Missing Java-exclusive particles on Bedrock
-- Enabling experimental `display_entity`, `hull_entity`, and `client_cache` after real-device testing
+- Enabling experimental `display_entity` and `client_cache` after real-device testing
 - Bedrock-only `/dialogue` and `/camera ... play_spline` commands
 - Evaluating Bedrock's `server_authoritative_sound` flag and default-on Bedrock anti-cheat on real hardware
 

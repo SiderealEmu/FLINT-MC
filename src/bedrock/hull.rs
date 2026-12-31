@@ -2,9 +2,8 @@
 //! what plugins add. A block of a structure is a creature to these clients (`held`), with six
 //! animations to work out on each frame, and a ship has hundreds: two in a sea battle made an
 //! Xbox lag. Here a plate of the same block (`decor::plates`), up to six by six, is one entity
-//! of Flint's own that is itself what is seen, with a single short script.
-//!
-//! Only with `hull_entity = true` under `[bedrock]` until somebody has seen it on a real client.
+//! of Flint's own that is itself what is seen, with a single short script. So is a plate of slabs, and
+//! a row of stairs, fences or chains.
 //!
 //! The entity stands in the middle of its plate. Which form it has, which block it is made of and
 //! which way that lies are properties of the entity; how it is turned are the same three numbers
@@ -13,16 +12,16 @@
 //! heads east and rolls would have no one way to write her turn.
 //!
 //! Only plain cubes with one picture round their sides and one at both ends can be drawn so
-//! (`src/assets/hull_cubes.txt` lists the game's own, by `tools/gen_hull_cubes.py`). The pictures are
-//! those the client has for its blocks. Nobody can stand on such an entity or hit it: for that,
+//! (`src/assets/hull_cubes.txt` lists the game's own, by `tools/gen_hull_cubes.py`), and what the game
+//! makes of these. The pictures are those the client has for its blocks (but for the chain's). Nobody can stand on such an entity or hit it: for that,
 //! each block near the player still has a fox, unseen and with nothing in its mouth
 //! (`mobs::under`).
 
 use super::display::{M3, from_quat, mul, rot_x, rot_y};
-use super::held::{FINE, FOLLOW, LED, add, angles, apply, close, num, transpose};
+use super::held::{FINE, FOLLOW, LED, add, angles, apply, close, num, rot_z, transpose};
 use crate::data::behavior;
 use crate::data::blocks::registry;
-use crate::game::mob::decor::plates::MOST;
+use crate::game::mob::decor::plates::{Along, MOST};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
 use crate::plugin::content::{self, Block};
@@ -36,11 +35,13 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 pub const ACTOR: &str = "flint:hull";
 pub const RID: i32 = super::hand::LOOK_RID - 1;
 
-/// Its properties, sorted by name as the client has them: which way the block lies (`Cube::axis`),
+/// Its properties, sorted by name as the client has them: which way the block lies (`Cube::lie`),
 /// which one it is (`Looks::all`) and the plate's form (`FORMS`).
 const PROPERTIES: [&str; 3] = ["flint:axis", "flint:look", "flint:shape"];
 /// The most different blocks there are. (Each has its pictures in the entity's list.)
 const MOST_LOOKS: usize = 512;
+/// A chain's picture. Bedrock has no picture of the same layout as Java's, so this is one of Flint's own.
+const CHAIN: &str = "textures/flint/hull_chain";
 
 /// The paths of a block's pictures, on its sides and at its ends.
 type Pictures = [String; 2];
@@ -73,7 +74,15 @@ impl Looks {
             let path = |picture: &str| Some(format!("textures/{}", crate::plugin::repaint::same_on_bedrock(&format!("block/{picture}"))?));
             Some((name, number([path(side)?, path(words.next().unwrap_or(side))?])?))
         });
-        let game = game.collect();
+        let mut game: HashMap<&'static str, u16> = game.collect();
+        for name in registry().blocks.iter().map(|b| b.name) {
+            let look = match Kind::named(name) {
+                Kind::Full => None,
+                Kind::Chain => number([CHAIN, CHAIN].map(String::from)),
+                _ => cut_from(name).and_then(|from| game.get(from).copied()),
+            };
+            game.extend(look.map(|look| (name, look)));
+        }
         let ways = blocks.iter().flat_map(|b| (0..b.drawn.len()).map(move |way| (b, way)));
         let own = ways.filter_map(|(b, way)| Some(((b.id.clone(), way), number(b.plain_cube(way)?)?))).collect();
         Looks { all, game, own }
@@ -85,43 +94,160 @@ fn looks() -> &'static Looks {
     T.get_or_init(|| Looks::of(content::get().map_or(&[], |c| &c.blocks)))
 }
 
-/// A block that plates can be made of.
+/// What a block is that can be drawn together with others.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Full,
+    Slab,
+    Stairs,
+    Fence,
+    Chain,
+}
+
+impl Kind {
+    fn named(name: &str) -> Kind {
+        match name {
+            _ if name.ends_with("_slab") => Kind::Slab,
+            _ if name.ends_with("_stairs") => Kind::Stairs,
+            // (This one has a picture of its own.)
+            _ if name.ends_with("_fence") && name != "bamboo_fence" => Kind::Fence,
+            "iron_chain" => Kind::Chain,
+            _ => Kind::Full,
+        }
+    }
+}
+
+/// The block whose pictures a slab, stairs or a fence has.
+fn cut_from(name: &str) -> Option<&'static str> {
+    // (Its sides are not those of the block.)
+    let (stem, _) = name.rsplit_once('_').filter(|_| name != "smooth_stone_slab")?;
+    ["", "s", "_planks", "_block"].iter().find_map(|end| registry().block(&format!("{stem}{end}"))).map(|b| b.name)
+}
+
+/// A block that can be drawn together with others.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Cube {
     look: u16,
-    /// Along which axis it lies: 0 for y (up), 1 for x, 2 for z.
-    axis: u8,
+    /// How it is turned (`lies`).
+    lie: u8,
+    kind: Kind,
 }
 
 /// How a block is drawn as a part of a plate, if it can be.
 pub fn cube(state: u16) -> Option<Cube> {
     let (reg, looks) = (registry(), looks());
     let block = reg.block_of(state);
-    let look = if reg.is_custom(state) {
-        let own = content::get()?.block(block.name)?;
-        *looks.own.get(&(own.id.clone(), own.way_drawn((state - block.base) as usize)))?
-    } else {
-        *looks.game.get(block.name)?
-    };
-    let axis = match reg.prop(state, "axis") {
+    let prop = |name: &str| reg.prop(state, name);
+    let axis = match prop("axis") {
         Some("x") => 1,
         Some("z") => 2,
         _ => 0,
     };
-    Some(Cube { look, axis })
+    if reg.is_custom(state) {
+        let own = content::get()?.block(block.name)?;
+        let look = *looks.own.get(&(own.id.clone(), own.way_drawn((state - block.base) as usize)))?;
+        return Some(Cube { look, lie: axis, kind: Kind::Full });
+    }
+    let (look, mut kind) = (*looks.game.get(block.name)?, Kind::named(block.name));
+    let lie = match kind {
+        Kind::Slab => match prop("type")? {
+            "top" => OVER,
+            kept => {
+                if kept == "double" {
+                    kind = Kind::Full;
+                }
+                0
+            }
+        },
+        // (Corners are drawn by themselves.)
+        Kind::Stairs if prop("shape") != Some("straight") => return None,
+        Kind::Stairs => {
+            let round = ["north", "east", "south", "west"].iter().position(|f| prop("facing") == Some(f))? as u8;
+            match (prop("half"), round) {
+                (Some("top"), _) => OVER + round,
+                (_, 0) => 0,
+                _ => ROUND + round,
+            }
+        }
+        _ => axis,
+    };
+    Some(Cube { look, lie, kind })
 }
 
-/// How far each form goes along x, y and z: one of the three is 1.
-fn forms() -> impl Iterator<Item = [u8; 3]> {
+/// The sides a fence is joined to something on, as bits: 1 west, 2 east, 4 north, 8 south.
+pub fn links(state: u16) -> u8 {
+    let on = |name: &str| (registry().prop(state, name) == Some("true")) as u8;
+    on("west") | on("east") << 1 | on("north") << 2 | on("south") << 3
+}
+
+/// Which others a block can be drawn together with: those of the same first number, along these axes.
+pub fn alike(state: u16) -> Option<(u16, Along)> {
+    let (cube, reg) = (cube(state)?, registry());
+    let state = reg.with_prop(state, "waterlogged", "false");
+    Some(match cube.kind {
+        Kind::Full => (state, Along::Any),
+        Kind::Slab => (state, Along::Level),
+        Kind::Chain => (state, Along::Line([1, 0, 2][cube.lie as usize])),
+        Kind::Stairs => (state, Along::Line(if apply(&lies(cube.lie), [1.0, 0.0, 0.0])[0].abs() > 0.5 { 0 } else { 2 })),
+        // One that is joined to nothing is a post, which goes on up and down.
+        Kind::Fence => {
+            let plain = ["north", "east", "south", "west"].iter().fold(state, |s, side| reg.with_prop(s, side, "false"));
+            if links(state) == 0 { (plain, Along::Line(1)) } else { (reg.with_prop(plain, "east", "true"), Along::Row) }
+        }
+    })
+}
+
+/// What a plate looks like, before it is turned: `lies` turns it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    /// Cubes: how far it goes along x, y and z. One of the three is 1.
+    Plate([u8; 3]),
+    /// Slabs, so far along x and z.
+    Slabs([u8; 2]),
+    /// So many stairs along x, which go up to the north.
+    Stairs(u8),
+    /// So many fences along x, and whether they are joined to something at the lower and at the higher end.
+    Fences(u8, bool, bool),
+    /// Fences on top of each other, joined to nothing.
+    Posts(u8),
+    /// So many chains along y.
+    Chains(u8),
+}
+
+fn forms() -> impl Iterator<Item = Form> {
     let all = || 1..=MOST as u8;
-    all().flat_map(move |x| all().flat_map(move |y| all().map(move |z| [x, y, z]))).filter(|f| f.contains(&1))
+    let plates = all().flat_map(move |x| all().flat_map(move |y| all().map(move |z| [x, y, z]))).filter(|f| f.contains(&1));
+    let slabs = all().flat_map(move |x| all().map(move |z| Form::Slabs([x, z])));
+    let fences = all().flat_map(|n| (0..4).map(move |ends| Form::Fences(n, ends & 1 != 0, ends & 2 != 0)));
+    plates.map(Form::Plate).chain(slabs).chain(all().map(Form::Stairs)).chain(fences).chain(all().map(Form::Posts)).chain(all().map(Form::Chains))
 }
 
-/// How a block that lies along an axis is turned from one that stands.
-fn lies(axis: u8) -> M3 {
-    match axis {
+impl Form {
+    /// How many blocks it goes along each axis.
+    fn size(self) -> [u8; 3] {
+        match self {
+            Form::Plate(size) => size,
+            Form::Slabs([x, z]) => [x, 1, z],
+            Form::Stairs(n) | Form::Fences(n, ..) => [n, 1, 1],
+            Form::Posts(n) | Form::Chains(n) => [1, n, 1],
+        }
+    }
+}
+
+/// `Cube::lie` of what is turned to the east (so far on for each quarter), and of what is upside down.
+const ROUND: u8 = 2;
+const OVER: u8 = 6;
+const LIES: u8 = 10;
+
+/// How a block that lies one way is turned from one that stands and faces north: 1 and 2 lie along x and z, 3 to 5
+/// face east, south and west, and from 6 on they are upside down and face all four.
+fn lies(lie: u8) -> M3 {
+    let round = |n: u8| rot_y([0.0, -90.0, 180.0, 90.0][n as usize % 4]);
+    match lie {
         1 => mul(&rot_y(-90.0), &rot_x(-90.0)),
         2 => rot_x(-90.0),
+        OVER.. => mul(&round(lie - OVER), &rot_z(180.0)),
+        3.. => round(lie - ROUND),
         _ => rot_x(0.0),
     }
 }
@@ -144,18 +270,33 @@ pub struct Told {
 
 impl Told {
     /// A plate of this block that goes `size` along the structure's axes. The middle of the
-    /// bottom of its lowest corner's block is at `pos`, and the structure is turned by `turn`.
-    pub fn new(state: u16, size: [u8; 3], pos: [f64; 3], turn: [f32; 4], last: Option<&Told>) -> Option<Told> {
-        let (cube, turn) = (cube(state)?, from_quat(turn));
+    /// bottom of its lowest corner's block is at `pos`, and the structure is turned by `turn`. `ends`: what a row
+    /// of fences is joined to beyond its ends (as `links` has it).
+    pub fn new(state: u16, size: [u8; 3], ends: u8, pos: [f64; 3], turn: [f32; 4], last: Option<&Told>) -> Option<Told> {
+        let (mut cube, turn) = (cube(state)?, from_quat(turn));
         let middle = size.map(|n| (n as f64 - 1.0) / 2.0);
         let at = add(add(pos, [0.0, 0.5, 0.0]), apply(&turn, middle));
         // (As the block has it, which lies in the structure.)
-        let own = apply(&transpose(&lies(cube.axis)), size.map(f64::from)).map(|v| v.abs().round() as u8);
-        let shape = forms().position(|f| f == own)? as i32;
+        let along_z = size[2] > 1 || size[0] == 1 && ends & 3 == 0;
+        if cube.kind == Kind::Fence && along_z {
+            // (Its x is then the structure's z.)
+            cube.lie = ROUND + 1;
+        }
+        let own = apply(&transpose(&lies(cube.lie)), size.map(f64::from)).map(|v| v.abs().round() as u8);
+        let form = match cube.kind {
+            Kind::Full => Form::Plate(own),
+            Kind::Slab => Form::Slabs([own[0], own[2]]),
+            Kind::Stairs => Form::Stairs(own[0]),
+            Kind::Chain => Form::Chains(own[1]),
+            Kind::Fence if ends == 0 && size[0] == 1 && size[2] == 1 => Form::Posts(own[1]),
+            Kind::Fence if along_z => Form::Fences(own[0], ends & 4 != 0, ends & 8 != 0),
+            Kind::Fence => Form::Fences(own[0], ends & 1 != 0, ends & 2 != 0),
+        };
+        let shape = forms().position(|f| f == form)? as i32;
         let body = mul(&transpose(&outer()), &mul(&turn, &outer()));
         let angles = angles(&body, last.map(|l| l.angles));
         let numbers = angles.map(|v| ((v * FINE).round() as i32).rem_euclid((360.0 * FINE) as i32));
-        let mut told = Told { properties: [cube.axis as i32, cube.look as i32, shape], angles, numbers, at };
+        let mut told = Told { properties: [cube.lie as i32, cube.look as i32, shape], angles, numbers, at };
         if let Some(last) = last.filter(|l| close(l.numbers, told.numbers)) {
             // (Small differences must not add up.)
             (told.angles, told.numbers) = (last.angles, last.numbers);
@@ -188,7 +329,7 @@ impl Told {
 
 /// The body of SyncActorProperty: the properties' definitions.
 pub fn property_definitions() -> Compound {
-    let most = [2, looks().all.len().max(2) as i32 - 1, forms().count() as i32 - 1];
+    let most = [LIES as i32 - 1, looks().all.len().max(2) as i32 - 1, forms().count() as i32 - 1];
     let props = PROPERTIES.into_iter().zip(most).map(|(name, most)| {
         let mut c = Compound::new();
         c.insert("name", Tag::String(name.into()));
@@ -208,29 +349,91 @@ pub fn property_definitions() -> Compound {
 const BONES: [&str; 3] = ["flint_lie", "flint_turn", "flint_stand"];
 const PARTS: [&str; 2] = ["flint_sides", "flint_ends"];
 
-/// The boxes of one form: a block each, with the faces that show, sides or ends.
-fn cubes([x, y, z]: [u8; 3], ends: bool) -> Vec<Json> {
-    let size = [x, y, z].map(f64::from);
-    let faces: &[(Face, usize, bool)] = if ends {
-        &[(Face::Up, 1, true), (Face::Down, 1, false)]
-    } else {
-        &[(Face::East, 0, true), (Face::West, 0, false), (Face::South, 2, true), (Face::North, 2, false)]
-    };
-    let mut out = Vec::new();
-    for at in (0..x).flat_map(|i| (0..y).flat_map(move |j| (0..z).map(move |k| [i, j, k]))) {
-        let shows = |(_, axis, high): &&(Face, usize, bool)| at[*axis] == if *high { size[*axis] as u8 - 1 } else { 0 };
-        let uv: serde_json::Map<String, Json> = faces.iter().filter(shows).map(|(f, ..)| (f.bedrock().to_string(), json!({ "uv": [0, 0], "uv_size": [16, 16] }))).collect();
-        if uv.is_empty() {
-            continue;
+/// A box of a form, from its block's corner in pixels, and the sides it has at the ends of the form only.
+struct Part {
+    from: [f64; 3],
+    to: [f64; 3],
+    /// Along each axis: the lower and the higher face, if they are there: always (`Some(false)`) or only where the
+    /// form ends that way (`Some(true)`).
+    faces: [[Option<bool>; 2]; 3],
+}
+
+const ALWAYS: [Option<bool>; 2] = [Some(false); 2];
+const AT_ENDS: [Option<bool>; 2] = [Some(true); 2];
+
+/// What the `n`th block of a form of so many is made of. (Of a row of fences, the bars go from post to post.)
+fn parts(form: Form, n: u8) -> Vec<Part> {
+    let part = |from: [f64; 3], to: [f64; 3], faces| Part { from, to, faces };
+    match form {
+        Form::Plate(_) => vec![part([0.0; 3], [16.0; 3], [AT_ENDS; 3])],
+        Form::Slabs(_) => vec![part([0.0; 3], [16.0, 8.0, 16.0], [AT_ENDS, ALWAYS, AT_ENDS])],
+        Form::Stairs(_) => vec![
+            part([0.0; 3], [16.0, 8.0, 16.0], [AT_ENDS, ALWAYS, ALWAYS]),
+            part([0.0, 8.0, 0.0], [16.0, 16.0, 8.0], [AT_ENDS, [None, Some(false)], ALWAYS]),
+        ],
+        Form::Posts(_) => vec![part([6.0, 0.0, 6.0], [10.0, 16.0, 10.0], [ALWAYS, AT_ENDS, ALWAYS])],
+        Form::Fences(all, low, high) => {
+            let mut out = vec![part([6.0, 0.0, 6.0], [10.0, 16.0, 10.0], [ALWAYS; 3])];
+            let mut bars = |from: f64| {
+                for y in [6.0, 12.0] {
+                    out.push(part([from, y, 7.0], [from + 12.0, y + 3.0, 9.0], [[None; 2], ALWAYS, ALWAYS]));
+                }
+            };
+            if n == 0 && low {
+                bars(-6.0);
+            }
+            if n + 1 < all || high {
+                bars(10.0);
+            }
+            out
         }
-        // From the middle, in pixels; the last axis is the other way round.
-        let low: [f64; 3] = std::array::from_fn(|i| (at[i] as f64 - size[i] / 2.0) * 16.0);
-        out.push(json!({ "origin": [low[0], low[1], -low[2] - 16.0], "size": [16, 16, 16], "uv": uv }));
+        // (`cubes` has these.)
+        Form::Chains(_) => Vec::new(),
+    }
+}
+
+/// The boxes of one form, with the faces that show: sides or ends.
+fn cubes(form: Form, ends: bool) -> Vec<Json> {
+    let [x, y, z] = form.size();
+    let size = [x, y, z].map(f64::from);
+    let mut out = Vec::new();
+    if let Form::Chains(n) = form {
+        // Two strips of its picture that cross.
+        for (at, turn) in (0..if ends { 0 } else { n }).flat_map(|at| [(at, 45), (at, -45)]) {
+            let uv = json!({ "uv": [if turn > 0 { 0 } else { 3 }, 0], "uv_size": [3, 16] });
+            let low = (at as f64 - size[1] / 2.0) * 16.0;
+            out.push(json!({ "origin": [-1.5, low, 0.0], "size": [3, 16, 0], "pivot": [0, 0, 0], "rotation": [0, turn, 0], "uv": { "north": uv, "south": uv } }));
+        }
+        return out;
+    }
+    let faces: &[(Face, usize, usize)] =
+        if ends { &[(Face::Up, 1, 1), (Face::Down, 1, 0)] } else { &[(Face::East, 0, 1), (Face::West, 0, 0), (Face::South, 2, 1), (Face::North, 2, 0)] };
+    for at in (0..x).flat_map(|i| (0..y).flat_map(move |j| (0..z).map(move |k| [i, j, k]))) {
+        for part in parts(form, at[0].max(at[1])) {
+            let shows = |(_, axis, high): &&(Face, usize, usize)| {
+                let end = [0, size[*axis] as u8 - 1][*high];
+                part.faces[*axis][*high].is_some_and(|only| !only || at[*axis] == end)
+            };
+            let long: [f64; 3] = std::array::from_fn(|i| part.to[i] - part.from[i]);
+            let uv = |axis: usize| {
+                // The piece of the picture that is there on a whole block. (Bars begin beyond it.)
+                let (u, v) = [(2, 1), (0, 2), (0, 1)][axis];
+                let top = if v == 1 { 16.0 - part.to[1] } else { part.from[v] };
+                json!({ "uv": [part.from[u].clamp(0.0, 16.0 - long[u]), top], "uv_size": [long[u], long[v]] })
+            };
+            let uv: serde_json::Map<String, Json> = faces.iter().filter(shows).map(|(f, axis, _)| (f.bedrock().to_string(), uv(*axis))).collect();
+            if uv.is_empty() {
+                continue;
+            }
+            // From the middle, in pixels; the last axis is the other way round.
+            let low: [f64; 3] = std::array::from_fn(|i| (at[i] as f64 - size[i] / 2.0) * 16.0 + part.from[i]);
+            out.push(json!({ "origin": [low[0], low[1], -low[2] - long[2]], "size": long, "uv": uv }));
+        }
     }
     out
 }
 
-fn geometry(n: usize, form: [u8; 3]) -> Json {
+fn geometry(n: usize, form: Form) -> Json {
     let bone = |name: &str, parent: Option<&str>| {
         let mut b = json!({ "name": name, "pivot": [0, 0, 0] });
         if let Some(parent) = parent {
@@ -260,7 +463,7 @@ fn geometry(n: usize, form: [u8; 3]) -> Json {
 
 /// What the client works out before it draws a plate: the angles go after the numbers.
 fn each_frame() -> String {
-    let mut s = format!("v.k=v.seen==1?math.clamp(q.delta_time*{},0.05,1):1;v.seen=1;", num(FOLLOW));
+    let mut s = format!("v.lie=q.property('flint:axis');v.k=v.seen==1?math.clamp(q.delta_time*{},0.05,1):1;v.seen=1;", num(FOLLOW));
     for ((_, query, _), axis) in LED.into_iter().zip(["x", "y", "z"]) {
         s.push_str(&format!("v.{axis}=math.lerprotate(v.{axis},{query}/{},v.k);", num(FINE)));
     }
@@ -269,8 +472,9 @@ fn each_frame() -> String {
 
 fn animation() -> Json {
     let stand = [0, 1, 2].map(|i| {
-        let [y, x, z] = [0, 1, 2].map(|axis| num(angles(&mul(&transpose(&outer()), &lies(axis)), None)[i]));
-        json!(format!("q.property('flint:axis')==0?{y}:(q.property('flint:axis')==1?{x}:{z})"))
+        let way = |lie: u8| num(angles(&mul(&transpose(&outer()), &lies(lie)), None)[i]);
+        // (The most common are asked for first.)
+        json!((0..LIES - 1).rev().fold(way(LIES - 1), |rest, lie| format!("v.lie=={lie}?{}:({rest})", way(lie))))
     });
     json!({
         "format_version": "1.8.0",
@@ -288,7 +492,7 @@ fn animation() -> Json {
 
 static OFFERED: AtomicBool = AtomicBool::new(false);
 
-/// Whether the owner wants it (`hull_entity`); said once, before the packs are made.
+/// Whether the owner wants it (`whole_hulls`); said once, before the packs are made.
 pub fn configure(wanted: bool) {
     OFFERED.store(wanted, Relaxed);
 }
@@ -306,7 +510,7 @@ pub fn files(blocks: &[Block]) -> Vec<(String, Vec<u8>)> {
 fn made(looks: &Looks) -> Vec<(String, Vec<u8>)> {
     let text = |v: Json| serde_json::to_vec(&v).unwrap_or_default();
     let named = |what: &str, n: usize| if n == 0 { "default".to_string() } else { format!("{what}{n}") };
-    let forms: Vec<[u8; 3]> = forms().collect();
+    let forms: Vec<Form> = forms().collect();
     // Each picture once.
     let mut pictures: Vec<&str> = looks.all.iter().flatten().map(String::as_str).collect();
     (pictures.sort_unstable(), pictures.dedup());
@@ -332,7 +536,7 @@ fn made(looks: &Looks) -> Vec<(String, Vec<u8>)> {
             "geometry": (0..forms.len()).map(|n| (named("s", n), json!(format!("geometry.flint.hull_{n}")))).collect::<serde_json::Map<_, _>>(),
             "animations": { "pose": "animation.flint.hull" },
             "scripts": {
-                "initialize": ["v.seen=0;v.x=0;v.y=0;v.z=0;"],
+                "initialize": ["v.lie=0;v.seen=0;v.x=0;v.y=0;v.z=0;"],
                 "pre_animation": [each_frame()],
                 "animate": ["pose"],
             },
@@ -349,6 +553,7 @@ fn made(looks: &Looks) -> Vec<(String, Vec<u8>)> {
         ("animations/flint_hull.animation.json".into(), text(animation())),
         ("render_controllers/flint_hull.json".into(), text(controllers)),
         ("entity/flint_hull.entity.json".into(), text(entity)),
+        (format!("{CHAIN}.png"), include_bytes!("../assets/hull_chain.png").to_vec()),
     ]
 }
 
@@ -434,11 +639,11 @@ mod tests {
                     let q = [turn(1, yaw), turn(0, pitch), turn(2, roll)].map(|q| q.map(f64::from));
                     let q = crate::game::turn::then(crate::game::turn::then(q[2], q[1]), q[0]).map(|v| v as f32);
                     let (pos, m) = ([10.0, 64.0, -3.0], from_quat(q));
-                    let told = Told::new(set_str(log, "axis", axis), size, pos, q, None).unwrap();
+                    let told = Told::new(set_str(log, "axis", axis), size, 0, pos, q, None).unwrap();
                     let mut c = Client::new(&told);
                     c.frame(0.0);
                     // The form it is told to have goes as far as the plate does.
-                    let form = forms().nth(told.properties[2] as usize).unwrap().map(f64::from);
+                    let form = forms().nth(told.properties[2] as usize).unwrap().size().map(f64::from);
                     let far = add(told.at, c.point(form.map(|v| v / 2.0)));
                     let middle = add(add(pos, [0.0, 0.5, 0.0]), apply(&m, size.map(|n| (n as f64 - 1.0) / 2.0)));
                     near(told.at, middle, 1e-3);
@@ -457,7 +662,7 @@ mod tests {
     fn it_turns_the_short_way() {
         let of = |yaw: f32, roll: f32, last: Option<&Told>| {
             let q = crate::game::turn::then(turn(2, roll).map(f64::from), turn(1, yaw).map(f64::from)).map(|v| v as f32);
-            Told::new(block("stone"), [3, 1, 3], [0.0; 3], q, last).unwrap()
+            Told::new(block("stone"), [3, 1, 3], 0, [0.0; 3], q, last).unwrap()
         };
         let mut told = of(85.0, 2.0, None);
         let mut c = Client::new(&told);
@@ -486,11 +691,20 @@ mod tests {
         let it = &entity["minecraft:client_entity"]["description"];
         let shapes = file("models/entity/flint_hull.geo.json");
         let shapes = shapes["minecraft:geometry"].as_array().unwrap();
-        assert_eq!((shapes.len(), it["geometry"].as_object().unwrap().len()), (91, 91));
+        assert_eq!((shapes.len(), it["geometry"].as_object().unwrap().len()), (forms().count(), forms().count()));
         for (n, form) in forms().enumerate() {
-            let [x, y, z] = form.map(u64::from);
+            let [x, y, z] = form.size().map(u64::from);
             let faces = |bone: usize| -> u64 { shapes[n]["bones"][3 + bone]["cubes"].as_array().unwrap().iter().map(|c| c["uv"].as_object().unwrap().len() as u64).sum() };
-            assert_eq!((faces(0), faces(1)), (2 * y * (x + z), 2 * x * z), "{form:?}");
+            let bars = |low, high| 2 * (x - 1 + low as u64 + high as u64);
+            let want = match form {
+                Form::Plate(_) => (2 * y * (x + z), 2 * x * z),
+                Form::Slabs(_) => (2 * (x + z), 2 * x * z),
+                Form::Stairs(_) => (4 + 4 * x, 3 * x),
+                Form::Fences(_, low, high) => (4 * x + 2 * bars(low, high), 2 * x + 2 * bars(low, high)),
+                Form::Posts(_) => (4 * y, 2),
+                Form::Chains(_) => (4 * y, 0),
+            };
+            assert_eq!((faces(0), faces(1)), want, "{form:?}");
         }
         let controllers = file("render_controllers/flint_hull.json");
         let textures = it["textures"].as_object().unwrap();
@@ -505,8 +719,65 @@ mod tests {
         let pictures = |name: &str| looks().all[cube(block(name)).unwrap().look as usize].clone();
         assert_eq!(pictures("oak_log"), ["textures/blocks/log_oak", "textures/blocks/log_oak_top"]);
         assert_eq!(pictures("white_wool"), ["textures/blocks/wool_colored_white", "textures/blocks/wool_colored_white"]);
-        for other in ["glass", "oak_stairs", "chest", "oak_leaves", "furnace", "water"] {
+        assert_eq!(pictures("spruce_slab"), pictures("spruce_planks"));
+        assert_eq!(pictures("nether_brick_fence"), pictures("nether_bricks"));
+        assert_eq!(pictures("cobblestone_stairs"), pictures("cobblestone"));
+        assert_eq!(cube(set_str(block("oak_slab"), "type", "double")), cube(block("oak_planks")));
+        for other in ["glass", "sandstone_stairs", "smooth_stone_slab", "bamboo_fence", "oak_fence_gate", "oak_door", "chest", "oak_leaves", "furnace", "water"] {
             assert!(cube(block(other)).is_none(), "{other}");
         }
+    }
+
+    /// Slabs, stairs, fences and chains are drawn as they stand, each in its place: whether there is something at a
+    /// point of the structure (in blocks, from the middle of its block at 0, 0, 0).
+    #[test]
+    fn rows_are_drawn_as_their_blocks_stand() {
+        let shapes = file("models/entity/flint_hull.geo.json");
+        let there = |state: u16, size: [u8; 3], ends: u8, points: &[([f64; 3], bool)]| {
+            let told = Told::new(state, size, ends, [0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], None).unwrap();
+            let mut c = Client::new(&told);
+            c.frame(0.0);
+            let bones = &shapes["minecraft:geometry"][told.properties[2] as usize]["bones"];
+            let boxes: Vec<[[f64; 3]; 2]> = (3..5)
+                .flat_map(|b| bones[b]["cubes"].as_array().unwrap())
+                .map(|b| {
+                    let v = |what: &str| [0, 1, 2].map(|i| b[what][i].as_f64().unwrap());
+                    let ([x, y, z], [a, b, c]) = (v("origin"), v("size"));
+                    [[x, y, -z - c], [x + a, y + b, -z]].map(|p| p.map(|v| v / 16.0))
+                })
+                .collect();
+            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| c.point(a));
+            for (p, want) in points {
+                // Back from where it is drawn to the form's own axes.
+                let off = add(*p, told.at.map(|v| -v));
+                let own = axes.map(|a| (0..3).map(|i| a[i] * off[i]).sum::<f64>());
+                let hit = boxes.iter().any(|[low, high]| (0..3).all(|i| (low[i] - 1e-3..=high[i] + 1e-3).contains(&own[i])));
+                assert_eq!(hit, *want, "{size:?} {ends} at {p:?}");
+            }
+        };
+        let with = |name: &str, props: &[(&str, &str)]| props.iter().fold(block(name), |s, (k, v)| set_str(s, k, v));
+        there(with("oak_slab", &[("type", "bottom")]), [3, 1, 2], 0, &[([2.0, -0.3, 1.0], true), ([2.0, 0.3, 1.0], false)]);
+        there(with("oak_slab", &[("type", "top")]), [3, 1, 2], 0, &[([2.0, 0.3, 1.0], true), ([0.0, -0.3, 0.0], false)]);
+        for (facing, [x, z], size) in [("north", [0.0, -0.3], [2, 1, 1]), ("east", [0.3, 0.0], [1, 1, 2]), ("south", [0.0, 0.3], [2, 1, 1]), ("west", [-0.3, 0.0], [1, 1, 2])] {
+            for (half, up) in [("bottom", 0.3), ("top", -0.3)] {
+                let last = [size[0] as f64 - 1.0, 0.0, size[2] as f64 - 1.0];
+                let points = [([x, up, z], true), ([-x, up, -z], false), ([-x, -up, -z], true), ([x, -up, z], true)];
+                there(with("oak_stairs", &[("facing", facing), ("half", half)]), size, 0, &points.map(|(p, hit)| (add(p, last), hit)));
+            }
+        }
+        let fence = |sides: &[&str]| with("oak_fence", &sides.iter().map(|s| (*s, "true")).collect::<Vec<_>>());
+        there(fence(&["east"]), [3, 1, 1], 2, &[([1.0, 0.4, 0.0], true), ([1.5, 0.35, 0.0], true), ([1.5, 0.1, 0.0], false), ([2.6, 0.35, 0.0], true), ([-0.4, 0.35, 0.0], false)]);
+        there(fence(&["south"]), [1, 1, 3], 4, &[([0.0, 0.35, -0.6], true), ([0.0, 0.35, 1.5], true), ([0.0, 0.35, 2.4], false), ([0.4, 0.35, 0.0], false)]);
+        there(fence(&["north"]), [1, 1, 1], 4, &[([0.0, 0.35, -0.6], true), ([0.0, 0.35, 0.4], false)]);
+        there(fence(&[]), [1, 4, 1], 0, &[([0.0, 3.4, 0.0], true), ([0.0, 0.0, 0.0], true), ([0.0, 1.5, 0.3], false)]);
+        there(with("iron_chain", &[("axis", "x")]), [4, 1, 1], 0, &[([3.4, 0.0, 0.0], true), ([-0.4, 0.0, 0.0], true), ([1.0, 0.4, 0.0], false)]);
+        // Which go together.
+        let same = |a: u16, b: u16| alike(a).unwrap() == alike(b).unwrap();
+        assert!(same(fence(&["east"]), fence(&["north", "west"])) && !same(fence(&[]), fence(&["east"])));
+        assert!(!same(with("oak_stairs", &[("facing", "north")]), with("oak_stairs", &[("facing", "south")])));
+        assert_eq!(alike(fence(&[])).unwrap().1, Along::Line(1));
+        assert_eq!(alike(with("oak_stairs", &[("facing", "east")])).unwrap().1, Along::Line(2));
+        assert_eq!(alike(with("iron_chain", &[("axis", "z")])).unwrap().1, Along::Line(2));
+        assert!(alike(with("oak_stairs", &[("shape", "inner_left")])).is_none());
     }
 }
