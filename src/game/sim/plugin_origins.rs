@@ -53,6 +53,10 @@ impl Sim {
 
     pub(super) fn plug_origin(&mut self) -> pl::Origin {
         let Behind { block, by } = self.plugins.behind;
+        if by.is_some_and(|id| !self.stands_here(id)) {
+            // (It may be in another area.)
+            self.whole_for_plugins();
+        }
         pl::Origin { block: block.map(|(dim, p)| api_pos(p, dim)), entity: by.and_then(|id| self.api_entity(id)) }
     }
 

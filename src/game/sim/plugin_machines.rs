@@ -20,6 +20,8 @@ pub(super) enum Met {
 const CRACKS_AGAIN: u64 = 100;
 /// Ticks after which cracks go when the plugin says no more about them.
 const CRACKS_LAST: u64 = 400;
+/// From how far away cracks are seen.
+const SEEN: f64 = 32.0;
 /// How fast a dig is taken to be until its second step: a step in this many ticks.
 const FIRST_STEP: f32 = 10.0;
 
@@ -308,7 +310,7 @@ impl Sim {
         c.sent = tick;
         let c = *c;
         let ticks = (1.0 / c.pace.max(1.0e-5)).min(65_535.0) as u16;
-        self.broadcast_near(c.pos.map(|v| v as f64), 32.0, Event::BreakProgress { by: c.by, x: c.pos[0], y: c.pos[1], z: c.pos[2], stage: c.stage, ticks });
+        self.broadcast_near(c.pos.map(|v| v as f64), SEEN, Event::BreakProgress { by: c.by, x: c.pos[0], y: c.pos[1], z: c.pos[2], stage: c.stage, ticks });
     }
 
     /// The machine stopped, or its block is gone: no more cracks.
@@ -323,16 +325,14 @@ impl Sim {
     /// One tick of the cracks plugins show: those of a block that changed or that nobody
     /// speaks of any more go, and the others are told again now and then.
     pub(super) fn machine_cracks_tick(&mut self) {
-        let back = self.dim();
+        let back = self.place();
         let open = self.open_levels();
         for c in self.plugins.cracks.clone() {
             if !open.contains(&c.dim) {
                 self.plugins.cracks.retain(|o| (o.dim, o.pos) != (c.dim, c.pos));
                 continue;
             }
-            if self.dim() != c.dim {
-                self.enter(c.dim);
-            }
+            self.enter_around(c.dim, c.pos, SEEN);
             if self.tick - c.called >= CRACKS_LAST || self.bs(c.pos) != c.state {
                 self.machine_cracks_gone(c.pos);
                 continue;
@@ -349,8 +349,8 @@ impl Sim {
                 self.send_cracks(i);
             }
         }
-        if self.dim() != back {
-            self.enter(back);
+        if self.place() != back {
+            self.go_back(back);
         }
     }
 }
