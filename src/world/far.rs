@@ -752,6 +752,8 @@ mod tests {
             assert!(i % 3 != 0 || w.bedrock_far_ready(p).is_none());
         }
         let t = Instant::now();
+        let leaves = |s: u16| crate::data::blocks::registry().block_of(s).name.ends_with("_leaves");
+        let mut trees = 0;
         for (i, &p) in list.iter().enumerate() {
             let f = loop {
                 match there(p) {
@@ -765,6 +767,9 @@ mod tests {
             let sent = f.java.read().clone();
             assert!(sent.is_some() || !calm(), "{p:?}");
             let c = f.chunk.glance();
+            // Leaves look for their tree in the first tick of a chunk, and this one never has any.
+            trees += (0..256).any(|i| (60..200).any(|y| leaves(c.at(i & 15, y, i >> 4)))) as usize;
+            assert!(c.fresh.is_none(), "{p:?}");
             let (out, plain_from) = w.for_java(&c);
             let e = JavaChunk::build(out.as_ref().unwrap_or(&c), w.compression_level, true, w.java_raw_below);
             if let Some(sent) = sent.filter(|_| calm()) {
@@ -781,6 +786,7 @@ mod tests {
                 assert!((sent.sub_chunk_count, sent.spliced.len, sent.spliced.adler) == (e.sub_chunk_count, e.spliced.len, e.spliced.adler) || !calm(), "{p:?}");
             }
         }
+        assert!(trees > 0, "nothing in them would tick");
         // Somebody else comes near some of them.
         let packed = || list.iter().filter(|p| there(**p).unwrap().java.read().is_some()).count();
         assert!(packed() == list.len() || !calm());
