@@ -57,6 +57,7 @@ pub mod safe_spawn;
 pub mod sites;
 mod slim;
 pub mod ticks;
+mod tinted;
 mod tight;
 mod veil;
 pub mod view;
