@@ -7,7 +7,6 @@ use super::scene::Ent;
 use super::{Action, Cx, Mob, MobType, Spawned, combat, own, slot};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
-use crate::nbt::Tag;
 use std::sync::Arc;
 
 static NAME_TAG: ItemRef = ItemRef::new("name_tag");
@@ -34,17 +33,6 @@ pub fn saddle(m: &mut Mob, cx: &mut Cx, item: &ItemStack, sound: &'static str) -
     let mut left = item.clone();
     left.shrink(1);
     Interact::Consume(left)
-}
-
-/// `Mob.interact` with what `Player.interactOn` does when the mob passes: `player` clicked
-/// `m` holding `item` in `hand`. The simulation calls the two halves itself, with the
-/// leads (`Entity.interact`) in between.
-pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemStack, at: [f32; 3]) -> Interact {
-    let r = important(m, cx, player, item);
-    if r != Interact::Pass {
-        return r;
-    }
-    mob_interact(m, cx, player, hand, item, at)
 }
 
 /// `checkAndHandleImportantInteractions`: name tags and spawn eggs come before anything

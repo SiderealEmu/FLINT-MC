@@ -1,5 +1,5 @@
 //! What players carry, counted and set as plugins ask for it (`count-items`, `room-for`,
-//! `set-inventory`), and one thing read out of the game's data (`read-data`).
+//! `set-inventory`), what is in containers (`set-container`), and one thing read out of the game's data (`read-data`).
 
 use super::commands::data::path_get;
 use super::plugins::{game_stack, slot_stack};
@@ -8,12 +8,13 @@ use crate::command::args::{NbtPath, PathNode, stored_path};
 use crate::command::reader::Reader;
 use crate::command::snbt;
 use crate::nbt::Tag;
-use crate::plugin::{self as pl, content, near, odd};
+use crate::plugin::{self as pl, content, near, odd, own_names};
 use serde_json::Value;
 
 /// Which stacks are what a plugin calls `item`. A plugin's item is told by what it is, and the id
 /// of a vanilla one never means it, though it is made of one.
 fn stacks_of(item: &str) -> Option<impl Fn(&ItemStack) -> bool + use<>> {
+    let item = &*own_names::item(item);
     let content = content::get();
     let custom = content.and_then(|c| c.item(item));
     let id = items::item_id(item.strip_prefix("minecraft:").unwrap_or(item)).filter(|&i| i != 0);
@@ -69,15 +70,40 @@ impl Sim {
         }
         let stacks = items.iter().map(|i| slot_stack(i.as_ref())).collect::<Result<Vec<_>, _>>()?;
         self.enter_player(id);
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         if p.view().gives_back() {
             // (With nothing else to carry they have room for all of it: nothing falls to the ground.)
             (0..ALL).for_each(|i| p.inv.set(i, ItemStack::EMPTY));
             self.close_screen(id, true);
         }
-        let p = self.players.get_mut(&id).ok_or("that player is not online")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         let nothing = std::iter::repeat(ItemStack::EMPTY);
         stacks.into_iter().chain(nothing).take(ALL).enumerate().for_each(|(i, s)| p.inv.set(i, s));
+        Ok(())
+    }
+
+    pub(super) fn plug_set_container(&mut self, pos: pl::BlockPos, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
+        let stacks = items.iter().map(|i| slot_stack(i.as_ref())).collect::<Result<Vec<_>, _>>()?;
+        let at = self.plug_container(pos)?;
+        let slots = self.containers.get(&at).map_or(0, |c| c.items.len());
+        if stacks.len() > slots {
+            return Err(format!("that block holds {slots} stacks, not {}", stacks.len()));
+        }
+        let nothing = std::iter::repeat(ItemStack::EMPTY);
+        let filled = stacks.into_iter().chain(nothing).take(slots).enumerate().try_for_each(|(i, stack)| self.fill_slot(at, i, stack));
+        self.send_block_changes();
+        filled
+    }
+
+    pub(super) fn plug_set_ender_chest(&mut self, id: i32, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
+        let stacks = items.iter().map(|i| slot_stack(i.as_ref())).collect::<Result<Vec<_>, _>>()?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
+        if stacks.len() > p.ender.len() {
+            return Err(format!("an ender chest has {} slots, not {}", p.ender.len(), stacks.len()));
+        }
+        let nothing = std::iter::repeat(ItemStack::EMPTY);
+        p.ender.iter_mut().zip(stacks.into_iter().chain(nothing)).for_each(|(slot, stack)| *slot = stack);
+        p.ender_version = p.ender_version.wrapping_add(1);
         Ok(())
     }
 }
@@ -214,5 +240,35 @@ mod tests {
         s.open_workstation(id, pl::Workstation::CraftingTable).unwrap();
         s.set_inventory(id, &full).unwrap();
         assert!(s.players[&id].menu.kind == MenuKind::Crafting);
+    }
+    #[test]
+    fn a_chest_is_filled_at_once() {
+        let mut s = sim("belongings_chest");
+        let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let at = |x: i32| pl::BlockPos { dimension: pl::Dimension::Overworld, x, y: -60, z: 3 };
+        let has = |all: Vec<Option<pl::ItemStack>>| all.into_iter().enumerate().filter_map(|(i, x)| Some((i, x?.id))).collect::<Vec<_>>();
+        Host::set_block(&mut *s, at(1), "chest").unwrap();
+        Host::set_block(&mut *s, at(2), "campfire").unwrap();
+        s.set_container_slot(at(1), 20, Some(&stack("dirt", 1))).unwrap();
+        s.set_container(at(1), &[Some(stack("stone", 3)), None, Some(stack("apple", 1))]).unwrap();
+        let filled = [(0, "minecraft:stone".to_string()), (2, "minecraft:apple".to_string())];
+        assert_eq!(has(s.container(at(1)).unwrap()), filled);
+
+        let why = s.set_container(at(1), &vec![Some(stack("stone", 1)); 28]).unwrap_err();
+        assert!(why.contains("27") && why.contains("28"), "{why}");
+        assert!(s.set_container(at(1), &[None, Some(stack("aple", 1))]).is_err());
+        assert!(s.set_container(at(3), &[]).is_err());
+        assert_eq!(has(s.container(at(1)).unwrap()), filled);
+        s.set_container(at(1), &[]).unwrap();
+        assert_eq!(has(s.container(at(1)).unwrap()), []);
+
+        s.set_container(at(2), &[Some(stack("beef", 1)), Some(stack("cod", 1))]).unwrap();
+        assert_eq!(has(s.container(at(2)).unwrap()).len(), 2);
+        assert!(s.set_container(at(2), &[Some(stack("stone", 1))]).unwrap_err().contains("cook"));
+
+        s.set_ender_slot(id, 5, Some(&stack("dirt", 1))).unwrap();
+        s.set_ender_chest(id, &[Some(stack("diamond", 2))]).unwrap();
+        assert_eq!(has(s.ender_chest(id)), [(0, "minecraft:diamond".to_string())]);
+        assert!(s.set_ender_chest(id, &vec![None; 28]).is_err() && s.set_ender_chest(9999, &[]).is_err());
     }
 }

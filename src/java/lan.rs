@@ -107,7 +107,7 @@ pub fn start(addr: SocketAddr, game: GameHandle) {
             if socks.is_empty() {
                 continue;
             }
-            let packet = announcement(&game.list_entry().motd, addr.port());
+            let packet = announcement(&crate::text::plainly_coded(&game.list_entry().motd), addr.port());
             socks.retain(|ip, s| match s.send_to(packet.as_bytes(), GROUP) {
                 Ok(_) => {
                     if !told {

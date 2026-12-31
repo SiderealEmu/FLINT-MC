@@ -3,7 +3,7 @@
 
 use super::content::{self, Tab};
 use super::recipes::full_id;
-use super::{CreativeTab, ItemInfo, ItemStack, Product, RecipeInfo, RecipePlace};
+use super::{CreativeTab, ItemFood, ItemInfo, ItemStack, Product, RecipeInfo, RecipePlace};
 use crate::data::items::{ITEMS, item_id};
 use crate::game::item::ItemStack as Stack;
 use crate::game::machine::brewing_recipe;
@@ -29,7 +29,7 @@ pub fn items() -> Vec<ItemInfo> {
     let unlisted = (1..ITEMS.len()).filter(|&i| tabs[i].is_none());
     let vanilla = order.iter().copied().chain(unlisted).map(|i| {
         let it = &ITEMS[i];
-        ItemInfo { id: format!("minecraft:{}", it.name), name: it.display.to_string(), max_stack: it.max_stack, tab: tabs[i] }
+        ItemInfo { id: format!("minecraft:{}", it.name), name: it.display.to_string(), max_stack: it.max_stack, tab: tabs[i], food: it.food.as_ref().map(food) }
     });
     let own = content::get().into_iter().flat_map(|c| {
         // Plugin by plugin, as the categories of the creative inventory have them.
@@ -37,8 +37,12 @@ pub fn items() -> Vec<ItemInfo> {
         categories.sort_by_key(|of| (of.display.to_lowercase(), &of.key));
         categories.into_iter().flat_map(move |of| of.items.iter().map(move |&i| (of.tab, &c.items[i])))
     });
-    let own = own.map(|(of, it)| ItemInfo { id: it.id.clone(), name: it.display.clone(), max_stack: it.max_stack, tab: Some(tab(of as u8)) });
+    let own = own.map(|(of, it)| ItemInfo { id: it.id.clone(), name: it.display.clone(), max_stack: it.max_stack, tab: Some(tab(of as u8)), food: it.uses.as_ref().and_then(|u| u.info.food.as_ref()).map(food) });
     vanilla.chain(own).collect()
+}
+
+fn food(f: &crate::data::items::Food) -> ItemFood {
+    ItemFood { nutrition: f.nutrition, saturation: f.saturation, always_edible: f.always }
 }
 
 /// A tab by Bedrock's number for it.
@@ -60,12 +64,12 @@ fn is(s: &Stack, id: &str) -> bool {
 }
 
 pub fn recipes_for(item: &str) -> Vec<RecipeInfo> {
-    let id = full_id(item);
+    let id = full_id(&super::own_names::item(item));
     pick(|_, makes| is(makes, &id))
 }
 
 pub fn recipes_using(item: &str) -> Vec<RecipeInfo> {
-    let id = full_id(item);
+    let id = full_id(&super::own_names::item(item));
     let own = content::get().and_then(|c| c.item(&id)).map(|_| id.as_str());
     let vanilla = id.strip_prefix("minecraft:").filter(|name| !name.contains(':')).and_then(item_id).filter(|&i| i != 0);
     if own.is_none() && vanilla.is_none() {

@@ -28,6 +28,7 @@ test the database and the store
   Alex runs /kept
   Alex sees "kept: it's'; DROP TABLE homes; -- 1.5 True 2"
   Alex sees "kept: other 2 False 0"
+  Alex sees "the same: True True -3"
   Alex sees "number: 7 5 number"
 
 test settings and words

@@ -428,6 +428,29 @@ impl Sections {
         self.forget((id, *e.listed(), e.uuid(), e.kind()));
     }
 
+    /// All of them do. (Who is out may come back, and finds its place kept.)
+    pub fn gives_all(&mut self) {
+        let place = |o: &(i32, Listed, Uuid, Option<u16>)| {
+            let cube = self.cubes.get(&o.1.section)?;
+            (0..2).find_map(|a| Some((o.1.section, a, *cube.0[a].iter().find(|e| e.id == o.0)?)))
+        };
+        let kept: Vec<(i64, usize, Entry)> = self.out.iter().filter_map(place).collect();
+        self.cubes.clear();
+        self.uuids.clear();
+        self.loose.clear();
+        for k in &mut self.kinds {
+            k.ids.clear();
+            k.gone = 0;
+        }
+        for (section, aside, e) in kept {
+            self.cubes.entry(section).or_default().0[aside].push(e);
+        }
+        for i in 0..self.out.len() {
+            let (id, _, uuid, kind) = self.out[i];
+            self.note(id, uuid, kind);
+        }
+    }
+
     /// One comes from there: among the others it stands where it came in time.
     pub fn takes<T: Lives>(&mut self, e: &mut T) {
         let l = *e.listed();

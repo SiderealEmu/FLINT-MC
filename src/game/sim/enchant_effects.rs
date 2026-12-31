@@ -30,6 +30,7 @@ fn frost_radius(level: u8) -> i32 {
 
 /// Kinds of damage after which vanilla runs `doPostAttackEffects`. (Thrown balls see to it
 /// themselves: only those that do damage.)
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 fn strikes(kind: DamageKind) -> bool {
     use crate::game::damage::kinds::*;
     matches!(kind, PlayerAttack | MaceSmash | Spear | MobAttack | MobAttackNoAggro | Sting | Arrow | Trident | MobProjectile | Spit | Fireball | WitherSkull | WindCharge)
@@ -42,6 +43,7 @@ fn thorny(m: &Mob) -> impl Iterator<Item = (usize, u8)> + '_ {
 
 /// The same for what flies and is no arrow or trident: nothing else happens between the hurt
 /// and what data packs' enchantments do about it. (Blows see to it themselves.)
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 fn thrown(kind: DamageKind) -> bool {
     use crate::game::damage::kinds::*;
     matches!(kind, MobProjectile | Spit | Fireball | UnattributedFireball | WitherSkull | WindCharge)
@@ -73,6 +75,19 @@ impl Sim {
         let gone = || self.players.get(&victim).map_or_else(|| self.mobs.list.get(&victim).is_none_or(|m| !m.alive()), |p| p.dead || p.health <= 0.0);
         if thrown(d.kind) && !(d.kind == DamageKind::WitherSkull && gone()) {
             self.post_attack(victim, d, None);
+        }
+    }
+
+    /// `Guardian.hurtServer` begins with this: its spines prick whoever strikes it, before it is
+    /// harmed itself (what functions run by that harm find).
+    pub(super) fn spines(&mut self, id: i32, blow: &mob::Damage) {
+        let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed && mob::kinds::guardian::pricks(m, blow.kind)) else { return };
+        let (Some(by), pos) = (blow.direct, m.pos) else { return };
+        if self.players.contains_key(&by) {
+            self.eng.damage_from = Some(super::shield::DamageFrom::at(pos, Some(id)));
+            self.hurt(by, 2.0, DamageKind::Thorns, Some(id), 0.0);
+        } else if self.mobs.list.get(&by).is_some_and(|m| m.t.has(mob::types::MobType::LIVING)) {
+            self.hurt_mob(by, 2.0, DamageKind::Thorns, Some(id));
         }
     }
 

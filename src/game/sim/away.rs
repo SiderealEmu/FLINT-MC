@@ -26,6 +26,7 @@ pub(super) struct Aways {
     /// The newest data of those who left or were written a moment ago.
     pub written: BTreeMap<Uuid, Written>,
     pub files: Files,
+    pub tops: super::plugin_tops::Tops,
 }
 
 pub(super) struct Away {
@@ -194,7 +195,11 @@ impl Sim {
 
     /// Once in a while: write what plugins changed, and let go of what nobody needs any more.
     pub(super) fn tick_aways(&mut self) {
-        if self.tick % 20 != 0 || (self.aways.open.is_empty() && self.aways.written.is_empty()) {
+        if self.tick % 20 != 0 {
+            return;
+        }
+        self.aways.tops.tidy(self.tick);
+        if self.aways.open.is_empty() && self.aways.written.is_empty() {
             return;
         }
         self.write_aways(false);

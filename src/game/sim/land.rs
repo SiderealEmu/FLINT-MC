@@ -320,14 +320,14 @@ impl Sim {
     /// that ticks around them (block entities one chunk further out than entities) with its
     /// neighbours, even where the client sees less far.
     pub(super) fn keep_land(&mut self) {
-        let (view, sim) = (self.s.view_distance, self.s.simulation_distance);
-        let runs = sim.min(view) + 2;
+        let runs = self.s.simulation_distance.min(self.view_in(&self.worlds.get(Dim::Overworld))) + 2;
         Dim::every().filter_map(|d| self.worlds.opened(d)).for_each(|w| w.goes_on_within(runs));
         let (players, land) = (&self.players, &mut self.land);
         land.views.retain(|id, _| players.contains_key(id));
         for p in players.all() {
             let Some(w) = self.worlds.opened(p.snap.dim) else { continue };
             let c = ChunkPos::of_block(block(p.snap.pos.x), block(p.snap.pos.z));
+            let view = w.far_options().map_or(self.s.view_distance, |o| o.real_distance);
             // What the player is shown (their own tuned view distance once their connection
             // has said it), what a Java client keeps out of view, and what runs around them.
             let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };

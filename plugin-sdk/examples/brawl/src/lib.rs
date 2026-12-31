@@ -44,7 +44,7 @@ impl Rules {
         }
     }
 
-    fn hold_for(self, p: &Player) -> Result<(), String> {
+    fn hold_for(self, p: &Player) -> Result<(), Error> {
         p.set_rest_after_hurt((self == Rules::Combos).then_some(0))
     }
 }
@@ -123,9 +123,8 @@ impl Plugin for Brawl {
         Outcome::Allow
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         _ = self.rules.hold_for(&player);
-        Outcome::Allow
     }
 
     fn on_dying(&mut self, entity: Entity, _cause: String, _attacker: Option<i32>, totem: Option<ItemStack>) -> DyingOutcome {
@@ -148,7 +147,7 @@ impl Plugin for Brawl {
         }
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         for (id, left) in std::mem::take(&mut self.down) {
             let Some(p) = server::get_player(id) else { continue };
             self.down.insert(id, left - 1);
@@ -160,7 +159,6 @@ impl Plugin for Brawl {
                 p.set_health(0.0);
             }
         }
-        Outcome::Allow
     }
 
     fn on_interact_entity(&mut self, player: Player, entity: Entity, _hand: Hand) -> Outcome {
@@ -204,14 +202,12 @@ impl Plugin for Brawl {
         splash.sparing(|id| self.is_down(id))
     }
 
-    fn on_death(&mut self, player: Player, _message: String) -> Outcome {
+    fn on_death(&mut self, player: Player, _message: String) {
         self.over(&player);
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.over(&player);
-        Outcome::Allow
     }
 
     fn disable(&mut self) {

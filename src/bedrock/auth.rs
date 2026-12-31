@@ -2,12 +2,12 @@
 //! request, and the ECDH (P-384) key exchange plus AES-256-CTR encryption with per-batch
 //! SHA-256 checksums.
 //!
-//! Two identity formats are accepted, like vanilla servers do:
-//! - the multiplayer token (an OpenID Connect JWT, RS256, issued by Minecraft's
-//!   authorization service; keys come from its JWKS, found through service discovery);
-//! - the legacy certificate chain, rooted in Mojang's well-known P-384 key.
+//! Who a player is says the multiplayer token (an OpenID Connect JWT, RS256, issued by
+//! Minecraft's authorization service; keys come from its JWKS, found through service
+//! discovery). The certificate chain that logins had before it is read for the name and the
+//! key of a player without a token, and vouches for nobody: online mode takes the token only.
 //!
-//! Either way the client data JWT must be signed by the key the identity vouches for.
+//! Either way the client data JWT must be signed by the key the identity names.
 
 use crate::net::tune::Device;
 use base64::Engine;
@@ -24,7 +24,6 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
-const MOJANG_KEY: &str = "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAECRXueJeTDqNRRgJi/vlRufByu/2G0i2Ebt6YMar5QX/R0DIIyrJMcUpruK4QveTfJSTp3Shlq4Gk34cD/4GUWwkv0DVuzeuB+tXija7HBxii03NHDbPAD0AKnLr2wdAp";
 const AUDIENCE: &str = "api://auth-minecraft-services/multiplayer";
 const AUTH_FALLBACK: &str = "https://authorization.franchise.minecraft-services.net";
 /// The claim that ties a split-screen sub-client's login to its primary player.
@@ -47,10 +46,12 @@ pub struct Identity {
     /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
+    /// The address its player typed or picked, as the client says it.
+    pub came_by: String,
     /// What the client says it runs on (unsigned: for tuning, never for trust).
     pub device: Device,
     /// True when the identity is signed by Minecraft's services (a multiplayer token that
-    /// verified, or a chain rooted in Mojang's key), with or without an Xbox Live account.
+    /// verified), with or without an Xbox Live account.
     pub verified: bool,
     /// The account's PlayFab id (the token's `mid` claim), empty when the login has none.
     pub playfab_id: String,
@@ -286,6 +287,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
             skin_note: None,
             platform: -1,
             device_id: String::new(),
+            came_by: String::new(),
             verified,
             playfab_id: c["mid"].as_str().unwrap_or("").to_string(),
             primary_playfab_id: c[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string),
@@ -316,6 +318,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     }
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
     id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
+    id.came_by = cd.claims["ServerAddress"].as_str().unwrap_or("").chars().take(300).collect();
     id.device = device_of(&cd.claims, id.platform);
     id.name = id.name.chars().filter(|c| !c.is_control()).take(32).collect();
     if id.name.is_empty() {
@@ -343,15 +346,16 @@ fn device_of(c: &serde_json::Value, os: i32) -> Device {
     }
 }
 
+/// The identity in a certificate chain: whatever the client says of itself. Only that each
+/// link is signed by the key the one before names is checked, so it is never `authenticated`
+/// or `verified`.
 fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
     // (Mojang's have three links, a client's own one.)
     if chain.len() > 3 {
         return Err("login chain too long".into());
     }
-    let mojang = parse_key(MOJANG_KEY).expect("Mojang key");
     let first = chain.first().and_then(|t| parse_jwt(t)).ok_or("empty login chain")?;
     let mut key = first.header["x5u"].as_str().and_then(parse_key).ok_or("chain without x5u")?;
-    let rooted = chain.len() == 3 && key == mojang;
     let mut last = None;
     for t in chain {
         let j = parse_jwt(t).ok_or("malformed chain token")?;
@@ -370,14 +374,15 @@ fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
     Ok(Identity {
         name: x["displayName"].as_str().unwrap_or("").to_string(),
         uuid,
-        authenticated: rooted && !xuid.is_empty(),
+        authenticated: false,
         xuid,
         key,
         skin: None,
         skin_note: None,
         platform: -1,
         device_id: String::new(),
-        verified: rooted,
+        came_by: String::new(),
+        verified: false,
         playfab_id: String::new(),
         primary_playfab_id: None,
         device: Device::unknown(),
@@ -553,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn self_signed_legacy_chain_is_unauthenticated() {
+    fn certificate_chain_vouches_for_nobody() {
         let k = SecretKey::generate();
         let der = STANDARD.encode(k.public_key().to_public_key_der().unwrap().as_bytes());
         let sign = |claims: serde_json::Value| {
@@ -562,17 +567,21 @@ mod tests {
             let sig: Signature = SigningKey::from(&k).sign(s.as_bytes());
             format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
         };
-        let chain = sign(serde_json::json!({ "identityPublicKey": der, "extraData": { "displayName": "Steve", "identity": "00000000-0000-3000-8000-000000000001", "XUID": "" } }));
-        let cd = sign(serde_json::json!({ "ThirdPartyName": "Steve" }));
-        let outer = serde_json::json!({ "chain": [chain] }).to_string();
-        let mut req = Vec::new();
-        req.extend_from_slice(&(outer.len() as i32).to_le_bytes());
-        req.extend_from_slice(outer.as_bytes());
-        req.extend_from_slice(&(cd.len() as i32).to_le_bytes());
-        req.extend_from_slice(cd.as_bytes());
-        let id = verify_login(&req, Some(&OidcKeys::new("1.26.70"))).unwrap();
-        assert_eq!(id.name, "Steve");
-        assert!(!id.authenticated);
+        let link = sign(serde_json::json!({ "identityPublicKey": der }));
+        let cd = sign(serde_json::json!({ "ThirdPartyName": "Steve", "PrimaryPlayFabId": "HOST1111" }));
+        for (links, xuid) in [(0, ""), (0, "2535428000000000"), (2, "2535428000000000")] {
+            let mut chain = vec![link.clone(); links];
+            chain.push(sign(serde_json::json!({ "identityPublicKey": der, "extraData": { "displayName": "Steve", "identity": "00000000-0000-3000-8000-000000000001", "XUID": xuid } })));
+            let outer = serde_json::json!({ "chain": chain }).to_string();
+            let mut req = Vec::new();
+            req.extend_from_slice(&(outer.len() as i32).to_le_bytes());
+            req.extend_from_slice(outer.as_bytes());
+            req.extend_from_slice(&(cd.len() as i32).to_le_bytes());
+            req.extend_from_slice(cd.as_bytes());
+            let id = verify_login(&req, Some(&OidcKeys::new("1.26.70"))).unwrap();
+            assert_eq!(id.name, "Steve");
+            assert!(!id.authenticated && !id.verified && !id.bound_to("HOST1111"));
+        }
     }
 
     fn request(token: &str, client_data: &str) -> Vec<u8> {
@@ -586,16 +595,16 @@ mod tests {
     }
 
     /// A key as Minecraft's authorization service has them, and its public half as Flint keeps it.
-    fn service_key() -> (rsa::RsaPrivateKey, RsaKey) {
+    fn service_key() -> (rsa::PrivateKey, RsaKey) {
         use p384::elliptic_curve::common::getrandom::SysRng;
         use rsa::traits::PublicKeyParts;
-        let key = rsa::RsaPrivateKey::new(&mut SysRng, 2048).unwrap();
+        let key = rsa::PrivateKey::new(&mut SysRng, 2048).unwrap();
         // With zeros in front, which a key service may leave there.
         let public = rsa_key([&[0], &key.n_bytes()[..]].concat(), [&[0], &key.e_bytes()[..]].concat());
         (key, public)
     }
 
-    fn rs256(key: &rsa::RsaPrivateKey, said: &str) -> Vec<u8> {
+    fn rs256(key: &rsa::PrivateKey, said: &str) -> Vec<u8> {
         use rsa::sha2::Digest as _;
         key.sign(rsa::Pkcs1v15Sign::new::<rsa::sha2::Sha256>(), &rsa::sha2::Sha256::digest(said)).unwrap()
     }

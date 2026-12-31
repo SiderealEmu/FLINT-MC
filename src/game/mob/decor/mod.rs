@@ -170,12 +170,6 @@ pub fn saved_flag(m: &Mob, name: &str) -> Option<bool> {
     }
 }
 
-/// Item frames and paintings (not leash knots, which are block-attached but have a
-/// plain box).
-pub fn is_hanging(m: &Mob) -> bool {
-    m.t.is_a(base::HANGINGENTITY)
-}
-
 /// The way it faces: away from its wall.
 pub fn direction(m: &Mob) -> u8 {
     m.data.int(meta::HANGING_ENTITY_DIRECTION) as u8

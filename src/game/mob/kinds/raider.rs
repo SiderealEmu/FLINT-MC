@@ -105,6 +105,7 @@ pub fn may_join_raids(m: &Mob) -> bool {
 }
 
 /// `isCelebrating`.
+#[cfg(test)]
 pub fn is_celebrating(m: &Mob) -> bool {
     m.data.bool(meta::RAIDER_IS_CELEBRATING)
 }

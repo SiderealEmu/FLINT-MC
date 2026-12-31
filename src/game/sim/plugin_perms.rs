@@ -283,14 +283,15 @@ fn said(values: &perms::Values) -> String {
     if list.is_empty() { String::new() } else { format!("; {}", list.join(", ")) }
 }
 
-/// A text as somebody types it: spaces at its ends stand in quotes, and `&6` is a colour, as Java's
-/// chat takes no `§`.
+/// A text as somebody types it: spaces at its ends stand in quotes, and `&6` and `&#ff8800` are colours, as
+/// Java's chat takes no `§`.
 fn typed(text: &str) -> String {
     let text = text.strip_prefix('"').and_then(|t| t.strip_suffix('"')).unwrap_or(text);
     let mut out = String::with_capacity(text.len() + 4);
-    let mut all = text.chars().peekable();
+    let mut all = text.chars();
     while let Some(c) = all.next() {
-        let code = c == '&' && all.peek().is_some_and(|n| matches!(n, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r'));
+        let one = |n: char| matches!(n, '0'..='9' | 'a'..='f' | 'k'..='o' | 'r');
+        let code = c == '&' && (all.clone().next().is_some_and(one) || crate::text::take_exact(&mut all.clone()).is_some());
         out.push(if code { '§' } else { c });
     }
     out

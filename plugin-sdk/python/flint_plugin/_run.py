@@ -16,7 +16,7 @@ import flint_types as raw
 import wit
 from componentize_py_types import Err
 
-from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _menus, _settings, _words, on, server  # noqa: F401
+from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _menus, _people, _settings, _standing, _words, on, server  # noqa: F401
 from ._loop import call, failed, loop, trace
 from .types import ChunkOutcome, CommandSender, EntityId, JobEnd, Outcome
 
@@ -103,6 +103,7 @@ def _start():
     for name in ("_strptime", "datetime", "encodings.idna", "encodings.latin_1", "unicodedata", "uuid"):
         importlib.import_module(name)
     _all_of_it()
+    _standing.listen()
     return _about.info_of(_flint_project.info), _about.all_content()
 
 
@@ -112,16 +113,30 @@ except Exception as _error:
     # (For `flint-plugin build`, which shows what is between the two marks.)
     raise RuntimeError(f"\x02{trace(_error)}\x03") from None
 _words.belong_to(_info.id)
-_convert.things |= {one.name: f"{_info.id}:{one.name}" for one in (*_content.items, *_content.blocks)}
+_convert.things |= {one.name: f"{_info.id}:{one.name}" for one in (*_content.items, *_content.blocks, *_content.mobs)}
 _convert.skins |= {one.name for one in _content.skins}
 
 # ----- answers -----
 
-_ALLOW = {name: _convert.convert(answer, "pass" if name == "ask" else "allow", name) for name, (_, _, answer) in _flint_tables.events.items() if name not in ("complete", "word", "run_job", "make_chunk")}
+_ALLOW = {name: _convert.convert(answer, "pass" if name == "ask" else "heard" if answer == "Heard" else "allow", name) for name, (_, _, answer) in _flint_tables.events.items() if name not in ("complete", "word", "run_job", "make_chunk")}
 _UNHANDLED = {name: _convert.convert(_flint_tables.events[name][2], "unhandled", name) for name in _ALLOW}
 
 
 _NUMBERS = ("f32", "f64", "u8", "u16", "u32", "u64", "s32", "s64")
+
+
+# What only tells of something.
+_told = {event for event, (_, _, answer) in _flint_tables.events.items() if answer == "Heard"}
+_not_stopped = set()
+
+
+def _cannot_stop(event: str):
+    """`return False` for on.quit: said once."""
+    if event in _not_stopped:
+        return
+    _not_stopped.add(event)
+    before = {"join": ": `on.login` can keep somebody out", "death": ": `on.dying` can save them", "entity_death": ": `on.dying` can save them"}.get(event, "")
+    server.log("warn", f"on.{event} only tells, and what it returns stops nothing{before}")
 
 
 def _in_its_case(event: str, value):
@@ -143,9 +158,14 @@ def _answer(event: str, value):
     """What a function returned, as the answer the event wants. Nothing: let it happen."""
     if value is None or value is True:
         return _ALLOW[event]
+    if event in _told:
+        # (Nobody asked: it has happened already, or happens in any case.)
+        if value is False or value == "cancel":
+            _cannot_stop(event)
+        elif event in ("join", "quit", "death") and isinstance(value, str) and value.lower() not in ("allow", "heard", "unhandled"):
+            failed(f"on.{event}", TypeError(f"what is returned for on.{event} is a text, and nobody reads it: `on.announce` can return ChatOutcome.Rewrite(...) for what all read of it"))
+        return _ALLOW[event]
     try:
-        if event in ("join", "quit", "death") and isinstance(value, str) and value.lower() not in ("allow", "cancel", "unhandled"):
-            raise TypeError(f"what is returned for on.{event} is a text, and nobody reads it: `on.announce` can return ChatOutcome.Rewrite(...) for what all read of it")
         return _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else _in_its_case(event, value), f"what is returned for on.{event}")
     except Exception as error:
         failed(f"on.{event}", error)
@@ -170,7 +190,7 @@ _too_late = set()
 
 def _answered_late(event: str, value):
     """What an `async` function had to say after all, and nobody could wait for."""
-    if event in _too_late or value is None or value is True:
+    if event in _too_late or event in _told or value is None or value is True:
         return
     try:
         _convert.convert(_flint_tables.events[event][2], "cancel" if value is False else _in_its_case(event, value), event)
@@ -192,7 +212,9 @@ def _ask_all(event: str, *args):
     for run in on._handlers.get(event, ()):
         result = call(f"on.{event}", run, *args, late=lambda value: _answered_late(event, value))
         if result is not None and result is not True:
-            return result
+            # (`return f"[VIP] {player}: {message}"`: that is the whole line, and not what they wrote.)
+            whole = event == "chat" and isinstance(result, str) and args[0].name in result and args[0].name not in args[1]
+            return {"format": result} if whole else result
     return None
 
 
@@ -251,6 +273,8 @@ _first = {
     "tcp": _tcp,
     "job_done": _job_over,
     "job_progress": lambda job, _, part: _jobs.job_told(job, part),
+    # (Whoever is back has another id: what is said of them is enough, see _people.py.)
+    "join": lambda player: None,
     "quit": lambda player: _loop.gone(player.id),
 }
 
@@ -271,7 +295,7 @@ def _event(name: str):
             failed(f"on.{name}", error)
             mine = None
         if mine:
-            return mine if type(mine) is type(Outcome.ALLOW) else _ALLOW[name]
+            return mine if type(mine) is type(_ALLOW[name]) else _ALLOW[name]
         # (Not "unhandled": the next one may well be for the SDK.)
         return _answer(name, _ask_all(name, *args)) if theirs else _ALLOW[name]
 
@@ -324,6 +348,7 @@ class _Events:
 for _name, (_long, _, _) in _flint_tables.events.items():
     if not hasattr(_Events, _long):
         setattr(_Events, _long, _event(_name))
+    setattr(_Events, _long, _people.turn(getattr(_Events, _long)))
 flint_events.guest(_Events)
 
 
@@ -342,9 +367,12 @@ class _Plugin:
     def content(self):
         return _content
 
+    @_people.turn
     def enable(self):
         _begin()
         try:
+            _keep.storage._begin()
+            _keep._begin()
             for level, line in _building:
                 server.log(level, line)
             for place, of, block in _flint_project.blocks:
@@ -367,12 +395,15 @@ class _Plugin:
                     if task.done():
                         task.result()
                 loop.run_ready()
+            _standing.start()
         except (Exception, SystemExit) as error:
             raise Err(trace(error)) from None
 
+    @_people.turn
     def disable(self):
         for run in on._handlers.get("disable", ()):
             call("on.disable", run)
+        call("keeping what is in the storage", _keep.look_at_all)
 
 
 # (What is there now stays: it need not be looked through again and again for what can go.)

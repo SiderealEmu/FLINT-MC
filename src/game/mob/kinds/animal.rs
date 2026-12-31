@@ -438,7 +438,6 @@ pub struct SoundSet {
     pub pant: &'static str,
     pub whine: &'static str,
     pub stray_ambient: &'static str,
-    pub hiss: &'static str,
     pub beg: &'static str,
     pub purr: &'static str,
     pub purreow: &'static str,
@@ -464,7 +463,6 @@ pub fn sound_sets(registry: &'static str) -> &'static [(SoundSet, SoundSet)] {
             pant: leak(&j["pant_sound"]),
             whine: leak(&j["whine_sound"]),
             stray_ambient: leak(&j["stray_ambient_sound"]),
-            hiss: leak(&j["hiss_sound"]),
             beg: leak(&j["beg_for_food_sound"]),
             purr: leak(&j["purr_sound"]),
             purreow: leak(&j["purreow_sound"]),
@@ -1019,17 +1017,18 @@ impl Behavior for Sheep {
                 shorn(m, cx, player);
                 return Interact::Damage(1);
             }
-            return Interact::Pass;
+            // (`CONSUME`: nothing to cut or to dye, but it was a click on a sheep.)
+            return Interact::Silent;
         }
         if SHEEP_WOOL_DYES.has(item.id) && m.alive() && !sheep_sheared(m) {
-            let Some(c) = crate::game::recipe::dye_color(item) else { return Interact::Pass };
+            let Some(c) = crate::game::recipe::dye_color(item) else { return Interact::Silent };
             if c != sheep_color(m) {
                 cx.push(Action::SoundFrom { id: m.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, except: Some(player.id) });
                 dye_heard(m, cx);
                 set_sheep_color(m, c);
                 return Interact::Consume(use_item(item, player));
             }
-            return Interact::Pass;
+            return Interact::Silent;
         }
         animal_interact(m, cx, player, item)
     }

@@ -192,7 +192,7 @@ impl Sim {
     /// by and the ones it holds. False when it had none.
     pub(super) fn drop_all_leash_connections(&mut self, entity: i32, by: Option<i32>) -> bool {
         let Some(c) = self.leash_center(entity) else { return false };
-        let mut may = |s: &mut Sim, id: i32| by.is_none_or(|p| s.plugin_lead(p, id, None));
+        let may = |s: &mut Sim, id: i32| by.is_none_or(|p| s.plugin_lead(p, id, None));
         let held: Vec<i32> = self.leashed_to(entity, c).into_iter().filter(|&id| may(self, id)).collect();
         let mut dropped = !held.is_empty();
         if self.mobs.list.get(&entity).is_some_and(|m| m.leash.is_some_and(|l| l.holder().is_some())) && may(self, entity) {

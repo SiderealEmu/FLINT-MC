@@ -19,6 +19,7 @@ pub fn tables() -> Vec<String> {
 }
 
 pub fn lines(table: &str) -> Option<Vec<LootLine>> {
+    let table = &*super::own_names::loot_table(table);
     let line = |l: told::Line| {
         let item = api_stack(&l.item)?;
         Some(LootLine { item, least: l.least as u32, most: l.most as u32, chance: l.chance as f32, conditions: conditions(l.asks) })
@@ -51,11 +52,11 @@ pub fn tables_with(item: &str) -> Vec<String> {
         }
         *index = Some((now, found));
     }
-    index.as_ref().and_then(|(_, found)| found.get(&full_id(item))).cloned().unwrap_or_default()
+    index.as_ref().and_then(|(_, found)| found.get(&full_id(&super::own_names::item(item)))).cloned().unwrap_or_default()
 }
 
 pub fn json(table: &str) -> Option<String> {
-    loot::json("loot_table", table).map(|t| t.to_string())
+    loot::json("loot_table", &super::own_names::loot_table(table)).map(|t| t.to_string())
 }
 
 /// The trades of a kind of trader, or all there are.

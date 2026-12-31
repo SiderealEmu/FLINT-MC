@@ -53,7 +53,7 @@ shape (see [Models and shapes](#models-and-shapes)). Any side can have a picture
 `bottom`, `front`, `back`, and `left` and `right`, as you see them when you look at the front.
 
 - **The id** is made like an item's (`gems:ruby_ore`), and it is the block's name
-  everywhere: `set_block("gems:ruby_ore")`, `get_block`, and the block events
+  everywhere: `set_block("gems:ruby_ore")`, `server::block`, and the block events
   (`on_block_place`, `on_block_break`, `on_block_change`) name it the same way.
 - **The item** that places the block comes with it, under the same id: `give(player,
   "gems:ruby_ore", 4)`. It is in the plugin's category of the creative inventory on Bedrock,
@@ -75,8 +75,10 @@ shape (see [Models and shapes](#models-and-shapes)). Any side can have a picture
   east. (A block that lies along an axis has only a `top`, a `bottom` and sides.) Each way is a state
   of the block under vanilla's property, so its id can say which:
   `set_block("gems:gem_cutter[facing=up]")`, `/setblock ~ ~ ~ gems:ruby_pillar[axis=x]`,
-  and `get_block` and the block events give it that way. `gems:gem_cutter` alone is the
-  first way (north, or `y` for an axis).
+  and `server::block` and the block events give it that way. `gems:gem_cutter` alone is the
+  first way (north, or `y` for an axis). In JavaScript and Python the state can stand beside the
+  block as well: `server.setBlock(pos, 'oak_stairs', { facing: 'east' })`, and
+  `server.set_block(pos, "oak_stairs", facing="east")`.
 - **`emits_redstone()`**: it can give off a redstone signal, as a block of redstone does,
   and redstone dust leads to it. It gives nothing until the plugin says
   `server::set_redstone_output(pos, power)` (0 to 15) for one placed block; that holds
@@ -139,14 +141,13 @@ off a signal for a second while it works:
 
 <!-- code: self.cutting: HashMap<u32, BlockPos> -->
 ```rust
-fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
+fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) {
     if block.starts_with("gems:gem_cutter") && was == 0 && power > 0 {
         // ... drop the ruby ...
         if server::set_redstone_output(pos, 15).is_ok() {
             self.cutting.insert(server::schedule(20, 0), pos); // on_timer sets it back to 0
         }
     }
-    Outcome::Allow
 }
 ```
 
@@ -611,7 +612,7 @@ has them:
   full it is, `/item` and `/data` work on it, and an item that is renamed on an anvil and
   placed gives its name to the screen. Pistons cannot move the block, as they cannot move a
   chest.
-- `server::container(pos)` reads the slots and `set_container_slot` changes one.
+- `server::container(pos)` reads the slots, `set_container_slot` changes one, and `set_container` all of them.
 
 `on_contents_change(pos, block)` tells the plugin that something was put in or taken out, at
 the end of the tick and once however much changed, so a machine need not look all the time.
@@ -622,12 +623,11 @@ themselves is not told. The gems example's crusher makes three rubies of each ru
 <!-- code: self.crushing: HashMap<u32, BlockPos>; fn next_ore(slots: &[Option<ItemStack>]) -> Option<usize> { any() }
   -->
 ```rust
-fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
+fn on_contents_change(&mut self, pos: BlockPos, block: String) {
     let ready = block.starts_with("gems:crusher") && server::container(pos).is_some_and(|slots| next_ore(&slots).is_some());
     if ready && !self.crushing.values().any(|p| *p == pos) {
         self.crushing.insert(server::schedule(20, 0), pos); // on_timer swaps the ore for rubies
     }
-    Outcome::Allow
 }
 ```
 
@@ -663,6 +663,38 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, _face
   or entity. No player's game is sent any of it.
 - Pistons cannot push a block that keeps data or holds items.
 
+### Signs of the game
+
+A shop whose offer stands on a sign needs three things: hear what a player writes (`on_sign_change`), give it back in
+colours, and read it when somebody clicks:
+
+```rust
+fn on_sign_change(&mut self, player: Player, _pos: BlockPos, _front: bool, lines: Vec<String>) -> SignOutcome {
+    // (On Bedrock a player can write colours, too: `§1[Buy]`.)
+    if !lines[0].ends_with("[Buy]") {
+        return SignOutcome::Allow;
+    }
+    if player.op_level < 2 {
+        return SignOutcome::Cancel;
+    }
+    SignOutcome::Rewrite(vec!["§1[Buy]".into(), lines[1].clone(), lines[2].clone()])
+}
+
+fn on_interact(&mut self, player: Player, _hand: Hand, _item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
+    let lines = block.and_then(|pos| server::sign_lines(pos, false));
+    let Some(lines) = lines.filter(|lines| lines[0] == "§1[Buy]") else { return Outcome::Allow };
+    player.send_message(&format!("That is {} for {}", lines[1], lines[2]));
+    // (Or the game lets them write on it.)
+    Outcome::Cancel
+}
+```
+
+- `set_sign_lines(pos, &["§1[Buy]".into(), "16 bread".into()], false)` writes on a sign that is there, on its back with `true`. In
+  JavaScript and Python the front is meant if nothing is said: `server.signLines(pos)`, `server.set_sign_lines(pos, ["§1[Buy]", "16 bread"])`.
+- Look at every sign that is written, as above, and a line `§1[Buy]` is always yours.
+- [`signs.js`](../js/examples/signs.js) is a whole shop, as a script.
+- Dye, glow and wax are in the sign's data: `server::merge_block_data(pos, "{is_waxed:1b}")` keeps players from writing on it.
+
 ### Blocks with properties of their own
 
 A machine that glows while it works, a plant that
@@ -686,7 +718,7 @@ CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png
   changes it. It stays the same block: the way it is turned, the items it holds, an open
   screen and the redstone it gives stay as they are. (The call works on vanilla's blocks too:
   `("lit", "true")` on a furnace, `("open", "true")` on a door.)
-- Its id says which value it has, in events, commands and `server::get_block`:
+- Its id says which value it has, in events, commands and `server::block`:
   `gems:crusher[lit=true]`. `block_property(&block, "lit")` reads it.
 - What a value does not say is as the block itself says. The item looks like the first value.
 - A block can have several, up to 6: say `property` again for each. It then has a state for
@@ -1013,14 +1045,13 @@ Honey, oil, acid: `CustomBlock::fluid` makes a block that flows. From
   <!-- code: const ACID: &str = "vats:acid"; impl Shown { fn dissolve(&mut self, entity: &Entity, item: &ItemStack) {} }
     -->
   ```rust
-  fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
+  fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) {
       match (fluid.as_str(), &entity.item) {
           (ACID, Some(item)) => self.dissolve(&entity, item),
           // Twice as bad for who is in over their head.
           (ACID, None) => _ = entity.damage(if eyes { 4.0 } else { 2.0 }),
           _ => {}
       }
-      Outcome::Allow
   }
   ```
 

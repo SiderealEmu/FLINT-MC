@@ -9,7 +9,7 @@
 //! (vanilla keeps it on the stack object, unsaved and unsent): the open screen remembers it
 //! as (slot, index) in `Menu::bundle_sel`.
 
-use super::{Drops, Fx, Rule, View};
+use super::{Fx, Rule, View};
 use crate::game::inventory::ReqSlot;
 use crate::game::item::ItemStack;
 use crate::nbt::{Compound, Tag};
@@ -354,14 +354,14 @@ impl View<'_> {
     /// `AbstractContainerMenu.tryItemClickBehaviourOverride` for a left (0) or right (1)
     /// click on slot `i`: a bundle on the cursor acts on the slot, a bundle in the slot on
     /// the cursor. True when the click was a bundle's and nothing else may happen.
-    pub(super) fn bundle_click(&mut self, i: usize, button: u8, drops: &mut Drops) -> bool {
+    pub(super) fn bundle_click(&mut self, i: usize, button: u8) -> bool {
         let selected = self.bundle_selected(i);
         if self.menu.bundle_sel.is_some_and(|s| s.0 as usize != i) {
             // The client drops its selection when the pointer leaves the bundle.
             self.menu.bundle_sel = None;
         }
         let (clicked, carried) = (self.get(i), self.carried());
-        if is_bundle(&carried) && self.bundle_onto_slot(i, button, &clicked, carried.clone(), drops) {
+        if is_bundle(&carried) && self.bundle_onto_slot(i, button, &clicked, carried.clone()) {
             return true;
         }
         if is_bundle(&clicked) {
@@ -373,7 +373,7 @@ impl View<'_> {
     /// `BundleItem.overrideStackedOnOther`: the bundle on the cursor takes what is in the
     /// slot (left click on a filled slot) or puts its first stack down (right click on an
     /// empty one).
-    fn bundle_onto_slot(&mut self, i: usize, button: u8, clicked: &ItemStack, mut bundle: ItemStack, drops: &mut Drops) -> bool {
+    fn bundle_onto_slot(&mut self, i: usize, button: u8, clicked: &ItemStack, mut bundle: ItemStack) -> bool {
         let Some(mut c) = Contents::open(&bundle, None) else { return false };
         if button == 0 && !clicked.is_empty() {
             // `tryTransfer`: only as much as fits leaves the slot.

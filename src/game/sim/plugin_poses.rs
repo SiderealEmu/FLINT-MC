@@ -46,7 +46,7 @@ impl Sim {
     }
 
     pub(super) fn plug_set_pose(&mut self, id: i32, pose: Option<pl::BodyPose>) -> Result<(), String> {
-        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let Some(pose) = pose else {
             self.stand_up(id);
             return Ok(());

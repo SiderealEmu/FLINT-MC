@@ -192,6 +192,10 @@ public sealed class Strain : Plugin
         {
             call.Reply($"kept: {home.Text("name")} {home.Number("x")} {home.YesNo("seen")} {(home.IsNull("icon") ? 0 : home.Bytes("icon").Length)}");
         }
+        HashSet<Player> playing = [call.Player];
+        call.Player.SetFood(call.Player.Food - 3);
+        var now = Server.GetPlayer(call.Player)!;
+        call.Reply($"the same: {now == call.Player} {playing.Contains(now)} {now.Food - call.Player.Food}");
         Storage.Set("number", 7);
         call.Reply($"number: {Storage.Get("number", 0)} {Storage.Get("none", 5)} {string.Join(' ', Storage.Names("num"))}");
     }

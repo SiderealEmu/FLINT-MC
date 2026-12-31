@@ -1,6 +1,6 @@
 // What the server's owner can set about the plugin: named in `settings` of the plugin object, read
 // and changed as fields of `settings` here.
-import { server } from './server.js'
+import { isRunning, server } from './server.js'
 import { ticks } from './convert.js'
 
 // How each kind is written, and what the server takes for it.
@@ -25,6 +25,26 @@ const plain = { boolean: () => 'toggle', number: value => (Number.isInteger(valu
 const elsewhere = { min: 'least', max: 'most', minimum: 'least', maximum: 'most', description: 'about', comment: 'about', options: 'choice', choices: 'choice', values: 'choice', enum: 'choice' }
 const itself = ['default', 'initial', 'value', 'type']
 
+// What `type` says in one that is written as others write it.
+const typed = {
+  boolean: 'toggle', bool: 'toggle', checkbox: 'toggle', integer: 'whole', int: 'whole', float: 'number', double: 'number', slider: 'number', string: 'text',
+  password: 'secret', enum: 'choice', select: 'choice', dropdown: 'choice', duration: 'time', list: 'texts', array: 'texts',
+}
+const lists = ['options', 'choices', 'values', 'enum']
+/** `{ type: 'number', default: 0.05, min: 0, max: 1, description: '...' }` is `{ number: 0.05, least: 0, most: 1, about: '...' }`. */
+function asOthers(spec) {
+  const { type, default: own, initial = own, value: first = initial, ...more } = spec
+  const list = lists.find(name => Array.isArray(more[name]))
+  const word = String(type).toLowerCase()
+  const isWhole = [first, more.min, more.max, more.least, more.most].every(one => one === undefined || Number.isInteger(one))
+  const begins = Array.isArray(first) ? 'texts' : typeof first === 'number' ? (isWhole ? 'whole' : 'number') : plain[typeof first]?.(first)
+  const kind = list ? 'choice' : Object.hasOwn(kinds, word) ? word : (typed[word] ?? begins)
+  if (!kind || (first === undefined && !list && kind !== 'secret') || (kind === 'choice' && !list)) return spec
+  const out = { [kind]: list ? more[list] : kind === 'secret' || first, ...(list && first !== undefined ? { initial: first } : {}) }
+  for (const [name, value] of Object.entries(more)) if (name !== list) out[Object.hasOwn(elsewhere, name) ? elsewhere[name] : name] = value
+  return out
+}
+
 /**
  * How a setting is written in full. Names with a number each (a place, prices) and names with a text
  * each say by themselves what they are, too.
@@ -34,6 +54,7 @@ const inFull = spec => {
   if (Array.isArray(spec)) return { texts: spec }
   if (spec === null || typeof spec !== 'object') return {}
   const [names, values] = [Object.keys(spec), Object.values(spec)]
+  if (!names.some(name => Object.hasOwn(kinds, name)) && names.some(name => ['default', 'initial', 'value'].includes(name) || (lists.includes(name) && Array.isArray(spec[name])) || (name === 'type' && spec.type === 'password'))) return asOthers(spec)
   const own = names.some(name => name === 'about' || Object.hasOwn(kinds, name) || bounds.includes(name) || Object.hasOwn(elsewhere, name) || itself.includes(name))
   if (own || !names.length) return spec
   if (values.every(value => typeof value === 'number')) return { numbers: spec }
@@ -77,6 +98,8 @@ export const asWritten = name => written.get(name) ?? name
 const settingOf = asked => {
   const name = known.has(asked) ? asked : inFile(asked)
   const kind = known.get(name)
+  // (`const RADIUS = settings.radius` at the top of a file.)
+  if (kind === undefined && !isRunning()) throw new TypeError(`settings.${asked} is not known before the plugin runs, and may change while it does: read it where it is needed, inside of a function`)
   if (kind === undefined) throw new TypeError(`the plugin names no setting "${asked}"${known.size ? `, only ${[...known.keys()].map(asWritten).join(', ')}` : ''}`)
   return [name, kind]
 }

@@ -777,7 +777,7 @@ impl Ticks {
         let mut out = vec![10, 0, 0];
         self.write_chunk(pos, &mut out, now);
         out.push(0);
-        crate::nbt::read_root(&out).unwrap().0.into_iter().for_each(|(k, v)| drop(c.insert(k, v)));
+        crate::nbt::read_root(&out).unwrap().0.into_iter().for_each(|(k, v)| _ = c.insert(k, v));
     }
 }
 

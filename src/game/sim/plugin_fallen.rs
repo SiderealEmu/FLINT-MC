@@ -92,6 +92,7 @@ impl Sim {
             Deed::Flight(id) => self.end_own_flight(id),
             Deed::Flat(id) => self.stand_up(id),
             Deed::Hidden(id) => self.plug_hide(id, None),
+            Deed::OutOfView(id) => _ = self.plug_keep_out_of_view(id, Vec::new()),
             Deed::Unnoticed(id) => self.plug_unnoticed(id, Onlookers::empty()),
             Deed::BiomeLook(_) => self.undo_look(deed),
             Deed::Time(id) => self.plug_player_time(id, None),
@@ -137,6 +138,7 @@ impl Sim {
     }
 
     fn off_all_screens(&mut self, plugin: &str) {
+        crate::plugin::item_lines::gone(Some(plugin));
         let sc = &self.plugins.screens;
         // Things with names, of which a player may have several.
         fn named<T>(of: &BTreeMap<i32, BTreeMap<(String, String), T>>, plugin: &str) -> Vec<(i32, String)> {

@@ -299,8 +299,8 @@ fn pets_come_stay_and_change_hands() {
     assert!(dogs.iter().all(|d| !state(&mut s, *d).sitting));
     assert!(dogs.iter().all(|d| (s.mobs.list[d].pos[0] - 0.5).abs() < 0.1));
     // The one that is looked at.
-    s.teleport(dogs[0], pl::Location { dimension: OVERWORLD, x: 4.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 });
-    s.teleport(dogs[1], pl::Location { dimension: OVERWORLD, x: 0.5, y: -60.0, z: 9.5, yaw: 0.0, pitch: 0.0 });
+    s.teleport(dogs[0], pl::Location { dimension: OVERWORLD, x: 4.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 }).unwrap();
+    s.teleport(dogs[1], pl::Location { dimension: OVERWORLD, x: 0.5, y: -60.0, z: 9.5, yaw: 0.0, pitch: 0.0 }).unwrap();
     s.set_baby(dogs[0], Some(3000)).unwrap();
     stand(&mut s, me, [0.5, -60.0, 0.5], [4.5, -59.8, 0.5]);
     let r = asked(&mut s, "pets");

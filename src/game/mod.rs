@@ -750,6 +750,10 @@ pub enum Event {
     /// (`plugin::player_moves`), or is done with it (None).
     #[serde(skip)]
     PlayerMove { id: i32, play: Option<usize> },
+    /// A player stands still, by themselves, on a structure that takes them along, or does no more. (For `Bedrock`: its
+    /// game has everybody walk who gets from one place to another.)
+    #[serde(skip)]
+    StandsAboard { id: i32, on: bool },
     /// Whether this player sees their own body when they look down (`plugin::own_body`).
     #[serde(skip)]
     OwnBody { shown: bool },
@@ -880,7 +884,7 @@ pub enum Event {
     /// A container screen opened (the inventory screen is never opened by the server).
     /// `title` is a custom name (text component) when the block has one.
     #[serde(skip)]
-    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats).
+    OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats). The player: a plugin's menu for one who is on the move (`goes_along`).
         entity: Option<i32> },
     /// The offers of the trading screen in `window` (`ClientboundMerchantOffersPacket`):
     /// sent when it opens and when the prices change. `merchant` is the villager and
@@ -1066,8 +1070,9 @@ pub enum Event {
     CommandLists(Arc<crate::command::live::Lists>),
     /// The server's view and simulation distances are others now.
     #[serde(skip)]
-    /// `own`: a plugin has a view distance of this player's own instead.
-    Distances { view: i32, sim: i32, own: Option<i32> },
+    /// `own`: a plugin has a view distance of this player's own instead. `set`: the view distance
+    /// somebody has set while the server runs, which surface chunks keep to as well.
+    Distances { view: i32, sim: i32, own: Option<i32>, set: Option<i32> },
     /// Java: the tags after a data pack reload (an update_tags packet body).
     #[serde(skip)]
     Tags(Arc<Vec<u8>>),
@@ -1338,6 +1343,11 @@ pub enum ToGame {
     Speaks { uuid: Uuid, language: String },
     /// What a player plays with: of one who is about to join, or something about it changed.
     PlaysOn { uuid: Uuid, game: Arc<player::PlayedOn> },
+    /// A live update has this player's game join anew: they are on their way back
+    /// (sim/returning.rs).
+    ExpectBack { uuid: Uuid, name: Arc<str>, patience: std::time::Duration },
+    /// They will not come.
+    NotBack { uuid: Uuid },
     /// What somebody who is about to join on Java finds in the server's menu.
     MenuFor { uuid: Uuid, name: String, language: String, reply: oneshot::Sender<crate::plugin::server_menu::Menu> },
     /// A Java player picked something in the server's menu, or wants to see what is in it now.
@@ -1467,8 +1477,6 @@ pub enum ToGame {
     CartCommand { id: i32, entity: i32, command: String, track_output: bool },
     /// The inventory key while riding something with a screen of its own (chest boats).
     VehicleInventory { id: i32 },
-    /// Save everyone (shutdown); replies when done.
-    Save { reply: oneshot::Sender<()> },
     /// Hand over everything as it is right now, for a backup. `dirs`: all folders of region files.
     Hold { dirs: Vec<std::path::PathBuf>, reply: oneshot::Sender<crate::backup::take::Moment> },
     /// From now on note down who changes what (`crate::history`).
@@ -1630,7 +1638,7 @@ impl ToGame {
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } | ToGame::PlaysOn { .. } | ToGame::MenuFor { .. } => None,
+            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } | ToGame::PlaysOn { .. } | ToGame::MenuFor { .. } | ToGame::ExpectBack { .. } | ToGame::NotBack { .. } => None,
             ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::MenuPick { id, .. } | ToGame::MenuPage { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
@@ -1646,6 +1654,9 @@ pub struct Resume {
     /// The world is another one than the client saw last (`/backup restore`): where it is.
     pub from: Option<Whereabouts>,
     pub busy: Busy,
+    /// Its client was told everything anew, as if it had just joined: it knows nothing of what it
+    /// had in its hands any more.
+    pub anew: bool,
 }
 
 /// What a player's hands are at as the game stands still for a live update: their client goes
@@ -1803,9 +1814,9 @@ pub struct ListEntry {
 
 impl ListEntry {
     /// The text as Bedrock lists it: the server's name, and a second line if there is one.
-    pub fn lines(&self) -> (&str, Option<&str>) {
-        let mut l = self.motd.lines();
-        (l.next().unwrap_or(""), l.next())
+    pub fn lines(&self) -> (std::borrow::Cow<'_, str>, Option<std::borrow::Cow<'_, str>>) {
+        let mut l = self.motd.lines().map(crate::text::for_bedrock);
+        (l.next().unwrap_or_default(), l.next())
     }
 }
 
@@ -2007,12 +2018,6 @@ impl GameHandle {
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Management { method, param, conn, reply });
         rx.await.unwrap_or(Err(crate::management::RpcError::Internal(Some("The server is shutting down".into()))))
-    }
-    /// Save all players' data.
-    pub async fn save(&self) {
-        let (reply, rx) = oneshot::channel();
-        self.send(ToGame::Save { reply });
-        let _ = rx.await;
     }
     /// Stop the game thread and save everything (on shutdown).
     pub async fn stop(&self) {

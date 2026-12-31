@@ -136,6 +136,11 @@ pub(super) fn strip_formatting(s: &str) -> String {
     out
 }
 
+/// What a plugin has for a line of a sign, as long as one may be.
+pub(super) fn one_line(line: &str) -> String {
+    line.chars().take(384).map(|c| if c == '\n' { ' ' } else { c }).collect()
+}
+
 /// `SignBlock.getYRotationDegrees`.
 fn sign_yrot(state: u16, kind: Ib) -> f32 {
     match kind {
@@ -212,6 +217,32 @@ impl Sim {
     fn sign_entity(&self, pos: P) -> Option<(&'static str, Compound)> {
         let ty = crate::data::block_entities::of(registry().block_index(self.bs(pos)))?;
         matches!(ty, "sign" | "hanging_sign").then(|| (ty, self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default()))
+    }
+
+    /// The four lines of one side of a sign as plugins read them, or None where no sign is.
+    pub(super) fn sign_says(&self, pos: P, front: bool) -> Option<Vec<String>> {
+        let (_, be) = self.sign_entity(pos)?;
+        let said = |line| match line {
+            // (As it was written, to the letter.)
+            Tag::String(said) => said,
+            line => Text(line).to_legacy().trim_start_matches("\u{a7}r").trim_end_matches("\u{a7}r").to_string(),
+        };
+        Some(SignText::read(&be, front).messages.map(said).into())
+    }
+
+    /// A plugin writes on a sign. Its dye and its glow stay, and what a click on it did is gone.
+    pub(super) fn write_sign(&mut self, pos: P, front: bool, lines: &[String]) -> Result<(), String> {
+        let (ty, mut be) = self.sign_entity(pos).ok_or("no sign is there")?;
+        if lines.len() > 4 {
+            return Err(format!("a side of a sign has four lines, not {}", lines.len()));
+        }
+        let mut text = SignText::read(&be, front);
+        text.filtered = None;
+        text.messages = std::array::from_fn(|i| Text::plain(lines.get(i).map_or_else(String::new, |l| one_line(l))).0);
+        sign_fields(&mut be, Some((front, &text)), false);
+        self.world.set_block_entity(pos[0], pos[1], pos[2], ty, be);
+        self.mark_changed(pos);
+        Ok(())
     }
 
     /// A sign in the world reads its data (`SignBlockEntity.resolveLines`): where it has an
@@ -398,8 +429,9 @@ impl Sim {
             if !self.sign_other_editor(id, pos) && (matches!(a, Applicator::Honeycomb) || text.has_message(filter)) && self.sign_apply(pos, ty, &be, front, text.clone(), a) {
                 let be = self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default();
                 self.sign_click_commands(id, pos, &be, front);
-                self.consume_one(id, slot);
+                self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
+                self.consume_one(id, slot);
                 self.swing(id);
                 return Use::Done;
             }
@@ -494,7 +526,7 @@ impl Sim {
             return;
         }
         // A plugin may keep the old text or write other lines (`on-sign-change`).
-        let typed = if masks.is_empty() { Default::default() } else { lines.clone() };
+        let typed = lines.clone();
         let Some(lines) = self.plugin_sign_change(id, pos, front, lines) else {
             self.bx.sign_editors.remove(&k);
             self.sign_store(pos, ty, be);
@@ -518,15 +550,22 @@ impl Sim {
                 }
                 style.0.retain(|(k, _)| !matches!(k.as_str(), "color" | "bold" | "italic" | "obfuscated"));
                 line.clone()
+            } else if *line != typed[i] {
+                // (A plugin's own words, in the colours that it gives them.)
+                if line.contains('\u{a7}') {
+                    style.0.retain(|(k, _)| !matches!(k.as_str(), "color" | "bold" | "italic" | "obfuscated"));
+                }
+                line.clone()
             } else {
                 strip_formatting(line)
             };
             let styled = |line: String| {
+                let line = Text::plain(line);
                 if style.0.is_empty() {
-                    return Tag::String(line);
+                    return line.0;
                 }
-                let mut c = style.clone();
-                c.0.insert(0, ("text".to_string(), Tag::String(line)));
+                let mut c = line.into_compound();
+                c.0.extend(style.0.iter().cloned());
                 Tag::Compound(c)
             };
             let hidden = masks.get(i).filter(|_| line == typed[i]).map_or_else(|| line.clone(), |m| m.or_empty(&line));

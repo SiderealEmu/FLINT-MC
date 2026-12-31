@@ -14,7 +14,7 @@ impl Sim {
     /// All of these are drawn, or none if something is wrong with one of them.
     pub(super) fn plug_draw(&mut self, plugin: &str, id: i32, drawings: &[pl::Drawing]) -> Result<(), String> {
         let tick = self.tick;
-        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let own = &mut p.drawings;
         let mut told = own.told;
         let mut new: BTreeMap<(String, String), Own> = BTreeMap::new();

@@ -262,6 +262,12 @@ fn dressed(line: &str, colours: bool) -> String {
     let mut changed = !usual.is_empty();
     while let Some(c) = chars.next() {
         match c {
+            '§' if let Some(rgb) = crate::text::take_exact(&mut chars) => {
+                if colours {
+                    changed = true;
+                    out.push_str(&format!("\x1b[0;38;2;{};{};{}m", rgb >> 16, rgb >> 8 & 255, rgb & 255));
+                }
+            }
             // The game's own way to write colours: `§c` is red.
             '§' if let Some(at) = chars.clone().next().and_then(|c| "0123456789abcdefklmnor".find(c.to_ascii_lowercase())) => {
                 chars.next();

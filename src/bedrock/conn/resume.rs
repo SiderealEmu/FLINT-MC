@@ -42,6 +42,8 @@ impl Cipher {
 #[serde(default)]
 pub struct Record {
     peer: String,
+    /// The address its player joined at (come_back.rs).
+    came_by: String,
     uuid: String,
     name: String,
     /// The UUID its client knows itself by, when that is another (its accounts are linked).
@@ -118,6 +120,10 @@ pub struct Record {
     pictures: String,
     /// A plugin held the player still: the client leaves its walking keys alone until it is told.
     held_still: bool,
+    /// The player was in bed: the game woke it, but the client could not be told any more.
+    abed: bool,
+    /// How big the client knows its player to be, if not as big as any.
+    scale: Option<f32>,
     /// A plugin had the camera.
     in_scene: bool,
     other_angle: bool,
@@ -300,6 +306,9 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     };
     (c.seal, c.open) = (seal, open);
     c.restore(&rec, uuid);
+    if resume_game.anew {
+        return c.send_out(rx).await;
+    }
     resume_game.id = rec.entity_id;
     c.digging = cracks::Digging::going_on(&resume_game.busy);
     let (tx, events) = crate::game::post::post();
@@ -343,6 +352,7 @@ impl Conn {
         self.uuid = uuid;
         self.own_id = rec.own_id.as_deref().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or(uuid);
         self.name = rec.name.as_str().into();
+        self.came_by = rec.came_by.clone();
         self.profile = rec.profile.as_ref().map(|p| {
             Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: SkinData::new(&STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default()), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
         });
@@ -350,6 +360,7 @@ impl Conn {
         self.radius = rec.radius.clamp(2, (self.cfg.max_view() as i32).max(2));
         self.gamemode = rec.gamemode;
         self.sneaking = rec.sneaking;
+        self.own_scale = rec.scale.unwrap_or(1.0);
         self.loading_screen = rec.loading_screen;
         self.next_stack_id = rec.next_stack_id;
         self.own_body.shown = !rec.own_body_off;
@@ -386,7 +397,7 @@ impl Conn {
         sub.stage = Stage::Spawning;
         sub.restore(rec, uuid);
         sub.digging = cracks::Digging::going_on(&rec.busy);
-        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy };
+        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy, anew: false };
         let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();
         sub.say_language();
@@ -426,6 +437,7 @@ impl Conn {
         actors.extend(self.steps.left().map(|i| i as i64));
         actors.extend(self.mirror_actors().map(|i| i as i64));
         actors.extend(self.heads.actors());
+        actors.extend(self.menu_cart().map(i64::from));
         if playing {
             actors.extend(self.others.keys().map(|&id| id as i64));
         }
@@ -437,6 +449,7 @@ impl Conn {
         let (objectives, boss) = self.shown_by_commands();
         Record {
             peer: self.link.peer().to_string(),
+            came_by: self.came_by.clone(),
             uuid: self.uuid.to_string(),
             own_id: (self.own_id != self.uuid).then(|| self.own_id.to_string()),
             name: self.name.to_string(),
@@ -485,6 +498,8 @@ impl Conn {
             own_hull: if self.own_hull { super::super::hull::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
+            abed: self.abed,
+            scale: (self.own_scale != 1.0).then_some(self.own_scale),
             in_scene: self.in_scene,
             other_angle: self.other_angle,
         }
@@ -497,7 +512,7 @@ impl Conn {
         let _reader = crate::text::read_by(self.reads.as_ref());
         self.joined = true;
         if self.split.sub == 0 {
-            self.reg = Some(crate::upgrade::register(Edition::Bedrock));
+            self.reg = Some(crate::upgrade::register(crate::upgrade::Who::Bedrock { returns: false }));
         }
         self.login = None;
         self.link.logged_in();
@@ -598,6 +613,14 @@ impl Conn {
         if rec.playing {
             self.stage = Stage::Playing;
             self.spawn_sent = true;
+            if rec.abed {
+                // (Beside the bed, where the game saved it.)
+                self.sleeping(self.id, None);
+                self.teleport(self.pos);
+            } else {
+                // (Versions up to 0.9.0 left who had slept as small as in bed.)
+                self.own_size(0.6, 1.8);
+            }
         } else {
             // Still loading in: the client's own requests bring the rest, as on a join.
             self.stage = Stage::Spawning;

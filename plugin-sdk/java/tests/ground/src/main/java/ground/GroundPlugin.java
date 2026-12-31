@@ -15,6 +15,7 @@ public class GroundPlugin extends Plugin {
     public void onEnable() {
         new Command("sums").run(call -> {
             sums();
+            again(call.player());
             parts(call, 0);
         });
         new Command("job").aliases("work").run(call -> {
@@ -118,6 +119,17 @@ public class GroundPlugin extends Plugin {
 
     private static void same(Object got, Object want) {
         if (!want.equals(got)) throw new IllegalStateException(got + " is not " + want);
+    }
+
+    /** A player is the same one, however they were when each was made. */
+    private static void again(Player player) {
+        var playing = new java.util.HashSet<>(List.of(player));
+        player.setFood(player.food() - 3);
+        Player now = Server.getPlayer(player.id());
+        same(now.food(), player.food() - 3);
+        same(now, player);
+        same(playing.contains(now), true);
+        same(playing.stream().map(Player::name).toList(), List.of(player.name()));
     }
 
     /** What the SDKs for other languages work out, too. */

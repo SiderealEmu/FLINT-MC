@@ -66,7 +66,7 @@ fn fullness(pos: BlockPos) -> Option<(usize, usize)> {
 impl Rigging {
     /// What the gauge at `pos` hangs on. None if there is no gauge any more.
     fn behind(pos: BlockPos) -> Option<BlockPos> {
-        let block = server::get_block(pos);
+        let block = server::block(pos);
         is(&block, GAUGE).then(|| Direction::facing(&block).map(|front| pos.next(front.opposite())))?
     }
 
@@ -78,7 +78,7 @@ impl Rigging {
             Some((used, slots)) if used == slots => 3,
             Some((used, slots)) => 1 + (used * 2 >= slots) as usize,
         };
-        if block_property(&server::get_block(pos), "level") != Some(LEVELS[level]) {
+        if block_property(&server::block(pos), "level") != Some(LEVELS[level]) {
             _ = server::set_block_property(pos, "level", LEVELS[level]);
         }
         true
@@ -86,9 +86,9 @@ impl Rigging {
 
     /// Lets the rope at `pos` down by a block, if there is room below it.
     fn let_down(&self, player: &Player, pos: BlockPos) {
-        let end = (1..LONGEST).map(|down| pos.offset(0, -down, 0)).find(|&at| !hangs(&server::get_block(at)));
+        let end = (1..LONGEST).map(|down| pos.offset(0, -down, 0)).find(|&at| !hangs(&server::block(at)));
         let Some(end) = end else { return };
-        let there = server::get_block(end);
+        let there = server::block(end);
         let water = there == "minecraft:water[level=0]";
         if !(water || ["minecraft:air", "minecraft:cave_air"].contains(&there.as_str()))
             || server::set_block(end, &format!("{ROPE}[axis=y,waterlogged={water}]")).is_err()
@@ -98,7 +98,7 @@ impl Rigging {
         if player.game_mode != GameMode::Creative {
             server::take_item(player.id, ROPE, 1);
         }
-        server::play_sound("rigging:creak", end.center(), 1.0, 1.2, None);
+        _ = server::play_sound("rigging:creak", end.center(), 1.0, 1.2, None);
     }
 }
 
@@ -201,7 +201,7 @@ impl Plugin for Rigging {
 
     fn on_interact(&mut self, player: Player, hand: Hand, item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
         let Some(pos) = block else { return Outcome::Allow };
-        let there = server::get_block(pos);
+        let there = server::block(pos);
         // (Who sneaks places it against the rope, as any other block.)
         if !player.sneaking && hangs(&there) && item.is_some_and(|item| item.id == ROPE) {
             self.let_down(&player, pos);
@@ -212,13 +212,13 @@ impl Plugin for Rigging {
                 let lit = block_property(&there, "lit") == Some("true");
                 _ = server::set_block_property(pos, "lit", if lit { "false" } else { "true" });
                 let sound = if lit { "minecraft:block.fire.extinguish" } else { "minecraft:item.flintandsteel.use" };
-                server::play_sound(sound, pos.center(), 0.6, 1.4, None);
+                _ = server::play_sound(sound, pos.center(), 0.6, 1.4, None);
             }
             return Outcome::Cancel;
         }
         // (It is a button all the same: it goes in and gives power by itself.)
         if is(&there, BUTTON) && hand == Hand::MainHand && block_property(&there, "powered") == Some("false") {
-            server::play_sound("minecraft:block.bell.use", pos.center(), 1.0, 1.0, None);
+            _ = server::play_sound("minecraft:block.bell.use", pos.center(), 1.0, 1.0, None);
         }
         if hand == Hand::MainHand
             && let Some((used, slots)) = Rigging::behind(pos).and_then(fullness)
@@ -228,12 +228,12 @@ impl Plugin for Rigging {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         for pos in std::mem::take(&mut self.cut) {
-            if hangs(&server::get_block(pos)) {
+            if hangs(&server::block(pos)) {
                 continue; // Somebody would not have it cut.
             }
-            let below = (1..LONGEST).map(|down| pos.offset(0, -down, 0)).take_while(|&at| hangs(&server::get_block(at)));
+            let below = (1..LONGEST).map(|down| pos.offset(0, -down, 0)).take_while(|&at| hangs(&server::block(at)));
             for rope in below.collect::<Vec<_>>() {
                 server::break_block(rope, true);
             }
@@ -246,7 +246,6 @@ impl Plugin for Rigging {
             }
             there
         });
-        Outcome::Allow
     }
 }
 

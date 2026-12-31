@@ -78,6 +78,24 @@ impl Default for Drag {
         DRY
     }
 }
+/// The keys that a player goes anywhere with.
+const WALKS: u8 = {
+    use crate::game::mob::vehicle::boat::key;
+    key::LEFT | key::RIGHT | key::UP | key::DOWN | key::JUMP
+};
+/// Bedrock players who hold none of them stay at their place on a floor (`way_back`): how much of the way
+/// back they are sent in a tick, how far at most, and what is near enough.
+const BACK: f64 = 0.3;
+const HASTE: f64 = 0.3;
+const THERE: f64 = 0.02;
+/// A structure that is so much further off than it was has leapt.
+const LEAP: f64 = 8.0;
+/// Further off than this they were put somewhere else.
+const ELSEWHERE: f64 = 3.0;
+/// What a client saw so many ticks ago tells nothing of where it is, and one that has not answered so many
+/// questions is asked no more.
+const OLD: u64 = 30;
+const ASKS: usize = 40;
 /// Java clients are told places in these.
 const GRAIN: f64 = 4096.0;
 
@@ -112,6 +130,22 @@ pub struct Solids {
 impl Solids {
     pub fn is_empty(&self) -> bool {
         self.trail.is_empty() && self.feet.is_empty()
+    }
+
+    /// Structures and players who go to other areas take along what is known of them.
+    pub(super) fn hand_over(&mut self, deal: &areas::Deal, to: &mut areas::Levels) {
+        for (id, t) in self.trail.extract_if(.., |id, _| deal.one(*id).is_some()) {
+            areas::here(to, deal.one(id).expect("it goes")).mobs.solids.trail.insert(id, t);
+        }
+        for (id, f) in self.feet.extract_if(.., |id, _| deal.one(*id).is_some()) {
+            areas::here(to, deal.one(id).expect("they go")).mobs.solids.feet.insert(id, f);
+        }
+    }
+
+    /// Whether a structure is somewhere else at once than where its last tick left it. (Whoever stands
+    /// on it goes there too.)
+    pub(super) fn leapt(&self, id: i32, pos: P3) -> bool {
+        self.trail.get(&id).and_then(|t| t.back()).is_some_and(|s| mob::motion::len2(minus(s.pos, pos)) > LEAP * LEAP)
     }
 
     /// Which block of which structure an entity stands for that only this player has. (For one
@@ -177,6 +211,13 @@ pub struct On {
     pub air: u32,
 }
 
+impl Footing {
+    /// They stand still aboard something that moves.
+    pub fn stands_still(&self) -> bool {
+        self.still == Some(true)
+    }
+}
+
 impl On {
     /// Where the feet are in the structure.
     #[cfg(test)]
@@ -223,6 +264,19 @@ pub struct Footing {
     last: Option<P3>,
     step: P3,
     took: VecDeque<P3>,
+    /// The ticks a Bedrock client was asked about, the last one it said it saw, and the one it had seen as it
+    /// was at `last`.
+    asks: VecDeque<u64>,
+    heard: Option<u64>,
+    then: Option<u64>,
+    /// Since when they hold no key, on a floor; the place on which structure they stay at; and how
+    /// far they were sent back there in the ticks their client may not have heard of.
+    rests: Option<u64>,
+    place: Option<(i32, P3)>,
+    fixes: VecDeque<(u64, [f64; 2])>,
+    /// Whether they stand still aboard something that moves, as everyone was told (`Event::StandsAboard`; no one
+    /// yet: a client may know it from before a live update).
+    still: Option<bool>,
     /// The tick of their last jump, and whether they have yet to jump once more.
     leapt: Option<u64>,
     again: bool,
@@ -591,7 +645,13 @@ impl Sim {
             let feet = [(b.min[0] + b.max[0]) / 2.0, b.min[1], (b.min[2] + b.max[2]) / 2.0];
             let there = turn::turned(now.1, turn::turned(turn::undone(was.1), minus(feet, was.0)));
             let grounded = i < stood && self.is_grounded(e);
+            let place = |sim: &Self| sim.mobs.list.get(&e).map(|m| m.pos);
+            let before = place(self);
             self.nudge_entity(e, minus([0, 1, 2].map(|i| now.0[i] + there[i]), feet));
+            if let (Some(a), Some(b)) = (before, place(self)) {
+                // (No steps of its own: a sailor who stands aboard does not walk.)
+                self.mobs.list.get_mut(&e).into_iter().for_each(|m| mob::body::carried(m, minus(b, a)));
+            }
             // (Who is only moved sideways has met no floor on that way, but the one under them came
             // along. In the air they could hardly walk, and would find no way.)
             if grounded && !self.is_grounded(e) {
@@ -614,6 +674,9 @@ impl Sim {
             // (Only the low bits come back.)
             if let Some(n) = f.asked.iter().position(|t| *t as u32 == tick) {
                 f.asked.drain(..=n);
+            }
+            if let Some(n) = f.asks.iter().position(|t| *t as u32 == tick) {
+                f.heard = f.asks.drain(..=n).last();
             }
         }
     }
@@ -696,6 +759,7 @@ impl Sim {
         let Some(f) = self.mobs.solids.feet.get_mut(&id) else { return };
         if bedrock {
             f.step = minus(feet, f.last.replace(feet).unwrap_or(feet));
+            f.then = f.heard;
             let on = self.bedrock_on(id, feet, width, pos.on_ground);
             if let Some(f) = self.mobs.solids.feet.get_mut(&id) {
                 if on.is_some_and(|o| o.air == 1) && f.step[1] > 0.15 {
@@ -872,11 +936,13 @@ impl Sim {
                 continue;
             }
             let mut best: Option<(f64, On)> = None;
-            for ago in (0..LAG).filter(|_| !jumps) {
+            // (First where their client had it: on a floor that stays level all others are as near.)
+            let seen = f.heard.map(|t| self.tick - t.min(self.tick)).filter(|&ago| ago <= OLD);
+            for ago in seen.into_iter().chain(0..LAG).filter(|_| !jumps) {
                 let Some((shape, then, _)) = self.stood_lately(structure, self.tick - ago.min(self.tick)) else { continue };
                 Stands { shape: &shape, pos: then.pos, turn: then.turn }.each_in(&under(NEAR_BEDROCK, NEAR_BEDROCK), |b| {
                     let gap = feet[1] - b.bb.max[1];
-                    if gap.abs() < NEAR_BEDROCK && best.as_ref().is_none_or(|b| gap.abs() < b.0) {
+                    if gap.abs() < NEAR_BEDROCK && best.as_ref().is_none_or(|b| gap.abs() < b.0 - 1.0e-6) {
                         let at = then.inside([feet[0], b.bb.max[1], feet[2]]);
                         best = Some((gap.abs(), On { structure, at, walk: [0.0; 3], air: 0 }));
                     }
@@ -895,14 +961,83 @@ impl Sim {
         None
     }
 
+    /// How far a Bedrock player who holds no key is to go in this tick, sideways, to be back at their place
+    /// on the floor: each speed a client is told takes the place of the one before, so whenever it
+    /// hears of two at once, or of none, they are left behind or run ahead. None: they walk, or it is not
+    /// known what their client has seen.
+    fn way_back(&self, id: i32, f: &mut Footing) -> Option<[f64; 2]> {
+        let (p, now) = (&self.players[&id], self.tick);
+        let Some(on) = f.on.filter(|o| o.air == 0 && p.ride_keys & WALKS == 0 && p.hurt_time == 0) else {
+            (f.rests, f.place) = (None, None);
+            f.fixes.clear();
+            return None;
+        };
+        let since = *f.rests.get_or_insert(now);
+        f.heard.filter(|t| now - t <= OLD)?;
+        // (By then it had heard that they are not to go on as they did.)
+        let Some((then, feet)) = f.then.filter(|&t| t > since && now - t <= OLD).zip(f.last) else { return Some([0.0; 2]) };
+        let floor = self.mobs.solids.stood(on.structure, then)?;
+        let (_, place) = *f.place.get_or_insert((on.structure, floor.inside(feet)));
+        let off = minus(floor.outside(place), feet);
+        if f.place.is_some_and(|p| p.0 != on.structure) || off[0].hypot(off[2]) > ELSEWHERE {
+            f.place = None;
+            f.fixes.clear();
+            return Some([0.0; 2]);
+        }
+        f.fixes.retain(|x| x.0 > then);
+        let left = [0, 2].map(|i| off[i] - f.fixes.iter().map(|x| x.1[i / 2]).sum::<f64>());
+        let far = left[0].hypot(left[1]);
+        if far < THERE {
+            return Some([0.0; 2]);
+        }
+        let fix = left.map(|v| v * BACK.min(HASTE / far));
+        f.fixes.push_back((now, fix));
+        Some(fix)
+    }
+
+    /// Asks a Bedrock client on a structure to say when it has seen this tick.
+    fn ask_bedrock(&self, id: i32, f: &mut Footing) {
+        if f.on.is_none() {
+            f.asks.clear();
+            (f.heard, f.then) = (None, None);
+        } else if f.asks.len() < ASKS {
+            f.asks.push_back(self.tick);
+            self.players[&id].send(Event::Stamp(self.tick as u32));
+        }
+    }
+
+    /// Whether a player stands still, by themselves, on something that takes them along: everyone hears of
+    /// it as that changes.
+    fn stands_aboard(&mut self, id: i32, f: &mut Footing, there: bool) {
+        let now = self.tick;
+        let still = there
+            && self.players.get(&id).is_some_and(|p| p.ride_keys & WALKS == 0)
+            && f.on.filter(|o| o.air == 0).is_some_and(|o| {
+                let at = |tick| self.mobs.solids.stood(o.structure, tick).map(|s: Stood| s.outside(o.at));
+                at(now).zip(at(now.saturating_sub(5))).is_some_and(|(a, b)| (a[0] - b[0]).hypot(a[2] - b[2]) > 0.01)
+            });
+        if f.still.replace(still) != Some(still) {
+            self.broadcast(Event::StandsAboard { id, on: still });
+        }
+    }
+
+    /// The player themselves for who is on a structure (`Event::OpenScreen`): what a menu opens on goes along with them.
+    pub(super) fn goes_along(&self, id: i32, kind: menu::MenuKind) -> Option<i32> {
+        (matches!(kind, menu::MenuKind::Chest(_)) && self.on_structure(id)).then_some(id)
+    }
+
     /// Takes a Bedrock player along with the floor, or pushes them: their client is told how
     /// fast it goes, which is as fast as that and as they go themselves. (There is no more to
     /// be had: it has no way to add to its speed.)
     fn take_bedrock_along(&mut self, id: i32, f: &mut Footing, near: &[(i32, Arc<Shape>)]) {
         f.on = f.on.filter(|o| near.iter().any(|n| n.0 == o.structure));
         let floor = f.on.filter(|o| o.air == 0).and_then(|o| Some((o, self.stood_lately(o.structure, self.tick)?)));
+        let back = self.way_back(id, f);
         let d = match (floor, f.on) {
-            (Some((on, (_, at, was))), _) => minus(at.outside(on.at), was.outside(on.at)),
+            (Some((on, (_, at, was))), _) => {
+                let place = f.place.filter(|_| back.is_some()).map_or(on.at, |(_, p)| [p[0], on.at[1], p[2]]);
+                minus(at.outside(place), was.outside(place))
+            }
             // (In the air they go on as they were.)
             (None, Some(_)) => {
                 // What was on its way when they jumped has them on the ground again, or so
@@ -918,12 +1053,16 @@ impl Sim {
             }
             (None, None) => self.pushed_by(id, near).unwrap_or_default(),
         };
-        if d.iter().any(|v| v.abs() > 1.0e-4) {
+        // (As the floor stops they are told so, or they would slide on.)
+        let went = |t: &P3| t[0].hypot(t[2]) > 1.0e-4;
+        let stops = back.is_some() && f.took.front().is_some_and(went);
+        if d.iter().any(|v| v.abs() > 1.0e-4) || stops || back.is_some_and(|b| b != [0.0; 2]) {
             // (Their last step was with the floor as it went some ticks ago: most likely so
             // that they did least themselves.)
             let own = |t: &P3| [0, 2].map(|i| f.step[i] - t[i]);
             let least = |a: &[f64; 2], b: &[f64; 2]| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1]));
             let own = f.took.iter().map(own).min_by(least).unwrap_or([f.step[0], f.step[2]]).map(|v| (v * f.drag.ground).clamp(-0.4, 0.4));
+            let own = back.unwrap_or(own);
             let up = if d[1] > 0.0 { d[1] } else { d[1] - f.drag.falls };
             self.players[&id].send(Event::Impulse([d[0] + own[0], up, d[2] + own[1]]));
         }
@@ -1149,10 +1288,15 @@ impl Sim {
                 self.players[&id].send(Event::MobsHidden(gone));
             }
             self.let_go(id, f, None);
+            if f.still == Some(true) {
+                self.stands_aboard(id, f, false);
+            }
             return false;
         }
+        self.stands_aboard(id, f, true);
         if self.players[&id].snap.edition == Edition::Bedrock {
             self.take_bedrock_along(id, f, &near);
+            self.ask_bedrock(id, f);
             return true;
         }
         self.shove_nobody(id, f);

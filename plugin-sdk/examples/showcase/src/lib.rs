@@ -48,7 +48,7 @@ impl Plugin for Showcase {
         let _ = std::fs::write(JOINS, self.joins.to_string());
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         self.joins += 1;
         let _ = std::fs::write(JOINS, self.joins.to_string());
         let edition = match player.edition {
@@ -57,12 +57,10 @@ impl Plugin for Showcase {
         };
         player.send_message(&format!("{}Welcome, {}! {}You joined from {edition} Edition (join #{}).", color::GREEN, player.name, color::GRAY, self.joins));
         player.send_title(&format!("{}Hi {}", color::GOLD, player.name), "Have fun");
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         info!("{} left", player.name);
-        Outcome::Allow
     }
 
     fn on_chat(&mut self, player: Player, message: String) -> ChatOutcome {
@@ -123,7 +121,7 @@ impl Plugin for Showcase {
                         GameMode::Adventure => "Adventure",
                         GameMode::Spectator => "Spectator",
                     };
-                    let under = server::get_block(b.offset(0, -1, 0));
+                    let under = server::block(b.offset(0, -1, 0));
                     server::reply(&format!("You are at {} {} {} in {mode} mode, standing on {under}", b.x, b.y, b.z));
                 }
                 None => server::reply(&format!("{} player(s) online", server::online_players().len())),
@@ -132,7 +130,7 @@ impl Plugin for Showcase {
                 let (Some(p), Some(block)) = (sender.player(), args.first()) else { return Outcome::Cancel };
                 let below = p.block_pos().offset(0, -1, 0);
                 match server::set_block(below, block) {
-                    Ok(()) => server::reply(&format!("Now {}", server::get_block(below))),
+                    Ok(()) => server::reply(&format!("Now {}", server::block(below))),
                     Err(e) => server::reply(&format!("{}{e}", color::RED)),
                 }
             }
@@ -238,24 +236,21 @@ impl Plugin for Showcase {
         Outcome::Cancel
     }
 
-    fn on_death(&mut self, player: Player, message: String) -> Outcome {
+    fn on_death(&mut self, player: Player, message: String) {
         info!("{} died: {message}", player.name);
-        Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         if let Some(id) = self.later.remove(&task) {
-            server::send_message(id, &format!("{}Later!", color::AQUA));
+            _ = server::send_message(id, &format!("{}Later!", color::AQUA));
         }
-        Outcome::Allow
     }
     /// Other plugins can ask whether this one is there: a `showcase:ping` gets a pong.
-    fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
+    fn on_message(&mut self, from: String, topic: String, payload: String) {
         if topic == "showcase:ping" {
             server::broadcast(&format!("{}Pong from showcase to {from} ({payload})", color::GRAY));
-            server::publish("showcase:pong", &payload);
+            _ = server::publish("showcase:pong", &payload);
         }
-        Outcome::Allow
     }
 
     fn on_ask(&mut self, _from: String, question: String, _details: String) -> Reply {

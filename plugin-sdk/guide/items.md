@@ -23,10 +23,11 @@ impl Plugin for Gems {
 
 - **The id** is the plugin's id and the item's name: plugin `gems` and item `ruby` make
   `gems:ruby`. Use it wherever the API takes an item id (`give`, `take_item`,
-  `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`), and events report it the
-  same way (`stack.id == "gems:ruby"`). In what a plugin brings (recipes, loot, drops, ore,
-  what a plant grows on) the short name will do: `dirt` is `minecraft:dirt`, `#planks` is
-  `#minecraft:planks`, and `ruby`, which the game does not have, the plugin's own.
+  `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`). In what a plugin brings (recipes,
+  loot, drops, ore, what a plant grows on) and in what it asks the server for, the short name will
+  do: `dirt` is `minecraft:dirt`, `#planks` is `#minecraft:planks`, and `ruby`, which the game does
+  not have, the plugin's own. That goes for its blocks, mobs, sounds, particles, enchantments,
+  recipes and biomes as well. Events always tell the whole id: `stack.id == "gems:ruby"`.
 - **The picture** is a PNG file's bytes: square, 16x16 like the game's own items (up to
   512x512), or the name of [one of the game's](#the-games-own-pictures). Names use lowercase
   letters, digits and `_`.
@@ -235,14 +236,13 @@ Content::new()
             .stage(18, include_bytes!("../assets/ruby_bow_3.png"))
             .durability(500)))
 
-fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) -> Outcome {
+fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks: u32, _finished: bool) {
     if item.id == "gems:ruby_bow" && ticks >= 5 {
         let power = (ticks as f32 / 20.0).min(1.0);
         let _ = player.shoot(&Shot::new("minecraft:arrow", 3.0 * power).damage(9.0 * power));
         let _ = server::wear_item(player.id, hand, 1);
         let _ = server::set_item_cooldown(player.id, "gems:ruby_bow", 20);
     }
-    Outcome::Allow
 }
 ```
 
@@ -375,7 +375,9 @@ let key = ItemStack::new("tripwire_hook", 1).named("§6Key").components("{custom
 
 `key.component("custom_data.door")` is `Some("3")` then: a text comes as it is, a number as digits, and more than that as
 JSON. `server::read_data` reads any data of the game's so, a mob's (`Health`) or a sign's (`front_text.messages[0]`).
-In JavaScript and Python components are said as an object or a dict, and `itemData(item).door` and
+In JavaScript and Python the usual ones stand beside the name of the item: `{ id: 'leather_boots', color: '#ff0000', unbreakable: true }`,
+`ItemStack("potion", potion="strength")`. So do `glow`, `maxStackSize`, `customModelData`, `itemModel`, `rarity`, `maxDamage`, `hideTooltip`,
+`profile`, `trim`, `attributes` and `customData` (`max_stack_size` and so on in Python). All others are said as an object or a dict in `components`, and `itemData(item).door` and
 `item_data(item)["door"]` read what is yours. Told back as a whole, the names in it are whole:
 `{"minecraft:custom_data":{door:3}}`. A component the game does not
 know, or one with a value that it cannot read, does nothing: the log says so once, and what may have been meant.
@@ -571,12 +573,21 @@ crafts:
 for item in server::items() {
     // "minecraft:oak_planks", "Oak Planks", 64, Some(CreativeTab::Construction)
     info!("{} is called {}", item.id, item.name);
+    if let Some(food) = item.food {
+        // 5 half drumsticks and a saturation of 6 for bread; other plugins' food has it too.
+        server::set_item_lines(&item.id, &[format!("§7Fills {} of 20", food.nutrition)])?;
+    }
 }
 for recipe in server::recipes_for("gems:wand") {
     // Each ingredient is a list of the items that will do.
     let cells = recipe.ingredients.iter().map(|any| any.first());
 }
 ```
+
+`set_item_lines` puts lines under the name of an item, the game's own or another plugin's, wherever a
+player sees it: colours (`§7`) and icons work in them. They are only in what players are sent. The items
+stay as they are, stack as ever and lose the lines when the plugin stops. Say them in `enable`: who has
+the item already reads new lines when it is sent to them again.
 
 - `items` lists every item once: the game's in the order of the creative inventory, those in
   no tab (command blocks, barriers), then every plugin's own. The list stays the same while

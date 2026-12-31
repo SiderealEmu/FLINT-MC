@@ -4,7 +4,7 @@ mod check;
 mod file;
 mod vanilla;
 
-pub use file::{save_setting, toml_string};
+pub use file::{keep_private, save_setting, toml_string};
 use serde::Deserialize;
 use std::path::Path;
 
@@ -238,6 +238,11 @@ const AUTO: &str = "auto";
 
 /// A number, or "auto": then the usual one until the machine is known.
 fn view_or_auto<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error> {
+    Ok(number_or_auto(d)?.unwrap_or(USUAL_VIEW))
+}
+
+/// A number, or "auto": None.
+fn number_or_auto<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u32>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Set {
@@ -245,8 +250,8 @@ fn view_or_auto<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error>
         Word(String),
     }
     match Set::deserialize(d) {
-        Ok(Set::Number(n)) => Ok(n),
-        Ok(Set::Word(w)) if w.eq_ignore_ascii_case(AUTO) => Ok(USUAL_VIEW),
+        Ok(Set::Number(n)) => Ok(Some(n)),
+        Ok(Set::Word(w)) if w.eq_ignore_ascii_case(AUTO) => Ok(None),
         _ => Err(serde::de::Error::custom(format!("expected a number or \"{AUTO}\""))),
     }
 }
@@ -433,13 +438,22 @@ impl LooksConfig {
 }
 
 /// Live updates: a new Flint binary takes over without disconnecting anyone.
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct UpgradeConfig {
     /// Update by itself when the binary on disk changes.
     pub watch: bool,
     /// The binary an update starts; empty: the file this server was started from.
     pub binary: String,
+    /// Bedrock games whose lists an update changes join again by themselves; false: the update
+    /// waits until they have left (bedrock/conn/come_back.rs).
+    pub bedrock_rejoin: bool,
+}
+
+impl Default for UpgradeConfig {
+    fn default() -> Self {
+        Self { watch: false, binary: String::new(), bedrock_rejoin: true }
+    }
 }
 
 /// Skins across editions (see `crate::skin`).
@@ -511,15 +525,25 @@ impl Default for TuningConfig {
 #[serde(default)]
 pub struct FarTerrainConfig {
     pub enabled: bool,
-    /// Chunks around a player that are real (everything ticks and can be touched there).
-    pub real_distance: u32,
+    /// Chunks around a player that are real (everything ticks and can be touched there). None:
+    /// as far as the world runs, and never less than usual.
+    #[serde(deserialize_with = "number_or_auto")]
+    pub real_distance: Option<u32>,
     /// The most a player sees, surface chunks included (takes the place of `view_distance`).
-    pub view_distance: u32,
+    /// None: what `view_distance` says if the owner has set that, else `fitting`.
+    #[serde(deserialize_with = "number_or_auto")]
+    pub view_distance: Option<u32>,
+    /// The most for this machine, where the owner leaves it open (`crate::machine`).
+    #[serde(skip)]
+    pub fitting: u32,
 }
+
+/// How far the world is real under far terrain, at the least, unless the owner says so.
+const USUAL_REAL: u32 = 10;
 
 impl Default for FarTerrainConfig {
     fn default() -> Self {
-        Self { enabled: false, real_distance: 8, view_distance: 96 }
+        Self { enabled: true, real_distance: None, view_distance: None, fitting: crate::world::far::MAX_VIEW }
     }
 }
 
@@ -527,22 +551,29 @@ impl Config {
     /// The most chunks around a player that are sent: with far terrain on, surface chunks
     /// reach past `view_distance` (in worlds that have them).
     pub fn max_view(&self) -> u32 {
-        self.far_terrain.options().map_or(self.view_distance, |o| o.view_distance as u32)
+        self.far().map_or(self.view_distance, |o| o.view_distance as u32)
     }
 
     /// How far around a player the world is real: loaded, ticking, with its mobs.
     pub fn real_view(&self) -> u32 {
-        self.far_terrain.options().map_or(self.view_distance, |o| o.real_distance as u32)
+        self.far().map_or(self.view_distance, |o| o.real_distance as u32)
     }
-}
 
-impl FarTerrainConfig {
-    /// The settings in use, if far terrain is on.
-    pub fn options(&self) -> Option<crate::world::far::FarOptions> {
-        self.enabled.then(|| {
-            let view = self.view_distance.clamp(3, crate::world::far::MAX_VIEW) as i32;
-            crate::world::far::FarOptions { real_distance: (self.real_distance as i32).clamp(3, view), view_distance: view }
-        })
+    /// Far terrain's distances, if it is on. An owner who has set `view_distance` and says
+    /// nothing else has said how far players see: surface chunks then only fill what of that is
+    /// not real, and there are none if all of it is.
+    pub fn far(&self) -> Option<crate::world::far::FarOptions> {
+        let far = &self.far_terrain;
+        if !far.enabled {
+            return None;
+        }
+        let real = far.real_distance.unwrap_or(self.simulation_distance.max(USUAL_REAL));
+        let open = if self.left.view_distance { far.fitting } else { self.view_distance };
+        if far.view_distance.is_none() && open <= real {
+            return None;
+        }
+        let view = far.view_distance.unwrap_or(open).clamp(3, crate::world::far::MAX_VIEW) as i32;
+        Some(crate::world::far::FarOptions { real_distance: (real as i32).clamp(3, view), view_distance: view })
     }
 }
 
@@ -838,7 +869,8 @@ fit_to_machine = true
 # which the game itself limits to what the device can show (Java goes up to 32, the
 # strongest consoles to about 36, Windows PCs further still). Lower it to save memory
 # and bandwidth; [tuning] can give weak devices less. "auto": 36, or less (never under 10)
-# where the machine is slow or has little memory.
+# where the machine is slow or has little memory, and in the overworld as far as
+# [far_terrain] reaches, which costs far less.
 view_distance = "auto"
 # How far around each player the world runs: mobs move and spawn, crops grow, redstone and
 # furnaces work (vanilla's simulation-distance). Chunks farther away are only shown.
@@ -1182,16 +1214,18 @@ min_view_distance = 4
 # underneath). They cost about a quarter of a real chunk to make, are never saved and never
 # tick, so players can see much further for the same work. When a player comes near, the
 # real chunk takes the surface chunk's place. Chunks that already exist are shown as they
-# are. Works on Java and Bedrock without mods.
+# are. Works on Java and Bedrock without mods. false: real chunks only, out to view_distance.
 [far_terrain]
-enabled = false
-# Chunks around each player that are real.
-real_distance = 8
+enabled = true
+# Chunks around each player that are real. "auto": simulation_distance, and never under 10.
+real_distance = "auto"
 # The most a player sees, surface chunks included. With far terrain on, this takes the
 # place of view_distance: each player still gets what their own game asks for, up to
 # this, and [tuning] still shortens it for a device that falls behind. 96 is the most
-# there is: Bedrock on a PC goes that far, consoles to 16 to 36, Java to 32.
-view_distance = 96
+# there is: Bedrock on a PC goes that far, consoles to 16 to 36, Java to 32. "auto": the
+# number view_distance has at the top of this file; if that is "auto" too, 96, or less
+# where the machine is slow or has little memory.
+view_distance = "auto"
 
 # Land made ahead (the overworld of a world with vanilla terrain or a plugin's): while the
 # server has little to do, it slowly makes the land around the spawn that nobody has been to
@@ -1279,6 +1313,11 @@ kick_after = 0
 watch = false
 # The binary an update starts; empty: the file this server was started from.
 binary = ""
+# Plugins and data packs that come, go or change with an update may change what a game is told as
+# it joins (its list of items, say). Java games are told again without leaving. A Bedrock game
+# has to join again, which Flint has it do by itself: the player sees a loading screen and is
+# back. false: such an update waits until those players have left.
+bedrock_rejoin = true
 
 # Backups of the world: `/backup now` takes one while everybody plays on, `/backup list` shows
 # them and `/backup restore <number>` takes the world back to one (docs/backups.md). Each is a
@@ -1342,6 +1381,11 @@ impl Config {
         DIFFICULTIES.iter().position(|n| n.eq_ignore_ascii_case(&self.difficulty)).unwrap_or(1) as u8
     }
 
+    /// Whether the settings hold a password or a key.
+    pub fn holds_secrets(&self) -> bool {
+        [&self.rcon.password, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
+    }
+
     /// What a settings file says.
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut cfg = check::read(text)?;
@@ -1370,6 +1414,9 @@ impl Config {
                 let mut cfg = Self::parse(&moved.text)?;
                 (cfg.remarks, cfg.news) = (moved.remarks, moved.news);
                 cfg.remarks.extend(vanilla::beside(theirs.parent().unwrap_or(Path::new("."))));
+                if theirs.with_file_name("allowlist.json").exists() {
+                    cfg.news.extend(vanilla::lists_of_bedrock(theirs.parent().unwrap_or(Path::new("."))));
+                }
                 if let Err(e) = vanilla::write(path, &theirs, &moved.text) {
                     cfg.remarks.push(format!("Could not write {}, so the settings are read from {} at every start: {e}", path.display(), vanilla::FILE));
                 }
@@ -1406,6 +1453,28 @@ mod tests {
         assert_eq!(parsed.generator_settings, d.generator_settings);
         assert_eq!(parsed.java.lan_visibility, d.java.lan_visibility);
         assert_eq!(parsed.idle_terrain, d.idle_terrain);
+        assert_eq!(format!("{:?}", parsed.far_terrain), format!("{:?}", d.far_terrain));
+    }
+
+    /// Far terrain is on by itself, and never shows more than the owner allows or runs less of
+    /// the world than they ask for.
+    #[test]
+    fn far_terrain_keeps_to_the_other_distances() {
+        let far = |text: &str| Config::parse(text).unwrap().far().map(|o| (o.real_distance, o.view_distance));
+        assert_eq!((far(""), far(DEFAULT_FILE)), (Some((10, 96)), Some((10, 96))));
+        assert_eq!(far("view_distance = 24"), Some((10, 24)));
+        assert_eq!(far("view_distance = 10"), None);
+        assert_eq!(far("view_distance = 10\n[far_terrain]\nview_distance = 48"), Some((10, 48)));
+        assert_eq!(far("simulation_distance = 16"), Some((16, 96)));
+        assert_eq!(far("simulation_distance = 4"), Some((10, 96)));
+        assert_eq!(far("[far_terrain]\nreal_distance = 4\nview_distance = 16"), Some((4, 16)));
+        assert_eq!(far("[far_terrain]\nreal_distance = 12\nview_distance = 12"), Some((12, 12)));
+        assert_eq!(far("[far_terrain]\nenabled = false"), None);
+        // A file from before it was on by itself.
+        assert_eq!(far("[far_terrain]\nenabled = false\nreal_distance = 8\nview_distance = 96"), None);
+        let cfg = Config::parse("view_distance = 10").unwrap();
+        assert_eq!((cfg.max_view(), cfg.real_view()), (10, 10));
+        assert!(Config::parse("[far_terrain]\nview_distance = \"far\"").is_err());
     }
 
     #[test]

@@ -107,6 +107,16 @@ pub struct PlayedOn {
     pub controls: crate::plugin::Controls,
 }
 
+/// Who sees a player all the same that a plugin has hidden.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SeenBy {
+    Nobody,
+    /// Those with a permission.
+    Holders(String),
+    /// These, wherever they are.
+    Only(Vec<uuid::Uuid>),
+}
+
 pub struct Player {
     pub snap: PlayerSnapshot,
     /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
@@ -165,11 +175,11 @@ pub struct Player {
     /// `spawnExtraParticlesOnFall`: the landing after a mace smash throws up dust.
     pub smash_landing: bool,
     /// Frost Walker and Soul Speed (sim/enchant_effects.rs).
-    pub boots: super::sim::enchant_effects::Boots,
+    pub(crate) boots: super::sim::enchant_effects::Boots,
     /// What the data packs' enchantments on this player are at (sim/enchant_fx.rs).
     pub fx: Option<Box<super::enchant_fx::Worn>>,
     /// The spear's jab and charge (sim/spear.rs).
-    pub spear: super::sim::spear::SpearState,
+    pub(crate) spear: super::sim::spear::SpearState,
     /// The mob this player rides (sim/riding.rs).
     pub vehicle: Option<i32>,
     /// What the client knows of the mount's effects (sim/rider_news.rs).
@@ -323,6 +333,8 @@ pub struct Player {
     /// holds the player queues with `stat_later`.
     pub stats: Box<super::stats::Stats>,
     pub stats_later: Vec<(super::stats::Stat, i32)>,
+    /// They came without anything saved of them: this is their first time here.
+    pub newcomer: bool,
     /// What the scoreboard criteria health, food, air, armor, xp and level last saw
     /// (vanilla `lastHealthScore` and its kin), and whether the player was dead then.
     pub scores_seen: [i32; 6],
@@ -368,7 +380,9 @@ pub struct Player {
     pub(in crate::game) watching: Option<Box<super::sim::watch::Watching>>,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
-    pub hidden: Option<Option<String>>,
+    pub hidden: Option<SeenBy>,
+    /// Whose games do not show their body, and nothing else is different (a plugin's doing). Sorted.
+    pub out_of_view_of: Vec<uuid::Uuid>,
     /// Who and what takes no notice of them (a plugin's doing).
     pub unnoticed_by: Onlookers,
     /// Why the server sent them away, if it did: they are gone in a moment.
@@ -383,6 +397,9 @@ pub struct Player {
     pub cannot_see: Vec<i32>,
     /// Whether they were online when a live update (or a backup) took the game's place.
     pub carried_over: bool,
+    /// Their game went through joining again for that (sim/returning.rs): the world is not on their
+    /// screen all along.
+    pub told_anew: bool,
     /// The blocks plugins show this player in place of the real ones, and since when it digs at
     /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
@@ -834,6 +851,7 @@ impl Player {
             warden: Default::default(),
             stats: Default::default(),
             stats_later: Vec::new(),
+            newcomer: false,
             scores_seen: [i32::MIN; 6],
             scores_of_dead: false,
             turn_ended: u64::MAX,
@@ -856,6 +874,7 @@ impl Player {
             area: 0,
             watching: None,
             hidden: None,
+            out_of_view_of: Vec::new(),
             unnoticed_by: Onlookers::empty(),
             kicked: None,
             language: "en_us".into(),
@@ -863,6 +882,7 @@ impl Player {
             has_menu: true,
             cannot_see: Vec::new(),
             carried_over: false,
+            told_anew: false,
             mirages: Default::default(),
             seas: Default::default(),
             storm_leaves: Default::default(),
@@ -1293,7 +1313,7 @@ impl Player {
         let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
         // (Mostly at the end; a crafter has its result behind them.)
         let shown = screen == 0 || self.menu.slots.iter().rev().any(|s| matches!(s.at, super::menu::At::Inv(_)));
-        let news = self.inv.take_changed(screen, shown);
+        let news = self.inv.take_changed(screen, shown, self.menu.kind == super::menu::MenuKind::Crafter);
         if news == 0 {
             return 0;
         }

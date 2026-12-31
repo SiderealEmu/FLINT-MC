@@ -9,11 +9,18 @@ const isRun = (run, name) => {
 
 // `setInterval(...)` at the top of a file: nothing can be before the plugin runs, so it begins then.
 const [early, begun] = [[], new Map()]
-function schedule(first, again) {
-  if (isRunning()) return server.schedule(first, again)
+// (`after(2 + i / 2, ...)`: ticks are whole.)
+const whole = time => (time > 0 && typeof time === 'number' ? Math.ceil(time) : time)
+// The numbers of tasks grow.
+let last = 0
+function schedule(...times) {
+  const [first, again] = times.map(whole)
+  if (isRunning()) return (last = server.schedule(first, again))
   early.push([first, again])
   return -early.length
 }
+/** Whether something is to be run already, which can be all that a plugin does. */
+export const isAnythingEarly = () => tasks.size > 0
 /** The plugin runs from now on. */
 export function startEarly() {
   for (const [i, when] of early.entries()) {
@@ -45,6 +52,16 @@ export function cancel(of) {
   const task = begun.get(of) ?? of
   if (tasks.delete(task) && isRunning()) server.cancelTask(task)
 }
+// `clock.cancel()`, for the number that they gave.
+Object.defineProperty(Number.prototype, 'cancel', {
+  configurable: true,
+  writable: true,
+  value() {
+    const task = Number(this)
+    if (!Number.isInteger(task) || task > last || task < -early.length) throw new TypeError(`${task}.cancel(): only what \`after\` and \`every\` gave can be cancelled like that`)
+    cancel(task)
+  },
+})
 /** `await sleep(20)`: goes on a second later. The server does not wait meanwhile. */
 export const sleep = time => new Promise(resolve => after(ticks(time, 'sleep: the time'), resolve))
 

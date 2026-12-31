@@ -294,6 +294,12 @@ fn a_menu_with_slots_that_cannot_be_is_refused() {
     assert_eq!(show(menu(vec![slot(1, &["#no_such_tag"])], GiveBack)), Err("there is no item tag #minecraft:no_such_tag".into()));
     assert!(show(menu(vec![slot(1, &[])], Stash("Not A Name".into()))).is_err());
     assert_eq!(show(menu(vec![slot(1, &["emerald", "#minecraft:swords"])], Stash("a_name-1".into()))), Ok(()));
+    // A stash that nothing is said of is open wherever there is no button.
+    let item = pl::ItemStack { id: "stick".into(), count: 1, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    let button = pl::MenuItem { slot: 4, item };
+    let bag = pl::ItemMenu { items: vec![button], ..menu(vec![], Stash("bag".into())) };
+    assert_eq!(show(bag), Ok(()));
+    assert_eq!(s.open_items(id).iter().map(|(slot, _)| *slot).collect::<Vec<_>>(), [0, 1, 2, 3, 5, 6, 7, 8]);
 }
 
 /// Another title and other pictures leave everything else of a menu as it is. A Bedrock game has to

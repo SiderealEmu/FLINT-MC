@@ -10,6 +10,7 @@
 use super::plugin_disguises::bodies_gone;
 use crate::plugin::player_moves::Playing;
 use super::*;
+use std::borrow::Cow;
 
 /// What decides who sees a player and whom that player sees.
 #[derive(Clone, PartialEq)]
@@ -23,7 +24,8 @@ struct Eye {
     /// Nobody sees them: a spectator looking through something else's eyes, or a player whose
     /// dead body has vanished.
     away: bool,
-    /// Those a plugin hides from the player (`Player::cannot_see`).
+    /// Those a plugin hides from the player (`Player::cannot_see`), or keeps out of their view
+    /// (`Player::out_of_view_of`).
     cannot_see: Vec<i32>,
 }
 
@@ -38,7 +40,7 @@ pub(super) struct Sight {
 
 /// `Sight` for asking.
 pub(super) struct Bodies<'a> {
-    rows: &'a [u64],
+    rows: Cow<'a, [u64]>,
     words: usize,
     place: rustc_hash::FxHashMap<i32, usize>,
     /// Who to ask while there are no rows.
@@ -53,7 +55,12 @@ impl Bodies<'_> {
     /// Made up: a row of bits for each of `ids`, in id order.
     #[cfg(test)]
     pub fn of(ids: &[i32], rows: Vec<u64>) -> Bodies<'static> {
-        Bodies { rows: rows.leak(), words: ids.len().div_ceil(64), place: ids.iter().enumerate().map(|(i, &id)| (id, i)).collect(), players: None }
+        Bodies { rows: rows.into(), words: ids.len().div_ceil(64), place: ids.iter().enumerate().map(|(i, &id)| (id, i)).collect(), players: None }
+    }
+
+    /// To be asked later on, whatever comes of the players (`None`: the players have to be asked).
+    pub fn kept(self) -> Option<Bodies<'static>> {
+        self.players.is_none().then(|| Bodies { rows: Cow::Owned(self.rows.into_owned()), words: self.words, place: self.place, players: None })
     }
 
     /// Looked up once for many questions.
@@ -103,6 +110,15 @@ impl Sim {
             })
             .collect();
         eyes.sort_unstable_by_key(|e| e.id);
+        for i in 0..eyes.len() {
+            let p = &self.players[&eyes[i].id];
+            if p.out_of_view_of.is_empty() {
+                continue;
+            }
+            for eye in eyes.iter_mut().filter(|e| p.out_of_view_of.binary_search(&self.players[&e.id].snap.uuid).is_ok()) {
+                eye.cannot_see.push(p.snap.id);
+            }
+        }
         eyes
     }
 
@@ -187,7 +203,7 @@ impl Sim {
     pub(super) fn bodies(&self) -> Bodies<'_> {
         let Sight { eyes, rows } = &self.mobs.sight;
         Bodies {
-            rows,
+            rows: rows.into(),
             words: eyes.len().div_ceil(64),
             place: eyes.iter().enumerate().map(|(i, e)| (e.id, i)).collect(),
             // (Right after a level was put together from its areas nobody has made one yet.)
@@ -216,6 +232,9 @@ impl Sim {
                 id,
                 play: Some(play),
             });
+        }
+        if self.mobs.solids.feet.get(&id).is_some_and(|f| f.stands_still()) {
+            out.push(Event::StandsAboard { id, on: true });
         }
         if let Some(bed) = p.sleep.bed {
             out.push(Event::Sleeping { id, bed: Some(bed) });

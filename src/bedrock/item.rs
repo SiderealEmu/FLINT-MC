@@ -15,6 +15,7 @@ use crate::text::{Style, Text};
 use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
+pub mod saved;
 mod tooltip;
 pub mod wings;
 
@@ -122,7 +123,7 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
     if let Some((c, it)) = content::get().and_then(|c| Some((c, c.of(s)?))) {
         let block = |k: usize| {
             let b = &c.blocks[k];
-            c.state_of(b).and_then(|st| data::java_to_bedrock().get(st as usize).copied()).unwrap_or_else(|| data::bedrock_block_hash(&b.id))
+            c.state_of(b).and_then(|st| data::bedrock_blocks().get(st as usize).copied()).unwrap_or_else(|| data::bedrock_block_hash(&b.id))
         };
         // (A plant's item is one of its own that places the plant: Mojang's server names no
         // block with such a one.)
@@ -210,7 +211,7 @@ fn item_blocks() -> &'static [u32] {
                 match listed {
                     Some(&id) => id,
                     None if info.bedrock_block && info.block != items::NONE => {
-                        data::java_to_bedrock().get(info.block as usize).copied().unwrap_or(0)
+                        data::bedrock_blocks().get(info.block as usize).copied().unwrap_or(0)
                     }
                     None => 0,
                 }
@@ -309,7 +310,8 @@ fn games_name(name: &str) -> Option<String> {
 
 /// The Bedrock item NBT for what Bedrock can show of a Java stack.
 fn user_nbt(s: &ItemStack) -> Option<Compound> {
-    if s.components.is_none() && tooltip::name(s).is_none() {
+    let own_lines = crate::plugin::item_lines::bedrock(s);
+    if s.components.is_none() && tooltip::name(s).is_none() && own_lines.is_empty() {
         return plain_nbt(s);
     }
     let mut c = Compound::new();
@@ -370,7 +372,7 @@ fn user_nbt(s: &ItemStack) -> Option<Compound> {
     if let Some(Tag::List(_, lore)) = s.component("lore").filter(|_| tooltip::shows(s, "lore")) {
         lines.extend(lore.iter().map(|l| Tag::String(Text(l.clone()).to_bedrock_on(Style::ITEM_LORE))));
     }
-    lines.extend(tooltip::after(s).into_iter().map(Tag::String));
+    lines.extend(tooltip::after(s).into_iter().chain(own_lines).map(Tag::String));
     if !lines.is_empty() {
         display.insert("Lore", Tag::List(8, lines));
     }
@@ -686,13 +688,35 @@ pub fn from_disk(c: &Compound) -> ItemStack {
             ItemStack::new(id, count)
         }
     };
+    saved::numbered(&mut s, name, c.int("Damage").unwrap_or(0));
     if let Some(tag) = c.compound("tag") {
         take_user_nbt(&mut s, tag);
-        if let Some(n) = tag.compound("display").and_then(|d| d.str("Name")) {
-            s.set_component("custom_name", Tag::String(n.into()));
-        }
+        saved::take(&mut s, tag);
     }
     s
+}
+
+/// [`disk_nbt`] with what is in the stack: a shulker box's items, a bundle's.
+pub fn saved_nbt(s: &ItemStack) -> Option<Compound> {
+    let mut c = disk_nbt(s)?;
+    let one = |s: &ItemStack, slot: usize| {
+        let mut c = saved_nbt(s)?;
+        c.insert("Slot", Tag::Byte(slot as i8));
+        Some(Tag::Compound(c))
+    };
+    let mut put = |key: &str, all: Vec<Tag>| {
+        if all.is_empty() {
+            return;
+        }
+        let mut tag = c.compound("tag").cloned().unwrap_or_default();
+        tag.insert(key, Tag::List(10, all));
+        c.insert("tag", Tag::Compound(tag));
+    };
+    let held = crate::game::container::items_from_component(s.component("container"), 64);
+    put("Items", held.iter().enumerate().filter_map(|(i, s)| one(s, i)).collect());
+    let held: Vec<ItemStack> = s.component("bundle_contents").and_then(Tag::as_list).unwrap_or(&[]).iter().filter_map(Tag::as_compound).map(ItemStack::from_nbt).collect();
+    put("storage_item_component_content", held.iter().enumerate().filter_map(|(i, s)| one(s, i)).collect());
+    Some(c)
 }
 
 // ---------- plugin items ----------
@@ -706,13 +730,27 @@ pub fn registry_body(language: &str) -> Vec<u8> {
     let count = r.uvar().unwrap_or(0);
     let looks = c.item_looks.iter().flat_map(|l| l.items(language));
     let own = c.items.iter().map(|it| (it, c.item_name(it, language))).chain(looks).collect::<Vec<_>>();
+    let blocks = c.block_looks.iter().flat_map(|l| &l.blocks).enumerate();
     let mut b = Vec::with_capacity(vanilla.len() + own.len() * 512);
-    b.uvar(count + own.len() as u32);
+    b.uvar(count + own.len() as u32 + blocks.clone().count() as u32);
     b.bytes(r.rest());
     for (it, name) in own {
         registry_entry(&mut b, it, &name);
     }
+    // (Nobody ever has one, but the game leaves if a block has no item.)
+    for (n, (id, _)) in blocks {
+        block_entry(&mut b, id, content::block_item_id(c.blocks.len() + n));
+    }
     b
+}
+
+/// The entry of a block's item that the game makes from the block.
+fn block_entry(b: &mut Vec<u8>, id: &str, number: i16) {
+    b.str(id);
+    b.i16_le(number);
+    b.bool(false); // not made of components
+    b.zz32(2); // entry version: none
+    crate::nbt::write_bedrock_network(&Compound::new(), b);
 }
 
 /// One plugin item's registry entry: a component-based item laid out as the server's own
@@ -724,12 +762,7 @@ pub fn registry_body(language: &str) -> Vec<u8> {
 /// `minecraft:shelf_mushroom` does.)
 fn registry_entry(b: &mut Vec<u8>, it: &content::Item, name: &str) {
     if it.is_of_block() {
-        b.str(&it.id);
-        b.i16_le(it.bedrock_id);
-        b.bool(false); // not made of components
-        b.zz32(2); // entry version: none
-        crate::nbt::write_bedrock_network(&Compound::new(), b);
-        return;
+        return block_entry(b, &it.id, it.bedrock_id);
     }
     let flag = |v: bool| Tag::Byte(v as i8);
     let value = |v: Tag| {
@@ -1150,6 +1183,21 @@ pub(crate) mod tests {
     use super::*;
 
     /// Names and lore keep their colours; names of the game itself are translated.
+    #[test]
+    fn plugins_lines_are_told_of_a_plain_stack() {
+        use crate::plugin::item_lines;
+        // (No other test has to do with this item's lines.)
+        let fish = ItemStack::new(items::item_id("pufferfish").unwrap(), 2);
+        assert!(user_nbt(&fish).is_none());
+        let before = item_lines::state();
+        item_lines::set("lines", "minecraft:pufferfish", vec!["Poisonous".into()]).unwrap();
+        assert_ne!(item_lines::state(), before);
+        let nbt = user_nbt(&fish).unwrap();
+        assert_eq!(nbt.compound("display").and_then(|d| d.list("Lore")).map(|l| l[0].as_str()), Some(Some("§r§7Poisonous")));
+        item_lines::set("lines", "minecraft:pufferfish", Vec::new()).unwrap();
+        assert!(user_nbt(&fish).is_none());
+    }
+
     #[test]
     fn names_and_lore_in_bedrocks_codes() {
         let show = |parts: &[(&str, &str)]| {

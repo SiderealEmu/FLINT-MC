@@ -3,7 +3,7 @@ package flint;
 /**
  * A plugin: a class with a constructor that takes nothing, named in {@code build.gradle}.
  *
- * <p>It has the methods of {@link Events} it wants to hear of. What one of them returns decides what
+ * <p>It has the methods of {@link Events} it wants to hear of. Where one returns something, that decides what
  * happens: {@code Outcome.ALLOW} lets it go on, {@code Outcome.CANCEL} stops it. An event
  * that a plugin has no method for is not sent to it.
  *

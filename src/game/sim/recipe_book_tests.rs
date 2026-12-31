@@ -147,7 +147,7 @@ fn recipes_taken_away_stay_away() {
     s.adv_join(id);
     let name = s.players[&id].snap.name.clone();
     let knows = |s: &Sim| s.players[&id].book.known.contains(&recipes().by_key["minecraft:stick"]);
-    let mut planks = |s: &mut Sim, slot| {
+    let planks = |s: &mut Sim, slot| {
         put(s, id, slot, "oak_planks", 1);
         s.tell_inventory(id);
         knows(s)

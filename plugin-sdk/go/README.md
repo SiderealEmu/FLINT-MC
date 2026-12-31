@@ -50,11 +50,10 @@ func init() {
 		Content: content,
 		Enable:  enable,
 	})
-	flint.OnJoin(func(player flint.Player) flint.Outcome {
+	flint.OnJoin(func(player flint.Player) {
 		visits := flint.Storage.Number(player.UUID, 0) + 1
 		flint.Storage.SetNumber(player.UUID, visits)
 		player.SendMessage(fmt.Sprintf("§eWelcome, %s! Visit number %d.", player.Name, visits))
-		return flint.Allow
 	})
 	flint.OnBlockBreak(func(player flint.Player, pos flint.BlockPos, block string) flint.Outcome {
 		if block == "minecraft:gold_block" {
@@ -120,22 +119,24 @@ your editor shows it.
 | `match event { TcpEvent::Data(bytes) => .. }` | `switch event := event.(type) { case flint.TCPEventData: ... }` |
 | `Option<String>`: `None`, `Some(name)` | `nil`, `flint.Some(name)`: a pointer. Lists, and what is one of several kinds, are `nil` by themselves. |
 | `Vec<u8>`, `include_bytes!("ruby.png")` | `[]byte`, `//go:embed ruby.png` |
-| `Result<T, String>` | the `T` and an `error` |
+| `Result<T, Error>` | the `T` and an `error` |
+| `&[player]` for who hears a sound | as many as you like at the end: `flint.PlaySound(sound, at, 1, 1, player, other)`, or `flint.Beings(players)...` of a list. Nobody named is everybody. |
 
 - Where a player or an entity is asked for, a `Player`, an `Entity` and an `ID` all do.
 - Make values with `New...` where there is one. A plain `flint.CustomItem{...}` has 0 and `""` for all that is not said, which is
   seldom what the guide says is there by itself.
-- A `Player` says how they were when it was made. Keep `player.UUID` or `player.ID`, and ask `flint.GetPlayer(id)` how they are
-  now (`nil` if they left).
+- A `Player` says how they were when it was made, so it cannot be compared with `==` or be the key of a map (Go says so when it is
+  built). Keep `player.UUID` or `player.ID`, and ask `flint.GetPlayer(id)` how they are now (`nil` if they left).
 - `flint.At(8, 64, -3)` is a place in the overworld; places have `Offset`, `Next`, `Center`, `Block` and `Distance`.
 
 ## Events
 
 `flint.OnJoin(func...)`, `flint.OnBlockBreak(func...)`, `flint.OnChat(func...)`: there is one for each of
-[the events](../guide/events.md#events). What the function returns decides:
+[the events](../guide/events.md#events). Most only tell of what has happened, and such a function returns nothing. Where the
+plugin has a say, what the function returns decides:
 
 - `flint.Allow`: it happens, as if the plugin were not there;
-- `flint.Cancel`: it does not, where the event can be cancelled;
+- `flint.Cancel`: it does not;
 - for those that take more, that or what they take: `flint.ChatOutcomeRewrite(strings.ToUpper(message))`,
   `flint.LoginOutcomeDeny("Closed today")`.
 
@@ -143,6 +144,23 @@ Several functions can hear of the same event: each is asked until one does not a
 that no function hears of, so they cost nothing.
 
 If a function panics, the log says so with the places in your code it came through, and the event goes on.
+
+## When something does not work
+
+What can fail returns an `error`, also where there is nothing else to return: `err := player.Teleport(home)`. You may leave it
+unread, as with a message to a player who has just left. Its text says what is wrong, and its kind what kind of thing it is:
+
+```go
+if err := flint.SetBlock(pos, "stone"); errors.Is(err, flint.ErrorKindNotLoaded) {
+	player.SendMessage("Nobody is near enough to that place.")
+} else if err != nil {
+	return err
+}
+```
+
+The kinds are `flint.ErrorKindGone` (the player or the entity is not there any more), `flint.ErrorKindNotLoaded` (the land is not),
+`flint.ErrorKindNotAllowed` (the server's owner does not let the plugin do it) and `flint.ErrorKindOther`. `flint.Refused("Not now")`
+is an error of your own.
 
 ## Commands
 

@@ -541,6 +541,7 @@ impl Log {
     }
 
     /// How many rows there are, and since when.
+    #[cfg(test)]
     pub fn size(&self) -> Result<(u64, u64)> {
         self.db.query_row("SELECT ifnull(max(id) - min(id) + 1, 0), (SELECT ifnull(min(at), 0) FROM (SELECT at FROM notes ORDER BY id LIMIT 1)) FROM notes", [], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, i64>(1)? as u64)))
     }

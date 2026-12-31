@@ -149,7 +149,7 @@ fn plugins_hear_what_a_shield_stops() {
     s.with_plugins(|rt, h| rt.enable_all(h));
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
     let [zombie, ravager] = ["zombie", "ravager"].map(|kind| s.summon(kind, [0.5, -60.0, 2.5]).unwrap());
-    let mut struck = |s: &mut TestSim, shield: ItemStack, by: Option<i32>| {
+    let struck = |s: &mut TestSim, shield: ItemStack, by: Option<i32>| {
         s.stop_using(id);
         let p = s.players.get_mut(&id).unwrap();
         (p.invulnerable, p.health) = (0, 20.0);

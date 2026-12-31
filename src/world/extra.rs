@@ -8,7 +8,7 @@
 use super::stow::Small;
 use crate::nbt::{self, Compound, Tag};
 use std::borrow::Cow;
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 #[derive(Clone)]
 pub struct Extra(Form);

@@ -14,11 +14,10 @@ public class HelloPlugin extends Plugin {
     }
 
     @Override
-    public Outcome onJoin(Player player) {
+    public void onJoin(Player player) {
         // (They were here all along when the server has only been updated.)
-        if (player.carriedOver()) return Outcome.ALLOW;
+        if (player.carriedOver()) return;
         String edition = player.edition() == Edition.JAVA ? "Java" : "Bedrock";
         player.sendMessage("§aWelcome, " + player.name() + "! §7You joined from " + edition + " Edition.");
-        return Outcome.ALLOW;
     }
 }

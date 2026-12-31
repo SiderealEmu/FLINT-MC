@@ -267,11 +267,6 @@ impl RandomStroll {
     pub fn custom(speed: f64, position: fn(&mut Mob, &Cx) -> Option<[f64; 3]>) -> RandomStroll {
         RandomStroll { kind: Stroll::Custom(position), ..RandomStroll::new(speed) }
     }
-    /// `setFlags`: what the stroll keeps other goals from doing.
-    pub fn flags(mut self, flags: u8) -> RandomStroll {
-        self.flags = flags;
-        self
-    }
     pub fn only_if(mut self, test: fn(&Mob, &Cx) -> bool) -> RandomStroll {
         self.only_if = Some(test);
         self

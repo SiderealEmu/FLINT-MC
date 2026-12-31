@@ -108,7 +108,9 @@ fn what_is_not_saved_is_gone_with_its_chunk() {
     {
         let mut s = open(&dir);
         let (p, _r) = join(&mut s, [0.5, -60.0, 0.5]);
+        let here = crate::plugin::BlockPos { dimension: crate::plugin::Dimension::Overworld, x: 4, y: -60, z: 4 };
         until(&mut s, "the chunks come in", |s| s.entities_loaded((0, 0)));
+        assert!(s.is_in_play(here));
         for _ in 0..2 {
             cmd(&mut s, r#"summon text_display 4.5 -60 4.5 {text:"x"}"#);
             cmd(&mut s, r#"summon item 8.5 -60 8.5 {NoGravity:1b,PickupDelay:32767s,Item:{id:"minecraft:stick",count:64}}"#);
@@ -128,6 +130,9 @@ fn what_is_not_saved_is_gone_with_its_chunk() {
         s.players.get_mut(&p).unwrap().snap.pos.x = 5000.5;
         until(&mut s, "they are put away", |s| left(s) == (0, 0));
         assert!(s.entity_by_uuid(&kept).is_none());
+        // (The land may still be loaded, but nobody is in it.)
+        s.world.get_block(4, -60, 4);
+        assert!(s.is_loaded(here) && !s.is_in_play(here));
         s.players.get_mut(&p).unwrap().snap.pos.x = 0.5;
         until(&mut s, "the others come back", |s| left(s) == (1, 2));
         let back = s.entity_by_uuid(&kept).unwrap();

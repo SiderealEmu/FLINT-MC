@@ -5,7 +5,7 @@ use super::plugins::state_string;
 use super::*;
 use crate::data::blocks::flag;
 use crate::data::start_files::full;
-use crate::plugin as pl;
+use crate::plugin::{self as pl, own_names};
 use crate::world::worldgen::feature::{
     self,
     level::{P, block_index},
@@ -18,7 +18,8 @@ use crate::world::worldgen::structure::template::{self, Template};
 const SIDE_MAX: i32 = 48;
 
 fn find(id: &str) -> Result<Arc<Template>, String> {
-    template::find(id).ok_or_else(|| format!("there is no template {}", full(id)))
+    // (`stall` is the plugin's own `shop:stall`, unless the game has one of that name.)
+    template::find(&own_names::template(id)).ok_or_else(|| format!("there is no template {}", full(id)))
 }
 
 pub(super) fn turned(turn: pl::TemplateTurn) -> Rotation {
@@ -79,7 +80,7 @@ pub(super) fn remove(plugin: &str, name: &str) -> Result<bool, String> {
 /// What the player of `/place` would read, for a plugin.
 fn why(key: &'static str) -> String {
     match key {
-        "argument.pos.unloaded" => "the land there is not loaded".into(),
+        "argument.pos.unloaded" => pl::fails::NOT_LOADED.into(),
         _ => "it cannot stand there".into(),
     }
 }
@@ -130,13 +131,20 @@ impl Sim {
     }
 
     pub(super) fn plug_place_feature(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
+        let id = &*own_names::own(id, |n| crate::data::items::datapack_json(&format!("worldgen/feature/{}", n.strip_prefix("minecraft:").unwrap_or(n))).is_some());
         let f = feature::configured_ref(id).map_err(|_| format!("there is no feature {}", full(id)))?;
         let pos = self.plug_block(at)?;
         self.grow_feature(&*f, pos).map_err(why)
     }
 
     pub(super) fn plug_place_structure(&mut self, id: &str, at: pl::BlockPos) -> Result<(), String> {
-        let d = structure::registry().def(id).ok_or_else(|| crate::plugin::near::of("structure", &full(id), "worldgen/structure"))?;
+        let id = &*own_names::own(id, |n| structure::registry().def(n).is_some());
+        let d = structure::registry().def(id).ok_or_else(|| {
+            if find(id).is_ok() {
+                return format!("{id} is a template and not a structure: `place-template` places it");
+            }
+            crate::plugin::near::of("structure", &full(id), "worldgen/structure")
+        })?;
         let pos = self.plug_block(at)?;
         self.build_structure(d, pos).map_err(why)
     }

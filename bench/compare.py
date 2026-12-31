@@ -731,8 +731,8 @@ FULL = [
 LIBRARY_ROWS = [('Starting up, new superflat world', 'start-flat', 'startup_s', 's'), ('Memory with nobody online', 'start-flat', 'ram_mb', 'MB')] + [
     (f'{a}, {what}', name, b, c) for name, what in (('walk100', '100 players walking'), ('run50', '50 players running apart')) for a, b, c in LOAD]
 # Servers that people ask about and that are not measured. (Looked up on December 24, 2026.)
-NOT_HERE = """- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none has
-  a build for 26.4 yet.
+NOT_HERE = """- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none had a
+  build for 26.4 on December 24, 2026.
 - **Horizon** (made from Purpur by one person) has a build; the servers it is made from stand for it.
 - **SteelMC** (written in Rust, like Flint): its newest build is for 26.3, and it says itself that
   survival mode is not finished.
@@ -793,21 +793,7 @@ def standing(newest):
 it had the shortest ticks and used the least CPU and memory of all servers that did the whole work. The others were {others}."""
     else:
         text = f'Flint next to {others}, on {where}. The best of each row is bold.'
-    import stress  # (which needs this file, too)
-    limits = []
-    if found := results_of(HOME, 'stress'):
-        lost, scenes = stress.lost(found[0])
-        there = [in_text(s) for s in stress.SERVERS if s in found[0]['results'] and s != 'flint']
-        if lost:
-            who = '; '.join(f"{title} ({'all of them' if len(better) == len(there) else words([in_text(s) for s in better])})" for title, better in lost)
-            limits.append(f'In {len(lost)} of the {scenes} [stress scenes](docs/stress.md), measured with {words(there)}, another server is faster: {who}.')
-    if LIBRARY in home['results']:
-        limits.append('[Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a library to build a server with, not one to play vanilla on.')
-    out = [textwrap.fill(' '.join(text.split()), 100, break_long_words=False, break_on_hyphens=False)]
-    if limits:
-        out.append("It is our own benchmark, and Flint doesn't win everything:")
-        out.append('\n'.join(textwrap.fill(l, 100, initial_indent='- ', subsequent_indent='  ', break_long_words=False, break_on_hyphens=False) for l in limits))
-    return '\n\n'.join(out)
+    return textwrap.fill(' '.join(text.split()), 100, break_long_words=False, break_on_hyphens=False)
 
 def rivals(doc):
     """The names of the full servers that Flint was measured with."""

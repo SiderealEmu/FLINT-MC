@@ -15,6 +15,8 @@ sealed partial class Generate
     /// <summary>The numbers of players and other entities: these are <c>EntityId</c>, which players and entities are as well.</summary>
     private static readonly HashSet<string> Entities =
         ["attacker", "entity", "id", "ignore", "only", "owner", "player", "shooter", "target", "vehicle", "viewer", "who"];
+    /// <summary>These the SDK has in its own way: <c>ServerException</c>, and what returns nothing.</summary>
+    private static readonly HashSet<string> OwnWay = ["error", "heard"];
     /// <summary>More numbers than these are handed over in memory.</summary>
     public const int Most = 16;
     /// <summary>A constructor with more than these nobody can read.</summary>
@@ -40,7 +42,7 @@ sealed partial class Generate
         var g = new Generate(api, read.RootElement);
         Dictionary<string, string> files = new()
         {
-            ["Types.cs"] = string.Join("\n", api.Types.Select(g.Type)),
+            ["Types.cs"] = string.Join("\n", api.Types.Where(t => !OwnWay.Contains(t.Name)).Select(g.Type)),
             ["Server.cs"] = g.Server(),
             ["Events.cs"] = g.Events(),
             ["Entry.cs"] = g.Entry(),
@@ -63,7 +65,7 @@ sealed partial class Generate
     /// <summary>The comment of something in <c>flint.wit</c> as C# has it.</summary>
     private static string Doc(IReadOnlyList<string> lines, string indent)
     {
-        string all = string.Join("\n", lines.Where(l => !l.StartsWith("@older:") && !l.StartsWith("-----"))).Trim('\n');
+        string all = string.Join("\n", lines.Where(l => !l.StartsWith("@older:") && !l.StartsWith("@was:") && !l.StartsWith("-----"))).Trim('\n');
         if (all.Length == 0) return "";
         all = Quoted().Replace(SecurityElement.Escape(all)!.Replace("&apos;", "'").Replace("&quot;", "\""), "<c>$1</c>");
         string[] parts = all.Split("\n\n", StringSplitOptions.RemoveEmptyEntries);
@@ -205,13 +207,25 @@ sealed partial class Generate
             foreach (var (_, own, taken) in needed) made.Append($"        {own} = {taken};\n");
             made.Append("    }\n\n");
         }
-        if (named.Name is "player" or "entity") Methods(named, made);
+        if (named.Name is "player" or "entity")
+        {
+            Methods(named, made);
+            // (However they were when each of the two was made: `playing.Contains(player)`.)
+            made.Append($"    /// <summary>Whether it is the same {named.Name}, however they were when each was made.</summary>\n    public bool Equals({name}? other) => other is not null && other.Uuid == Uuid;\n\n");
+            made.Append("    public override int GetHashCode() => Uuid.GetHashCode();\n\n");
+        }
         made.Length--;
     }
 
     // ----- what a plugin can ask for -----
 
-    private static bool IsEntity(Member p) => Entities.Contains(p.Name) && (p.Type!.Is("option") ? p.Type.First : p.Type).Is("s32");
+    private static bool IsEntity(Member p) => (p.Type!.Is("option") ? p.Type.First : p.Type).Is("s32") && (Entities.Contains(p.Name) || p.Name == "by" && p.Type.Is("option"));
+
+    /// <summary>Whether it is those that something is for, however many, and nobody named is everybody.</summary>
+    private static bool AreEntities(Member p) => p.Name == "only" && p.Type!.Is("option") && p.Type.First.Is("list") && p.Type.First.First.Is("s32");
+
+    /// <summary>What becomes of a call that was for a player or an entity that is not there: nothing, if <c>defaults.json</c> says so.</summary>
+    private bool GoneIsNothing(Function f) => defaults.GetProperty("gone-is-nothing").GetProperty("calls").EnumerateArray().Any(c => c.GetString() == f.Name);
 
     /// <summary>What a value of a call is when it is left out at its end, if <c>defaults.json</c> says it.</summary>
     private string? Usual(Function f, Member p) =>
@@ -232,13 +246,18 @@ sealed partial class Generate
     private static bool Numbers(string kind) => Names.Arrays.ContainsKey(kind) || kind is "f32" or "f64";
 
     /// <summary>What a function takes, as C# writes it. What may be missing at the end may be left out.</summary>
-    private List<string> Taken(Function f, int skip = 0)
+    private List<string> Taken(Function f, int skip = 0, bool everybody = false)
     {
         int needed = Needed(f);
         List<string> taken = [];
         for (int i = skip; i < f.Params.Count; i++)
         {
             var p = f.Params[i];
+            if (AreEntities(p))
+            {
+                if (!everybody) taken.Add($"params IReadOnlyList<EntityId>? {Names.Camel(p.Name)}");
+                continue;
+            }
             string type = IsEntity(p) ? "EntityId" + (p.Type!.Is("option") ? "?" : "") : names.Type(p.Type);
             bool leaves = i >= needed, empty = leaves && IsMade(p);
             string left = p.Type!.Is("bool") ? "false" : empty || p.Type.Is("option") ? "null" : Usual(f, p)!;
@@ -252,7 +271,7 @@ sealed partial class Generate
 
     private static WitType? Result(Function f) => f.Result is { Kind: "result" } r ? r.Of[0] : f.Result;
 
-    private string Returned(Function f) => Result(f) is { } r ? names.Type(r) : "void";
+    private string Returned(Function f) => f.OnlyDone ? "bool" : Result(f) is { } r ? names.Type(r) + (GoneIsNothing(f) && !r.Is("bool") ? "?" : "") : "void";
 
     /// <summary>What the server can do with a player or an entity, as methods of it.</summary>
     private void Methods(Named named, StringBuilder made)
@@ -265,8 +284,9 @@ sealed partial class Generate
             if (f.Params[0].Name == "id" && !f.Name.Contains("entity")) continue;
             string name = Names.Pascal(f.Name);
             if (named.Members.Any(m => Names.Part(named.Name, m.Name) == name)) continue;
-            string given = string.Concat(f.Params.Skip(1).Select(p => ", " + Names.Camel(p.Name)));
-            made.Append(Doc(f.Doc, "    ")).Append($"    public {Returned(f)} {name}({string.Join(", ", Taken(f, 1))}) => Server.{name}(this{given});\n\n");
+            string given = string.Concat(f.Params.Skip(1).Select(p => ", " + Names.Camel(p.Name))), taken = string.Join(", ", Taken(f, 1));
+            made.Append(Doc(f.Doc, "    ")).Append($"    public {Returned(f)} {name}({taken}) => Server.{name}(this{given});\n\n");
+            if (f.Was != null) made.Append($"    [Obsolete(\"It is called {name} now.\")]\n    public {Returned(f)} {Names.Pascal(f.Was)}({taken}) => Server.{name}(this{given});\n\n");
         }
     }
 
@@ -280,6 +300,10 @@ sealed partial class Generate
             made.Append(Doc(f.Doc, "    ")).Append($"    public static {Returned(f)} {Names.Pascal(f.Name)}({string.Join(", ", Taken(f))})\n    {{\n");
             Call(f, i, made);
             made.Append("    }\n\n");
+            string name = Names.Pascal(f.Name);
+            if (f.Was != null) made.Append($"    [Obsolete(\"It is called {name} now.\")]\n    public static {Returned(f)} {Names.Pascal(f.Was)}({string.Join(", ", Taken(f))}) => {name}({string.Join(", ", f.Params.Select(p => Names.Camel(p.Name)))});\n\n");
+            // (Nobody named is everybody, but a list of nobody is nobody.)
+            if (f.Params.Any(AreEntities)) made.Append(Doc(f.Doc, "    ")).Append($"    public static {Returned(f)} {name}({string.Join(", ", Taken(f, 0, true))}) => {name}({string.Join(", ", f.Params.Select(p => AreEntities(p) ? "(IReadOnlyList<EntityId>?)null" : Names.Camel(p.Name)))});\n\n");
         }
         made.Length--;
         return made.Append("}\n").ToString();
@@ -291,7 +315,7 @@ sealed partial class Generate
         string flat = abi.Flat(types), back = f.Result == null ? "" : abi.Flat(f.Result);
         // (The leaving out of a list is an empty one.)
         int needed = Needed(f);
-        string[] values = [.. f.Params.Select((p, i) => IsEntity(p) ? Names.Camel(p.Name) + (p.Type!.Is("option") ? "?.Value" : ".Value") : Names.Camel(p.Name) + (i >= needed && IsMade(p) ? p.Type!.Is("list") ? " ?? []" : $" ?? {Usual(f, p)}" : ""))];
+        string[] values = [.. f.Params.Select((p, i) => AreEntities(p) ? $"Host.Numbers({Names.Camel(p.Name)})" : IsEntity(p) ? Names.Camel(p.Name) + (p.Type!.Is("option") ? "?.Value" : ".Value") : Names.Camel(p.Name) + (i >= needed && IsMade(p) ? p.Type!.Is("list") ? " ?? []" : $" ?? {Usual(f, p)}" : ""))];
         bool room = types.Any(abi.Apart) || flat.Length > Most || back.Length > 1;
         made.Append($"        long* n = stackalloc long[{Math.Max(1, Math.Min(flat.Length, Most) + (back.Length > 1 ? 1 : 0))}];\n");
         if (room) made.Append("        var mark_ = Room.Mark();\n");
@@ -321,8 +345,14 @@ sealed partial class Generate
         if (result.Is("result"))
         {
             int inside = Math.Max(said == null ? 1 : abi.Align(said), 4);
-            made.Append($"        if (*back_ != 0) throw Host.Refused(back_ + {inside});\n");
-            if (said == null) return;
+            string error = $"(back_ + {inside})";
+            if (said == null)
+            {
+                made.Append($"        return *back_ == 0 || Host.Gone{error};\n");
+                return;
+            }
+            if (!GoneIsNothing(f)) made.Append($"        if (*back_ != 0) throw Host.Refused{error};\n");
+            else made.Append($"        if (*back_ != 0) return Host.Gone{error}{(said.Is("bool") ? "" : " ? null : null")};\n");
             made.Append($"        {(abi.Apart(said) ? "var result_ =" : "return")} {abi.Load(said, $"back_ + {inside}")};\n");
         }
         else
@@ -352,9 +382,9 @@ sealed partial class Generate
         {
             string own = e.Name.StartsWith("on-") ? e.Name[3..] : e.Name, name = Names.Pascal(own), kept = Names.Camel(own) + "_", handler = name + "Handler";
             string taken = string.Join(", ", e.Params.Select(p => $"{names.Type(p.Type)} {Names.Camel(p.Name)}"));
-            string result = e.Result == null ? "void" : names.Type(e.Result);
+            string result = e.OnlyTold ? "void" : names.Type(e.Result);
             // (Who only wants to know says nothing. Work for somebody else has to come to something.)
-            bool may = e.Result != null && !MustAnswer(e.Result), must = e.Result != null && !may;
+            bool may = !e.OnlyTold && !MustAnswer(e.Result!), must = !e.OnlyTold && !may;
             made.Append($"    /// <summary>Hears of <see cref=\"{name}\"/>.</summary>\n    public delegate {(must ? result : "void")} {handler}({taken});\n\n");
             string kind = must || !may ? $"Event<{handler}>" : $"Event<{handler}, {name}Answer>";
             if (may) made.Append($"    /// <summary>Has a say in <see cref=\"{name}\"/>.</summary>\n    public delegate {result} {name}Answer({taken});\n\n");
@@ -387,11 +417,12 @@ sealed partial class Generate
         if (types.Any(abi.Apart)) made.Append("        Host.Release();\n");
         string given = string.Join(", ", e.Params.Select(p => Names.Camel(p.Name)));
         string each = $"        foreach (var one_ in {kept}!.All)\n        {{\n            try\n            {{\n";
-        if (e.Result is not { } r)
+        if (e.OnlyTold)
         {
-            made.Append(each).Append($"                (({handler})one_)({given});\n            }}\n            catch (Exception wrong_)\n            {{\n                Entry.Failed(\"{name}\", wrong_);\n            }}\n        }}\n    }}\n\n");
+            made.Append(each).Append($"                (({handler})one_)({given});\n            }}\n            catch (Exception wrong_)\n            {{\n                Entry.Failed(\"{name}\", wrong_);\n            }}\n        }}\n        n[0] = 1;\n    }}\n\n");
             return;
         }
+        var r = e.Result!;
         bool maybe = r.Is("option");
         string unhandled = maybe ? "null" : result + ".Unhandled", allowed = maybe ? "null" : Allowed(r);
         if (!maybe && (api.Of(r).Members[0] is not { Name: "unhandled", Type: null })) throw new WrongException($"flint.wit: the first of {r.Name} is not `unhandled`");

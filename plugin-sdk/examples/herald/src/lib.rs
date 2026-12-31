@@ -97,7 +97,7 @@ impl Herald {
 
     /// What is shot hits something all the time: the herald only hears of it, and tells of it, as
     /// long as it is forbidden.
-    fn hear_of_hits(&self) -> Result<(), String> {
+    fn hear_of_hits(&self) -> Result<(), Error> {
         server::hear("on_projectile_hit", self.forbidden.iter().any(|f| f == "hitting"))
     }
 
@@ -174,12 +174,11 @@ impl Plugin for Herald {
         Some(words.iter().map(|w| w.to_string()).collect())
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         match player.kicked() {
             Some(why) => self.say(&format!("{} was sent away: {why}", player.name)),
             None => self.say(&format!("{} went", player.name)),
         }
-        Outcome::Allow
     }
 
     fn on_night_skip(&mut self, _dimension: Dimension, sleepers: Vec<Player>) -> Outcome {
@@ -192,7 +191,7 @@ impl Plugin for Herald {
 
     fn on_pick_item(&mut self, player: Player, what: Picked, data: bool) -> Outcome {
         let what = match what {
-            Picked::Block(pos) => plain(&server::get_block(pos)),
+            Picked::Block(pos) => plain(&server::block(pos)),
             Picked::Entity(e) => who(&e),
         };
         self.judge("picking", &format!("{} picks {what}{}", player.name, if data { " and all that is in it" } else { "" }))
@@ -245,9 +244,8 @@ impl Plugin for Herald {
         }
     }
 
-    fn on_ready(&mut self, player: Player) -> Outcome {
+    fn on_ready(&mut self, player: Player) {
         self.say(&format!("{} sees the world", player.name));
-        Outcome::Allow
     }
 
     fn on_fuel(&mut self, pos: BlockPos, block: String, fuel: ItemStack, lasts: u32) -> AmountOutcome {
@@ -299,9 +297,8 @@ impl Plugin for Herald {
         self.judge("sleeping", &format!("{} lies down at {}", player.name, at(&bed)))
     }
 
-    fn on_wake(&mut self, player: Player, bed: BlockPos) -> Outcome {
+    fn on_wake(&mut self, player: Player, bed: BlockPos) {
         self.say(&format!("{} gets up from {}", player.name, at(&bed)));
-        Outcome::Allow
     }
 
     fn on_teleport(&mut self, player: Player, to: Location, cause: TeleportCause) -> Outcome {
@@ -313,19 +310,16 @@ impl Plugin for Herald {
         self.judge("teleporting", &format!("{how} takes {} to {:.0} {:.0} {:.0}", player.name, to.x, to.y, to.z))
     }
 
-    fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) -> Outcome {
+    fn on_hold_slot(&mut self, player: Player, slot: u32, was: u32) {
         self.say(&format!("{} turns from slot {was} to {slot}", player.name));
-        Outcome::Allow
     }
 
-    fn on_jump(&mut self, player: Player) -> Outcome {
+    fn on_jump(&mut self, player: Player) {
         self.say(&format!("{} jumps", player.name));
-        Outcome::Allow
     }
 
-    fn on_toggle_sprint(&mut self, player: Player, sprinting: bool) -> Outcome {
+    fn on_toggle_sprint(&mut self, player: Player, sprinting: bool) {
         self.say(&format!("{} {} running", player.name, if sprinting { "starts" } else { "stops" }));
-        Outcome::Allow
     }
 
     fn on_toggle_flight(&mut self, player: Player, flying: bool) -> Outcome {
@@ -344,7 +338,7 @@ impl Plugin for Herald {
         Outcome::Allow
     }
 
-    fn on_wear(&mut self, player: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) -> Outcome {
+    fn on_wear(&mut self, player: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) {
         let name = |i: Option<ItemStack>| i.map_or("nothing".into(), |i| plain(&i.id));
         let place = match slot {
             EquipmentSlot::Head => "on the head",
@@ -354,12 +348,10 @@ impl Plugin for Herald {
             _ => "in the off hand",
         };
         self.say(&format!("{} has {} {place}, not {}", player.name, name(item), name(was)));
-        Outcome::Allow
     }
 
-    fn on_item_break(&mut self, player: Player, item: ItemStack) -> Outcome {
+    fn on_item_break(&mut self, player: Player, item: ItemStack) {
         self.say(&format!("the {} of {} breaks", plain(&item.id), player.name));
-        Outcome::Allow
     }
 
     fn on_effect(&mut self, player: Player, effect: Effect, source: Option<i32>) -> Outcome {
@@ -367,9 +359,8 @@ impl Plugin for Herald {
         self.judge("effects", &format!("{} gets {} {}{by}", player.name, plain(&effect.id), effect.amplifier as u32 + 1))
     }
 
-    fn on_effect_end(&mut self, player: Player, effect: String) -> Outcome {
+    fn on_effect_end(&mut self, player: Player, effect: String) {
         self.say(&format!("{} has no {} any more", player.name, plain(&effect)));
-        Outcome::Allow
     }
 
     fn on_heal(&mut self, player: Player, amount: f32, cause: HealCause) -> HealOutcome {
@@ -404,92 +395,80 @@ impl Plugin for Herald {
         self.judge("hitting", &format!("{} hits {what}", who(&projectile)))
     }
 
-    fn on_blow(&mut self, player: Player, swing: Blow) -> Outcome {
+    fn on_blow(&mut self, player: Player, swing: Blow) {
         let at = swing.target.map_or("nobody".to_string(), |t| who(&t));
         self.say(&format!("{} strikes at {at} ({:.0}% ready)", player.name, swing.charge * 100.0));
-        Outcome::Allow
     }
 
     fn on_emote(&mut self, player: Player, _emote: String) -> Outcome {
         self.judge("emotes", &format!("{} does an emote", player.name))
     }
 
-    fn on_level_change(&mut self, player: Player, level: u32, was: u32) -> Outcome {
+    fn on_level_change(&mut self, player: Player, level: u32, was: u32) {
         self.say(&format!("{} goes from level {was} to {level}", player.name));
-        Outcome::Allow
     }
 
     fn on_hunger(&mut self, player: Player, food: u32) -> Outcome {
         self.judge("hunger", &format!("{} gets hungrier ({food} left)", player.name))
     }
 
-    fn on_craft(&mut self, player: Player, item: ItemStack, recipe: String) -> Outcome {
+    fn on_craft(&mut self, player: Player, item: ItemStack, recipe: String) {
         self.say(&format!("{} makes {} {} ({recipe})", player.name, item.count, plain(&item.id)));
-        Outcome::Allow
     }
 
-    fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) -> Outcome {
+    fn on_make(&mut self, pos: BlockPos, block: String, used: Vec<ItemStack>, made: Vec<ItemStack>) {
         self.say(&format!("the {} at {} makes {} of {}", plain(&block), at(&pos), list(&made), list(&used)));
-        Outcome::Allow
     }
 
-    fn on_swing(&mut self, player: Player, item: Option<ItemStack>) -> Outcome {
+    fn on_swing(&mut self, player: Player, item: Option<ItemStack>) {
         self.say(&format!("{} swings {} at nothing", player.name, item.map_or("an empty hand".into(), |i| format!("a {}", plain(&i.id)))));
-        Outcome::Allow
     }
 
-    fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) -> Outcome {
+    fn on_enchant(&mut self, player: Player, item: ItemStack, levels: u32) {
         let spells: Vec<String> = item.enchantments.iter().map(|e| format!("{} {}", plain(&e.id), e.level)).collect();
         self.say(&format!("{} puts {} on a {} for {levels} levels", player.name, spells.join(" and "), plain(&item.id)));
-        Outcome::Allow
     }
 
-    fn on_trade(&mut self, player: Player, trader: Entity, item: ItemStack) -> Outcome {
+    fn on_trade(&mut self, player: Player, trader: Entity, item: ItemStack) {
         self.say(&format!("{} buys {} {} from {}", player.name, item.count, plain(&item.id), who(&trader)));
-        Outcome::Allow
     }
 
-    fn on_advancement(&mut self, player: Player, advancement: String, title: Option<String>) -> Outcome {
+    fn on_advancement(&mut self, player: Player, advancement: String, title: Option<String>) {
         // The game gives recipes as advancements too: those have no title.
         if let Some(title) = title {
             self.say(&format!("{} has done {title} ({advancement})", player.name));
         }
-        Outcome::Allow
     }
 
     fn on_open_container(&mut self, player: Player, screen: String, block: Option<BlockPos>, entity: Option<i32>) -> Outcome {
         let what = match (&block, entity.and_then(server::get_entity)) {
-            (Some(pos), _) => format!("the {} at {}", plain(&server::get_block(*pos)), at(pos)),
+            (Some(pos), _) => format!("the {} at {}", plain(&server::block(*pos)), at(pos)),
             (None, Some(e)) => who(&e),
             (None, None) => "something".into(),
         };
         self.judge("containers", &format!("{} looks into {what} ({screen})", player.name))
     }
 
-    fn on_close_container(&mut self, player: Player, screen: String, _block: Option<BlockPos>, _entity: Option<i32>) -> Outcome {
+    fn on_close_container(&mut self, player: Player, screen: String, _block: Option<BlockPos>, _entity: Option<i32>) {
         self.say(&format!("{} closes it ({screen})", player.name));
-        Outcome::Allow
     }
 
-    fn on_tame(&mut self, player: Player, entity: Entity) -> Outcome {
+    fn on_tame(&mut self, player: Player, entity: Entity) {
         self.say(&format!("{} is a friend of {} now", who(&entity), player.name));
-        Outcome::Allow
     }
 
-    fn on_breed(&mut self, player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) -> Outcome {
+    fn on_breed(&mut self, player: Option<Player>, parent: Entity, other: Entity, child: Option<Entity>) {
         let thanks = player.map(|p| format!(", thanks to {}", p.name)).unwrap_or_default();
         let what = if child.is_some() { "a young one" } else { "eggs" };
         self.say(&format!("{} and {} have {what}{thanks}", who(&parent), who(&other)));
-        Outcome::Allow
     }
 
     fn on_mount(&mut self, rider: Entity, vehicle: Entity) -> Outcome {
         self.judge("riding", &format!("{} gets on {}", who(&rider), who(&vehicle)))
     }
 
-    fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) -> Outcome {
+    fn on_dismount(&mut self, rider: Entity, vehicle: Option<Entity>) {
         self.say(&format!("{} gets off {}", who(&rider), vehicle.as_ref().map(who).unwrap_or("what is gone".into())));
-        Outcome::Allow
     }
 
     fn on_plate_press(&mut self, pos: BlockPos, block: String, by: Entity) -> Outcome {

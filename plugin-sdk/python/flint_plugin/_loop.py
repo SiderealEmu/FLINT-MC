@@ -15,7 +15,8 @@ import _flint_tables as _tables
 
 from . import server
 from ._convert import called_here
-from ._meant import hint, nameless
+from ._meant import hint, nameless, of_inventory
+from ._spots import OTHERWISE
 
 _SOMEBODY = ("player", "entity", "mob")
 _WEB = ": `await fetch(url)` asks web pages"
@@ -26,6 +27,8 @@ _NOT_HERE = {
     "wasi does not support processes": "a plugin cannot start other programs",
 }
 _ready = collections.deque()
+# What is run whenever whoever ran is done.
+looks = []
 _tasks = {}  # what runs in a tick to come, by the number the server knows it by
 _early = []  # what was to start before there was a server
 _SDK = os.path.dirname(__file__)
@@ -43,18 +46,10 @@ def trace(error: BaseException) -> str:
         else:
             said = "".join(traceback.format_exception_only(error)).rstrip()
             said += next((f": {why}" for what, why in _NOT_HERE.items() if what in said), "")
-        if isinstance(error, AttributeError):
-            # (What the SDK says is enough, and Python knows nothing of what only the server has.)
-            if error.obj is server or "did you mean" in str(error):
-                said = f"AttributeError: {error}"
-            elif meant := _of_somebody(error.name, error.obj):
-                said = f"AttributeError: {error}: {meant}"
-        elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
-            said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
-        elif "in 'await' expression" in said or "can't be awaited" in said:
-            said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
-        elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
-            said = f"NameError: there is no {error.name}: {meant}"
+        try:
+            said = _meant(error, said)
+        except Exception:
+            pass  # (What looks for what was meant can be wrong as well, and must not hide what happened.)
         lines.append(short(re.sub(r"^flint_plugin\.\w+\.", "", said)))
         for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)):
             if not frame.filename.startswith((_SDK, "<", "/python/")):
@@ -64,6 +59,53 @@ def trace(error: BaseException) -> str:
         if error is not None:
             lines.append("because of:")
     return "\n".join(lines[:-1] if lines[-1] == "because of:" else lines)
+
+
+def _meant(error: BaseException, said: str) -> str:
+    """What an error says, with what was meant if that can be known."""
+    if isinstance(error, AttributeError):
+        # (What the SDK says is enough, and Python knows nothing of what only the server has.)
+        if error.obj is server or "did you mean" in str(error):
+            said = f"AttributeError: {error}"
+        elif error.name and (meant := _of_inventory(error) or _of_somebody(error.name, error.obj)):
+            said = f"AttributeError: {error}: {meant}"
+    elif found := re.search(r"(\w+)\.__init__\(\) got an unexpected keyword argument '(\w+)'", said):
+        said += f": did you mean {meant}?" if (meant := called_here(*found.groups())) else ""
+    elif (found := re.search(r"\b(\w+)\(\) (?:got an unexpected keyword argument '(\w+)'|missing \d+ required)", said)) and _tables.functions.get(found[1], (None,))[0]:
+        meant = found[2] and called_here(*found.groups())
+        said += f": {f'did you mean {meant}? It' if meant else 'it'} takes {', '.join(param for param, *_ in _tables.functions[found[1]][0])}"
+    elif (found := re.search(r"\b(\w+)\(\) got multiple values for argument", said)) and any(type in ("BlockPos", "Location", "Vec3") for _, type, *_ in _tables.functions.get(found[1], ((),))[0]):
+        said += ": a place is one value, such as (0, 64, 0)"
+    elif "in 'await' expression" in said or "can't be awaited" in said:
+        said += ": the server answers at once, without `await`. What takes its time is `await ask(player, form)`, `await sleep(20)`, `await fetch(url)`"
+    elif isinstance(error, TypeError) and re.search(r"'(function|method)'", said) and (meant := _uncalled(error)):
+        said += f": {meant}"
+    elif isinstance(error, NameError) and error.name and (meant := _instead_of(error)):
+        said = f"NameError: there is no {error.name}: {meant}"
+    return said
+
+
+def _uncalled(error) -> str | None:
+    """What lacks its brackets where a value was wanted: `for player in server.online_players`."""
+    line = next((frame.line for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)) if not frame.filename.startswith((_SDK, "<", "/python/"))), None)
+    theirs = {brief for calls in _tables.theirs.values() for both in calls.items() for brief in both}
+    for of, name in re.findall(r"(?<![\w.])((?:\w+\.)*\w+)\.(\w+)\b(?!\s*\()", line or ""):
+        if name in _tables.functions if of == "server" else name in theirs:
+            return f"{of}.{name} is a function, and what it gives is {of}.{name}()"
+    return None
+
+
+def _of_inventory(error: AttributeError) -> str | None:
+    """`player.inventory().add("bread")`, `inv.clear()`: what somebody has is no thing of its own, but asked of them."""
+    line = next((frame.line or "" for frame in reversed(traceback.extract_tb(error.__traceback__, limit=-30)) if not frame.filename.startswith((_SDK, "<", "/python/"))), "")
+    if "'NoneType' object" in str(error):
+        # (`[item.id for item in player.inventory()]`)
+        return "an empty slot is None in that list" if re.search(r"\b(inventory|ender_chest|container|equipment)\(", line) else None
+    if not re.search(rf"\b(inv|equipment|\w*inventory)\s*(\(\s*\))?\s*\.\s*{error.name}\b", line):
+        return None
+    # (Whether or not the plugin's code names it: `_tables.theirs` has only what it does.)
+    call = lambda one: f"player.{one}({'' if one in ('clear_inventory', 'held_slot', 'inventory') else '...'})"
+    return of_inventory(error.name, [*_tables.theirs["Player"].values(), "clear_inventory"], _tables.instead, call)
 
 
 def _call(name, of=None) -> str:
@@ -78,13 +120,27 @@ def _call(name, of=None) -> str:
 def _of_somebody(name, somebody) -> str | None:
     """What the server does with a player or a mob, for somebody who asked them for it: `player.send_message`."""
     of = type(somebody).__name__
+    if of == "function" and somebody.__name__ == "content" and somebody.__module__ == "flint_plugin._about":
+        return f"`content({name}={{...}})` adds them"
+    if of in ("BlockPos", "Location", "Vec3"):
+        meant = OTHERWISE.get(name.lower().replace("_", ""))
+        return meant and hasattr(somebody, re.match(r"\w+", meant)[0]) and f"did you mean {meant}?" or None
+    if of == "Entity" and name in _tables.theirs["Player"]:
+        return "only players have it, and server.get_player(id) is the player, if it is one"
     word, own = name.lower().replace("_", ""), _tables.reads.get(of, {})
     if word in own:
-        return f"did you mean {own[word]}?"
+        return f"did you mean {own[word]}?".replace("()", "(item)")
+    if of == "EntityId" and (meant := _tables.reads["Entity"].get(word) or _tables.reads["Player"].get(word)):
+        return f"did you mean {meant}?"
     if type(somebody) is int and (word in _tables.reads["Entity"] or name in ("uuid", "kind", "location", "health", "name")):
         return "that number is the id of a player or another entity, and server.get_entity(id) says who that is"
     if type(somebody) is int and (call := next((theirs[name] for theirs in _tables.theirs.values() if name in theirs), None)):
         return f"that number is the id of a player or another entity: did you mean {_call(call)}?"
+    if name in ("set_data", "get_data", "data_keys"):
+        # (`player.set_data("coins", 5)`: only mobs and blocks can keep something.)
+        name = "set_metadata"
+    if name == "raycast":
+        name = "target_block"  # (It begins at their eyes.)
     if name in server.__all__:
         return f"did you mean {_call(name)}?"
     if not hasattr(somebody, "id"):
@@ -130,13 +186,16 @@ class _Loop(asyncio.AbstractEventLoop):
 
     def run_ready(self):
         """Runs everything that need not wait any longer."""
-        if not _ready:
-            return
-        with running():
-            while _ready:
-                handle = _ready.popleft()
-                if not handle._cancelled:
-                    handle._run()
+        # (Who looks once nothing is due any more may find something.)
+        for look in (*looks, None):
+            if _ready:
+                with running():
+                    while _ready:
+                        handle = _ready.popleft()
+                        if not handle._cancelled:
+                            handle._run()
+            if look:
+                look()
 
     def call_soon(self, callback, *args, context=None):
         handle = asyncio.Handle(callback, args, self, context)

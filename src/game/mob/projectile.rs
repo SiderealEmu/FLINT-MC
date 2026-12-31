@@ -721,11 +721,6 @@ pub fn wither_skull(s: &Shooter, dir: [f64; 3], dangerous: bool) -> Mob {
     m
 }
 
-/// The ender dragon's fireball (`DragonFireball(level, mob, direction)`).
-pub fn dragon_fireball(s: &Shooter, dir: [f64; 3]) -> Mob {
-    hurting_from(id::DRAGON_FIREBALL, s, dir)
-}
-
 /// `WitherSkull.setDangerous`: a blue skull, slower and better at breaking blocks.
 pub fn set_dangerous(m: &mut Mob, on: bool) {
     m.data.set_bool(meta::WITHER_SKULL_DANGEROUS, on);

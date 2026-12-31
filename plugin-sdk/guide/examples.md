@@ -69,7 +69,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `pressing`, `hunting`...) keeps it from happening: a short example of each of those events.
 - [`arena`](../examples/arena/src/lib.rs) makes worlds while the server runs: an arena with a
-  floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
+  floor of glass, where it is always noon and nobody loses what they carry, that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and
   `/wild <seed>`, a world like the overworld with another seed.
 - [`quarry`](../examples/quarry/src/lib.rs) has a quarry that is never dug out: every hour the ground
@@ -178,12 +178,13 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`dragon`](../js/examples/dragon.js), another script, brings the dragon of the End back an hour after it was beaten.
 - [`lamps`](../js/examples/lamps.js) is a script with blocks of its own, a lamp with a dimmer and a lava lamp, that needs no
   picture file: it names [the game's own](items.md#the-games-own-pictures).
+- [`signs`](../js/examples/signs.js) is a script for shops on [signs](blocks.md#signs-of-the-game): whoever uses one buys what stands on it.
 - [`quests`](../js/examples/quests.ts) is a script in TypeScript: three quests a day, such as five creepers or eight fish, and a
   form that shows how far one is and gives the rewards. The quests stand in a file of their own, to be changed.
 - [`museum`](../js/examples/museum.js) is a script too, one for your own server: put the file into the plugins folder, and `/museum`
   leads into halls with all blocks, items and mobs that the other plugins bring. Point at a piece to read its name and id.
 - [`frostfall`](../packs/frostfall.zip) is a [resource pack for Java](packs.md#resource-packs-for-java) that Bedrock players
-  see too: pale planks, snow on the grass, curly sheep that bleat, a chest of blue wood, names in two languages. A
+  see too: pale planks, snow on the grass and on the posts of oak fences, curly sheep that bleat, a chest of blue wood, names in two languages. A
   [data pack is in it as well](packs.md#data-packs-and-packs-that-are-both), with a wand to craft and a journal with buttons
   and fields.
 - [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever

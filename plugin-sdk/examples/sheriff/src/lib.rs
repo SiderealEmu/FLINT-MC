@@ -86,9 +86,8 @@ impl Plugin for Sheriff {
         Ok(Sheriff::default())
     }
 
-    fn on_join(&mut self, _: Player) -> Outcome {
+    fn on_join(&mut self, _: Player) {
         know_names();
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, command: String, _: Vec<String>) -> Outcome {
@@ -97,8 +96,8 @@ impl Plugin for Sheriff {
         let why = given.text("reason").unwrap_or_default();
         let who = given.text("who").map(|name| KnownPlayer::find(name).ok_or_else(|| format!("{name} has never been here")));
         let done = match (command.as_str(), who) {
-            (_, Some(Err(e))) => Err(e),
-            ("warn", Some(Ok(who))) => warn(&who, why, &by),
+            (_, Some(Err(e))) => Err(e.into()),
+            ("warn", Some(Ok(who))) => warn(&who, why, &by).map_err(Into::into),
             ("timeout", Some(Ok(who))) => {
                 let seconds = given.whole("for").unwrap_or(0).max(20) as u64 / 20;
                 who.ban(why, Some(seconds), &by).map(|ban| server::reply(&format!("{} is out for {}", who.name, how_long(&ban))))
@@ -113,7 +112,7 @@ impl Plugin for Sheriff {
                 server::set_server_setting("use_allowlist", if guests { "false" } else { "true" })
                     .map(|()| server::reply(if guests { "Everybody may come in" } else { "Only who is on the allow list may come in" }))
             }
-            _ => self.show_bans(sender.player().cloned()),
+            _ => self.show_bans(sender.player().cloned()).map_err(Into::into),
         };
         if let Err(e) = done {
             server::refuse(&e);
@@ -121,31 +120,28 @@ impl Plugin for Sheriff {
         Outcome::Allow
     }
 
-    fn on_form_response(&mut self, p: Player, form: u32, response: FormResponse) -> Outcome {
+    fn on_form_response(&mut self, p: Player, form: u32, response: FormResponse) {
         if let (Some(bans), FormResponse::Button(n)) = (self.open.remove(&form), response)
             && let Some(who) = bans.get(n as usize)
             && server::lift_ban(who)
         {
             p.send_message("The ban is lifted");
         }
-        Outcome::Allow
     }
 
-    fn on_ban(&mut self, ban: Ban, lifted: bool) -> Outcome {
+    fn on_ban(&mut self, ban: Ban, lifted: bool) {
         notice(&match (lifted, &ban.reason) {
             (true, _) => format!("{} may come in again", ban.name),
             (false, Some(why)) => format!("{} banned {} {}: {why}", ban.source, ban.name, how_long(&ban)),
             (false, None) => format!("{} banned {} {}", ban.source, ban.name, how_long(&ban)),
         });
-        Outcome::Allow
     }
 
-    fn on_operator(&mut self, who: Operator, was: u8) -> Outcome {
+    fn on_operator(&mut self, who: Operator, was: u8) {
         notice(&match who.level {
             0 => format!("{} is no operator any more", who.name),
             level => format!("{} is an operator of level {level} now (was {was})", who.name),
         });
-        Outcome::Allow
     }
 }
 

@@ -55,6 +55,26 @@ const VERSION: i32 = 1;
 /// The Bedrock animation that leaves everything alone, which ends another one.
 const REST: &str = "animation.flint.player.rest";
 
+/// The one for who stands still on something that takes them along. Bedrock's game moves the limbs by how far
+/// somebody gets, so this takes away what its own walking (`animation.player.move.arms` and `.legs`) gave
+/// them, and nothing else: they still hold things, look round and swing. (Half of it is left of an arm that
+/// holds something, by `animation.player.holding`.)
+pub const ABOARD: &str = "animation.flint.player.aboard";
+
+fn aboard() -> serde_json::Value {
+    let turn = |x: &str| json!({ "rotation": [x, 0.0, 0.0] });
+    json!({
+        "loop": true,
+        "blend_weight": "(variable.is_first_person ?? 0) ? 0 : 1",
+        "bones": {
+            "leftLeg": turn("(variable.tcos0 ?? 0) * 1.4"),
+            "rightLeg": turn("(variable.tcos0 ?? 0) * -1.4"),
+            "leftArm": turn("(variable.tcos0 ?? 0) * ((variable.is_holding_left ?? 0) ? -0.5 : -1)"),
+            "rightArm": turn("(variable.tcos0 ?? 0) * ((variable.is_holding_right ?? 0) ? 0.5 : 1)"),
+        }
+    })
+}
+
 /// One animation, by its id (`blades:slash`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Move {
@@ -223,10 +243,9 @@ fn bedrock_channel(name: &str, keys: &[Key], over: bool) -> Option<String> {
 /// The file with all of them in Bedrock's pack. (Written by hand: the moments must stay in
 /// order.)
 pub fn bedrock_files(moves: &[Move], files: &mut Vec<(String, Vec<u8>)>) {
-    if moves.is_empty() {
-        return;
-    }
-    let mut out = format!("{{\"format_version\":\"1.8.0\",\"animations\":{{\"{REST}\":{{\"loop\":false,\"animation_length\":0.05}}");
+    let aboard = aboard();
+    let mut out =
+        format!("{{\"format_version\":\"1.8.0\",\"animations\":{{\"{REST}\":{{\"loop\":false,\"animation_length\":0.05}},\"{ABOARD}\":{aboard}");
     for m in moves {
         let a = &m.animation;
         let length = a.length.max(0.05);
@@ -361,6 +380,12 @@ mod tests {
         let mut files = Vec::new();
         bedrock_files(&moves, &mut files);
         let v: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
+        let aboard = &v["animations"][ABOARD];
+        assert_eq!((&aboard["loop"], &aboard["bones"]["leftLeg"]["rotation"][0]), (&json!(true), &json!("(variable.tcos0 ?? 0) * 1.4")));
+        let mut without = Vec::new();
+        bedrock_files(&[], &mut without);
+        let v0: serde_json::Value = serde_json::from_slice(&without[0].1).unwrap();
+        assert!(v0["animations"][REST].is_object() && v0["animations"][ABOARD] == *aboard, "ships need no plugin with animations");
         let slash = &v["animations"]["animation.flint.player.blades.slash"];
         assert_eq!(slash["bones"]["rightArm"]["rotation"]["0.25"]["post"], json!(["-90 - this", "10.5 - this", "0 - this"]));
         assert_eq!(slash["bones"]["head"]["rotation"]["0.0"]["post"], json!([5.0, 0.0, 0.0]), "the head still looks");

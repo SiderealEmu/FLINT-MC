@@ -212,12 +212,8 @@ impl Sim {
             "written_book" => true,
             _ => return false,
         };
-        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
-        self.swing(id);
-        if !written {
-            return true;
-        }
-        if stack.component("written_book_content").is_some() {
+        let item = stack.id;
+        if written && stack.component("written_book_content").is_some() {
             // `ServerPlayer.openItemGui`: selectors and scores are filled in as the reader.
             let mut book = stack;
             let src = self.player_source(id);
@@ -231,11 +227,14 @@ impl Sim {
             }
             if changed && let Some(p) = self.players.get_mut(&id) {
                 p.inv.set(slot, book);
+                self.tell_inventory(id);
             }
             if let Some(p) = self.players.get(&id) {
                 p.send(Event::Fx(Fx::OpenBook { offhand: hand != 0 }));
             }
         }
+        self.award_item_stat(id, crate::game::stats::USED, item, 1);
+        self.swing(id);
         true
     }
 

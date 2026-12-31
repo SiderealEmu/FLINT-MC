@@ -196,8 +196,11 @@ pub struct Limits {
     pub min_view: i32,
     /// The three as configured, to work them out for another `view` (low, mid, min).
     pub configured: [u32; 3],
-    /// `view` is that of the surface chunks, which no change of the server's view distance touches.
+    /// `view` is that of the surface chunks.
     pub far: bool,
+    /// It has a number of its own in the settings, which no change of the server's view distance
+    /// touches.
+    pub far_set: bool,
     /// The configured zlib level.
     pub level: u32,
 }
@@ -218,7 +221,8 @@ impl Limits {
             mid_view: 0,
             min_view: 0,
             configured: [t.low_view_distance, t.mid_view_distance, t.min_view_distance],
-            far: cfg.far_terrain.options().is_some(),
+            far: cfg.far().is_some(),
+            far_set: cfg.far_terrain.view_distance.is_some(),
             level: cfg.compression_level,
         }
         .with_view(cfg.max_view() as i32)
@@ -340,9 +344,12 @@ impl Tuner {
     }
 
     /// The server's view distance is another one now, or a plugin has one of this player's `own`.
-    pub fn server_view(&mut self, view: i32, own: Option<i32>) {
+    /// `set`: what somebody has set it to while the server runs.
+    pub fn server_view(&mut self, view: i32, own: Option<i32>, set: Option<i32>) {
         if !self.limits.far {
             self.limits = self.limits.with_view(own.unwrap_or(view));
+        } else if let Some(set) = set.filter(|_| !self.limits.far_set) {
+            self.limits = self.limits.with_view(set);
         }
         self.own = own;
     }
@@ -788,7 +795,7 @@ mod tests {
     const STANCE: Stance = Stance { ty: 0, pos: [0.0, 64.0, 0.0], yaw: 0.0, pitch: 0.0, on_ground: true };
 
     fn limits() -> Limits {
-        Limits { enabled: true, adaptive: true, view: 16, low_view: 6, mid_view: 10, min_view: 4, configured: [6, 10, 4], far: false, level: 4 }
+        Limits { enabled: true, adaptive: true, view: 16, low_view: 6, mid_view: 10, min_view: 4, configured: [6, 10, 4], far: false, far_set: false, level: 4 }
     }
 
     fn bedrock(os: i32, tier: i32, max_view: i32) -> Device {
@@ -975,12 +982,27 @@ mod tests {
         assert_eq!(t.view(), 3, "a request below the floor stands");
     }
 
+    /// Far terrain shows as far as whoever sets the server's view distance says, unless it has a
+    /// number of its own.
+    #[test]
+    fn far_terrain_follows_a_view_distance_that_is_set() {
+        let view = |text: &str, set| {
+            let mut t = Tuner::new(Limits::of(&Config::parse(text).unwrap()), bedrock(7, 4, 96), false);
+            t.request(96, 96);
+            t.server_view(12, None, set);
+            t.view()
+        };
+        assert_eq!([view("", None), view("", Some(12))], [96, 12]);
+        assert_eq!(view("[far_terrain]\nview_distance = 64", Some(12)), 64);
+        assert_eq!(view("[far_terrain]\nenabled = false", None), 12);
+    }
+
     /// Late answers while chunks go out slow the chunks down before they cost any view; a
     /// client that still answers late then loses detail as ever.
     #[test]
     fn chunks_slow_down_before_the_view_shrinks() {
         let mut cfg = Config::default();
-        cfg.far_terrain.enabled = true;
+        cfg.far_terrain.view_distance = Some(96);
         let mut t = Tuner::new(Limits::of(&cfg), bedrock(7, 4, 96), false);
         t.request(96, 96);
         assert_eq!((t.view(), t.chunk_bytes(1 << 18)), (96, 1 << 18));

@@ -27,6 +27,7 @@ use crate::world::border::Edges;
 use crate::world::{ChunkPos, Ear, LiveChunk, World, dim::Dim};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -91,7 +92,7 @@ enum Then {
 }
 
 /// From this many chunks on the cores look side by side.
-const MANY: usize = if cfg!(test) { 2 } else { 1024 };
+const MANY: usize = if cfg!(test) { 2 } else { 320 };
 /// How many a core takes at a time.
 const PIECE: usize = 16;
 
@@ -173,7 +174,7 @@ impl Sim {
     /// How far out mobs may come: `canSpawnEntitiesInChunk` asks whether a chunk is held for ticking, which goes by
     /// the view distance. Past a shorter simulation distance they come too, and stand still.
     fn spawn_reach(&self) -> i32 {
-        self.s.simulation_distance.max(self.s.view_distance)
+        self.s.simulation_distance.max(self.view_in(&self.world))
     }
 
     /// The chunks around players count how long somebody has been near
@@ -255,12 +256,19 @@ impl Sim {
             };
             counted.push((m.t.category, p, charge));
         });
+        // (Who is near is asked once for all mobs of a chunk.)
+        let mut by_chunk: FxHashMap<(i32, i32), [i32; 8]> = FxHashMap::default();
         for (cat, p, charge) in counted_mobs {
             if let Some(charge) = charge {
                 st.add_charge(p, charge);
             }
-            st.add_local((p[0] >> 4, p[2] >> 4), cat);
+            by_chunk.entry((p[0] >> 4, p[2] >> 4)).or_default()[cat.index()] += 1;
             st.counts[cat.index()] += 1;
+        }
+        for (c, there) in by_chunk {
+            for i in State::players_near(&players, c) {
+                st.local[i].iter_mut().zip(there).for_each(|(n, more)| *n += more);
+            }
         }
         // The whole level has one limit, whichever area they are in (areas.rs).
         self.mobs.counted = Census { mobs: st.counts, chunks: st.chunk_count };
@@ -503,7 +511,7 @@ impl Places<'_> {
         let next = AtomicUsize::new(0);
         let wanted = cats.iter().fold(0, |w, c| w | 1 << c.index());
         let left: Vec<u32> = (0..chunks.len()).filter(|&i| early.is_none_or(|e| e[i] & wanted != 0)).map(|i| i as u32).collect();
-        crew.run(&|_| {
+        crew.run_by(left.len().div_ceil(2 * PIECE), &|_| {
             let (region, mut out) = (Region::new(self.world), Vec::new());
             loop {
                 let from = next.fetch_add(PIECE, Ordering::Relaxed);
@@ -729,6 +737,9 @@ impl BlockView for Land<'_> {
             return crate::data::generated::AIR;
         }
         self.with(x, z, |c| c.map_or(crate::data::generated::AIR, |c| c.read().at(x, y, z)))
+    }
+    fn tell(&self, x: i32, y: i32, z: i32, f: &dyn Fn(u16) -> bool) -> bool {
+        self.with(x, z, |c| c.map_or_else(|| f(crate::data::generated::AIR), |c| c.read().tell(x, y, z, f)))
     }
     fn loaded(&self, x: i32, z: i32) -> bool {
         self.with(x, z, |c| c.is_some())

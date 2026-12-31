@@ -28,7 +28,8 @@ Java players get its files as they are. For Bedrock's game Flint knows what the 
 | Signs and pictures in texts (`font/*.json` of any name, for `{text:"a",font:"cool:icons"}`; `{sprite:"item/apple"}`) | yes | [yes](#signs-in-texts), up to 32 pixels high |
 | Items with a look of their own (`items/`, `models/`), given out as `minecraft:stick[item_model="cool:wand"]` or with `custom_model_data`, and other shapes for the game's own items | yes | [yes](#items-with-a-look-of-their-own) |
 | What armour looks like when it is worn (`equipment/`), for items whose `equippable` names it | yes | yes, on players |
-| Other shapes for blocks (`blockstates/`, `models/block/`), screens (`textures/gui/`), particles, shaders | yes | no |
+| Blocks with a look of their own (`blockstates/`, `models/block/`): a note block that is a lamp, another shape for all fences | yes | [yes](#blocks-with-a-look-of-their-own), but for those that Bedrock's game has to know by name |
+| Screens (`textures/gui/`), particles, shaders | yes | no |
 
 - Folders for certain versions of the game (`overlays` in `pack.mcmeta`) count if they are for the newest one.
 - It is a plugin like the others: `/plugins` lists it by its file's name, and what the log says at the start is how much of it Bedrock players have.
@@ -180,6 +181,39 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 - **A Bedrock player's crafting grid** does not take it for what it was made of.
 - **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, brushes, bundles, maps and books, since
   Bedrock's game does what they do by their name.
+
+### Blocks with a look of their own
+
+A pack can say how each state of a block looks. Map makers use that for new blocks: nobody needs all the notes that a note block can
+play, so note 5 of the harp gets the picture of a lamp, and a data pack sets that note:
+
+```text
+/setblock ~ ~ ~ note_block[instrument=harp,note=5]
+```
+
+Bedrock's game draws a block in one way, whatever its state. So Flint tells Bedrock players of one more block for each look, and shows
+them that one where the state stands. The world stays as it is: it is a note block to the server, to commands, data packs and plugins, it
+plays its note, and it is as hard and as loud as one.
+
+- **What counts** is what `blockstates/` and `models/block/` say together: boxes, their pictures and how they are turned, `variants`
+  and `multipart`, `uvlock`, pictures that move, colours by the place (`tintindex` on grass and leaves). What says the same as the game's own files
+  costs nothing. A model without anything in it hides the block.
+- **Other shapes for the game's own blocks** come over as well, if they are there for its looks only: snow on fence posts, a rounder
+  log, flowers with more leaves.
+- **What one walks against** stays what it is on the server, as for Java's players, however large the model is.
+- **Several looks to choose from** (a list in `variants`, for a meadow where no two flowers are the same): Bedrock players see the one with the
+  most `weight` everywhere.
+- **Some blocks keep the look the game gives them**, since Bedrock's game does what they do by their name, or draws them by itself: those that open
+  a screen (crafting tables, anvils, looms), chests, signs, banners, beds, heads and all others that hold something, pistons, portals, fire, water and
+  lava, ladders and vines, slime, honey, ice, soul sand, cobwebs, scaffolding, barriers, lights. The log names them at the start. Their pictures
+  can be changed all the same.
+- **As an item** the block keeps its own picture on Bedrock. (Give the item [a look of its own](#items-with-a-look-of-their-own).)
+- **A model is 30 pixels long, wide and high** at most, and there are 4,096 looks at most. The log says what is left out.
+- **Who turns the pack down** sees blocks without a picture in their place, so ask for it with `require_pack` under `[plugins]` in
+  `flint.toml`.
+- **Together with blocks of plugins**: Java's game knows no new blocks, so Flint draws [those of plugins](blocks.md) there as states of
+  note blocks, leaves and others that nobody misses. If the pack has the same file in `blockstates/`, Java players do not see what
+  it says, and the log tells you so.
 
 ### Signs in texts
 

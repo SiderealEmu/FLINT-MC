@@ -156,10 +156,6 @@ enum Target {
 }
 
 impl Target {
-    fn id(&self) -> i32 {
-        let (Target::Player(id) | Target::Mob(id) | Target::Simple(id)) = *self;
-        id
-    }
 }
 
 /// `ExplosionDamageCalculator.getBlockExplosionResistance`: none for air without fluid.
@@ -266,7 +262,7 @@ impl Sim {
         }
         if fire {
             for &p in &blocks {
-                if fastrand::i32(0..3) == 0 && registry().info(self.bs(p)).has(flag::AIR) && place::full_cube(self.bs(rel(p, DOWN))) {
+                if fastrand::i32(0..3) == 0 && registry().info(self.bs(p)).has(flag::AIR) && crate::data::behavior::solid_render(self.bs(rel(p, DOWN))) {
                     let s = self.fire_state_at(p);
                     self.set_and_update(p, s);
                 }
@@ -700,7 +696,6 @@ impl Sim {
             return false;
         }
         self.set_block_flags(p, ids::AIR, fl::ALL | fl::IMMEDIATE);
-        self.used_stat(id, slot);
         let pos = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         // (Mojang's Bedrock server lets only the fuse be heard with flint and steel.)
         let (java, pitch) = if class == "FlintAndSteelItem" {
@@ -710,17 +705,12 @@ impl Sim {
             ("item.firecharge.use", (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
         };
         self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch });
-        if let Some(pl) = self.players.get_mut(&id) {
-            if pl.survival_like() {
-                if class == "FlintAndSteelItem" {
-                    super::damage_item(pl, slot, 1);
-                } else {
-                    let mut s = stack;
-                    s.shrink(1);
-                    pl.inv.set(slot, s);
-                }
-            }
+        if class == "FlintAndSteelItem" {
+            self.tool_wears(id, slot, 1);
+        } else {
+            self.consume_one(id, slot);
         }
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         self.swing(id);
         true
     }

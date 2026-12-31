@@ -138,8 +138,13 @@ impl Sim {
 
     /// `createFilledResult`: the stack left in the hand is put back into its slot.
     fn fill_one(&mut self, id: i32, slot: usize, new: ItemStack) {
+        let Some(item) = self.players.get(&id).map(|p| p.inv.slots[slot].id) else { return };
+        self.fill_one_as(id, slot, new, item);
+    }
+
+    fn fill_one_as(&mut self, id: i32, slot: usize, new: ItemStack, counts_for: u16) {
         let Some(stack) = self.players.get(&id).map(|p| p.inv.slots[slot].clone()) else { return };
-        let left = self.filled_result(id, slot, stack, new);
+        let left = self.filled_as(id, slot, stack, new, counts_for);
         if let Some(p) = self.players.get_mut(&id) {
             p.inv.set(slot, left);
         }
@@ -215,7 +220,10 @@ impl Sim {
                 true
             }
             "potion" if is_water_bottle(&stack) && (holds == "cauldron" || holds == "water_cauldron" && !full) => {
-                self.fill_one(id, slot, stack_of("glass_bottle"));
+                // (Where there is water already vanilla looks at what is left in the hand to count the use: the last
+                // bottle counts for air.)
+                let last = holds == "water_cauldron" && stack.count == 1 && self.players.get(&id).is_some_and(|p| p.gamemode != 1);
+                self.fill_one_as(id, slot, stack_of("glass_bottle"), if last { ItemStack::EMPTY.id } else { stack.id });
                 self.award_custom(id, custom::USE_CAULDRON, 1);
                 let level = if holds == "cauldron" { 1 } else { kind::get_int(state, "level") + 1 };
                 self.set_block_flags(p, kind::set_int(kind::default_state("water_cauldron"), "level", level), fl::ALL);
@@ -346,15 +354,10 @@ impl Sim {
                 return false;
             }
             let t = t.to_string();
-            let Some(cost) = self.transform_block(&t, p, face, &stack, Some(id), !waits) else { return false };
-            self.used_stat(id, slot);
-            if stack.max_stack() > 1 && stack.damage() == 0 {
-                if cost.consume {
-                    self.consume_one(id, slot);
-                }
-            } else if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
-                damage_item(pl, slot, cost.damage.max(0) as u16);
+            if self.transform_block(&t, p, face, &stack, Some((id, slot)), !waits).is_none() {
+                return false;
             }
+            self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
             if name == "powder_snow_bucket" {
                 // (`SolidBucketItem.useOn`: whatever it did, the snow is out.)
                 if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
@@ -376,9 +379,10 @@ impl Sim {
     }
 
     /// `BlockTransformer.transformBlock`: the first entry that changes the block at `p`
-    /// (clicked on `face`) wins. `by`: the player using it; nobody for dispensers. The
-    /// caller takes the cost off the item.
-    pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &ItemStack, by: Option<i32>, reshape: bool) -> Option<Cost> {
+    /// (clicked on `face`) wins. `user`: the player using it and the slot it is in, which pays
+    /// for it; nobody for dispensers, which take the cost off the item themselves.
+    pub(super) fn transform_block(&mut self, id: &str, p: P, face: u8, stack: &ItemStack, user: Option<(i32, usize)>, reshape: bool) -> Option<Cost> {
+        let by = user.map(|u| u.0);
         let dice = &mut crate::world::worldgen::rand::Random::legacy(fastrand::i64(..));
         for t in transform::transformer(id) {
             if !t.allows_face(face) {
@@ -387,6 +391,10 @@ impl Sim {
             let Some(new) = t.new_state(&super::enchant_fx::Live(self), dice, p) else { continue };
             let updated = if t.update_from_neighbors && reshape { self.update_from_neighbour_shapes(new, p) } else { new };
             let old = self.bs(p);
+            // `BlockTransformer.transform`: the trigger sees the block as it was.
+            if let Some(id) = by {
+                self.adv_block_used(id, super::commands::triggers::kind::ITEM_USED_ON_BLOCK, p, stack);
+            }
             if let Some(table) = &t.loot {
                 for drop in self.harvest_loot(table, old, p, Some(stack), by) {
                     if t.drop_from_face {
@@ -396,9 +404,13 @@ impl Sim {
                     }
                 }
             }
-            // `BlockTransformer.transform`: the trigger sees the block as it was.
-            if let Some(id) = by {
-                self.adv_block_used(id, super::commands::triggers::kind::ITEM_USED_ON_BLOCK, p, stack);
+            // The item pays before the block changes.
+            if let Some((id, slot)) = user {
+                if stack.max_stack() == 1 || stack.damage() > 0 {
+                    self.tool_wears(id, slot, t.item_damage.max(0) as u16);
+                } else if t.consume_on_use {
+                    self.consume_one(id, slot);
+                }
             }
             self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
             if let Some(s) = &t.sound {
@@ -455,17 +467,14 @@ impl Sim {
         if !super::plants::is_growing_head(state) || kind::get_int(state, "age") >= 25 {
             return false;
         }
-        if let Some(stack) = self.players.get(&id).map(|pl| pl.inv.slots[slot].clone()) {
-            self.adv_block_used(id, super::commands::triggers::kind::ITEM_USED_ON_BLOCK, p, &stack);
-        }
+        let Some(stack) = self.players.get(&id).map(|pl| pl.inv.slots[slot].clone()) else { return false };
+        self.adv_block_used(id, super::commands::triggers::kind::ITEM_USED_ON_BLOCK, p, &stack);
         self.java_sound_except(Some(id), p, "block.growing_plant.crop");
         let new = kind::set_int(state, "age", 25);
         self.set_block_flags(p, new, fl::ALL);
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::by_block(Some(id), new));
-        self.used_stat(id, slot);
-        if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
-            damage_item(pl, slot, 1);
-        }
+        self.tool_wears(id, slot, 1);
+        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
         true
     }
 
@@ -486,11 +495,9 @@ impl Sim {
         self.sound_at(center(p), "block.pumpkin.carve", "pumpkin.carve", 1.0, 1.0);
         let carved = registry().with_prop(kind::default_state("carved_pumpkin"), "facing", place::DIR_NAMES[dir as usize]);
         self.set_block_flags(p, carved, fl::ALL_IMMEDIATE);
+        self.tool_wears(id, slot, 1);
         self.game_event_at(GameEvent::Shear, p, GameCtx::by(id));
-        self.used_stat(id, slot);
-        if let Some(pl) = self.players.get_mut(&id).filter(|pl| pl.survival_like()) {
-            damage_item(pl, slot, 1);
-        }
+        self.award_item_stat(id, crate::game::stats::USED, tool.id, 1);
         self.swing(id);
         Use::Done
     }

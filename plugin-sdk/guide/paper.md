@@ -121,13 +121,17 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | There | Here |
 | --- | --- |
 | `Bukkit.getOnlinePlayers`, `getPlayer`, `getOfflinePlayer` | `server::online_players`, `server::find_player`, `KnownPlayer::find` |
+| `player.hasPlayedBefore`, `getStatistic` (also of an `OfflinePlayer`) | `player.has_played_before`, `player.statistic`, `server::statistic_of`; `server::top_statistic` says who has the most |
 | `Bukkit.dispatchCommand`, with a sender of `createCommandSender` | `server::run_command`, `run_command_as`, and `run_quietly`, which says whether it worked |
 | `Bukkit.getScheduler().runTaskLater`, `runTaskTimer` | [`tasks::after`, `tasks::every`](events.md#later-and-waiting-for-an-answer), or `server::schedule` with `on_timer` |
 | Cron-like tasks ("every day at 5:00") | [`server::schedule_at`](events.md#times-of-the-day) |
 | `World.getBlockAt(..).setType`, `getHighestBlockAt`, `getChunkAtAsync` | `server::set_block`, `server::highest_block`, `server::hold_chunks` with `on_chunks_ready` |
 | `World.regenerateChunk` | `server::renew_land`, for any box of blocks ([Land as it was the first time](land.md#land-as-it-was-the-first-time)) |
 | `Chunk.getStructures`, `World.getStructures` | `BlockPos::structures` |
-| `World.spawnEntity`, `dropItem`, `strikeLightning`, `createExplosion` | `server::spawn_entity`, `drop_item`, `strike_lightning`, `explode` |
+| `World.spawnEntity`, `dropItem`, `strikeLightning`, `createExplosion` with its source | `server::spawn_entity`, `drop_item`, `strike_lightning`, `explode` |
+| `World.setGameRule`, `setDifficulty`, `setTime`, `setStorm` of one world | the same calls as for the server, [with that dimension](land.md#a-world-with-rules-of-its-own) |
+| `LivingEntity.damage` with a `DamageSource` | [`damage_with`](players.md#fights) |
+| `TextColor.color(0xff8800)`, MiniMessage's `<gradient>` | [`§#ff8800`, `color::gradient`](texts.md#colours) |
 | `Material.values`, `Registry`, `Bukkit.getTags`, `Tag` | `server::registry` and `items`, `tags`, `tag_members`, `has_tag` |
 | `Bukkit.getCommandMap`, `getHelpMap` | `server::commands`, of all plugins and the game, or those one player may use |
 | `Player.sendBlockChange` | `Player::show_block`, which stays until you take it back |

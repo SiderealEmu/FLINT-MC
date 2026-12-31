@@ -1035,3 +1035,36 @@ fn hoppers_fill_and_empty_a_plugin_block() {
     }
     assert_eq!(s.insert_item(pos, &stone, Some(Direction::Up)).unwrap().map(|i| i.count), Some(64), "the lower row stays free");
 }
+
+/// `shard` is the plugin's own `flint_test:shard` while it asks, and `glow_stone` its block. What the game has is the
+/// game's, and nobody else's names are found.
+#[test]
+fn a_plugin_calls_its_own_things_by_their_short_names() {
+    use crate::plugin::{Host, own_names};
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_short_names");
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let some = |id: &str| crate::plugin::ItemStack { id: id.into(), count: 3, name: None, lore: Vec::new(), enchantments: Vec::new(), damage: 0, components: None };
+    let at = |x| crate::plugin::BlockPos { dimension: crate::plugin::Dimension::Overworld, x, y: -60, z: 0 };
+    assert_eq!(s.give_item(id, &some("shard")), Err("unknown item shard: did you mean flint_test:shard?".into()));
+
+    let before = own_names::asks(own_names::whose("flint_test"));
+    s.give_item(id, &some("shard")).unwrap();
+    assert_eq!((s.count_items(id, "shard"), s.count_items(id, "flint_test:shard"), s.take_item(id, "shard", 1), s.count_items(id, "shard")), (3, 3, 1, 2));
+    s.set_item_cooldown(id, "shard", 40).unwrap();
+    assert_eq!((s.item_cooldown(id, "shard"), s.item_cooldown(id, "flint_test:shard"), s.item_cooldown(id, "stick")), (40, 40, 0));
+    for (x, block) in [(0, "glow_stone"), (1, "herb"), (2, "stone"), (3, "glow_stone")] {
+        Host::set_block(&mut *s, at(x), block).unwrap();
+    }
+    let there = [0, 1, 2, 3].map(|x| s.bs([x, -60, 0]));
+    assert_eq!(there, [st(TEST_STONE, &[]), st("flint_test:herb", &[]), st("stone", &[]), st(TEST_STONE, &[])]);
+    assert!(s.block_hardness("glow_stone").is_some());
+    let shown = [crate::plugin::ShownBlock { pos: at(0), block: Some("herb".into()) }];
+    s.show_blocks(id, &shown).unwrap();
+
+    // Another plugin has no shard.
+    own_names::asks(own_names::whose("other"));
+    assert!(s.give_item(id, &some("shard")).is_err() && Host::set_block(&mut *s, at(0), "glow_stone").is_err());
+    assert_eq!(s.show_blocks(id, &shown), Err("unknown block herb: did you mean flint_test:herb?".into()));
+    own_names::asks(before);
+}

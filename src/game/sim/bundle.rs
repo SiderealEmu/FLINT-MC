@@ -67,11 +67,6 @@ impl Sim {
         }
     }
 
-    /// Whether a dropped item holds other items that outlive it.
-    pub(super) fn item_spills(stack: &ItemStack) -> bool {
-        bundle::is_bundle(stack) || stack.component("container").is_some()
-    }
-
     /// `BundleItem.onDestroyed` and `BlockItem.onDestroyed` (`ItemUtils.onContainerDestroyed`):
     /// a dropped bundle or filled shulker box was destroyed, and what it held is left behind
     /// as items of its own.

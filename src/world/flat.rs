@@ -4,7 +4,7 @@
 //! does it, errors and half-good settings included; after that they live in the world's
 //! world_gen_settings.dat. Every chunk of a flat world starts as the template made here.
 
-use super::chunk::{self, Blocks, Chunk, BLOCK_MIN_BITS};
+use super::chunk::{Blocks, Chunk, BLOCK_MIN_BITS};
 use super::dim::Dim;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
@@ -99,6 +99,7 @@ impl FlatSettings {
 
     /// The settings of a flat generator as saved in world_gen_settings.dat. Lenient: an
     /// unknown block drops its layer, an unknown biome becomes plains.
+    #[cfg(test)]
     pub fn from_nbt(c: &Compound) -> FlatSettings {
         let r = registry();
         let mut layers = Vec::new();
@@ -118,14 +119,6 @@ impl FlatSettings {
         };
         let flag = |k: &str| c.flag(k);
         FlatSettings { structure_overrides, layers, lakes: flag("lakes"), features: flag("features"), biome }
-    }
-
-    /// The flat settings of a world's saved generator settings (world_gen_settings.dat, or
-    /// level.dat's WorldGenSettings), if its overworld is superflat.
-    pub fn of_world(gen_settings: &Compound) -> Option<FlatSettings> {
-        let data = gen_settings.compound("data").unwrap_or(gen_settings);
-        let g = data.compound("dimensions")?.compound("minecraft:overworld")?.compound("generator")?;
-        (g.str("type")? == "minecraft:flat").then(|| FlatSettings::from_nbt(g.compound("settings").unwrap_or(&Compound::new())))
     }
 
     /// The settings compound vanilla's codec writes.
@@ -331,13 +324,15 @@ fn gson(v: &Value) -> String {
 
 /// The template's layer states as `FlatLevelSource.getBaseColumn` sees them once the
 /// generation settings are made: layers that do not block motion count as air.
+#[cfg(test)]
 pub fn base_column(template: &Chunk) -> Vec<u16> {
-    (template.dim.min_y()..template.dim.max_y()).map(|y| template.at(0, y, 0)).map(|s| if chunk::motion_blocking(s) { s } else { ids::AIR }).collect()
+    (template.dim.min_y()..template.dim.max_y()).map(|y| template.at(0, y, 0)).map(|s| if super::chunk::motion_blocking(s) { s } else { ids::AIR }).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::chunk;
 
     fn parse(s: &str) -> Parsed {
         FlatSettings::from_json(&serde_json::from_str(s).unwrap())

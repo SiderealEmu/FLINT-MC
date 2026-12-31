@@ -1,0 +1,11 @@
+{
+  "textures": {"texture": "minecraft:block/oak_planks", "snow": "minecraft:block/snow", "particle": "#texture"},
+  "elements": [
+    { "from": [6, 0, 6], "to": [10, 16, 10], "faces": {
+      "down": {"texture": "#texture"}, "north": {"texture": "#texture"}, "south": {"texture": "#texture"}, "west": {"texture": "#texture"}, "east": {"texture": "#texture"}
+    } },
+    { "from": [5, 16, 5], "to": [11, 18, 11], "faces": {
+      "down": {"texture": "#snow"}, "up": {"texture": "#snow"}, "north": {"texture": "#snow"}, "south": {"texture": "#snow"}, "west": {"texture": "#snow"}, "east": {"texture": "#snow"}
+    } }
+  ]
+}

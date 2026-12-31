@@ -137,7 +137,7 @@ impl Powers {
 impl FromIterator<Power> for Powers {
     fn from_iter<T: IntoIterator<Item = Power>>(all: T) -> Powers {
         let mut out = Powers::NONE;
-        all.into_iter().for_each(|p| drop(out.add(p)));
+        all.into_iter().for_each(|p| _ = out.add(p));
         out
     }
 }

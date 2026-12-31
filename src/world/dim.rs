@@ -45,7 +45,22 @@ struct Info {
     there: bool,
     /// Which of the worlds plugins ever made here it is (`Made::number`); 0 for all others.
     made: u64,
+    /// What plugins know it by (`Dim::number`).
+    number: u32,
 }
+
+/// The number of a dimension for plugins, which it keeps for good: they may write it down. Worlds
+/// that plugins make are counted, those of data packs have it from their id.
+fn number(at: usize, key: &str, made: u64) -> u32 {
+    match (made, at) {
+        (0, 0..3) => at as u32,
+        // (FNV-1a. From half of all numbers on, so that it is none of the counted ones.)
+        (0, _) => key.bytes().fold(0x811c_9dc5, |h: u32, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) | 1 << 31,
+        _ => (MADE_FROM + made as u32) & !(1 << 31),
+    }
+}
+/// (Vanilla's three and what older servers called others stay below.)
+const MADE_FROM: u32 = 1000;
 
 /// A dimension of a server's own, as Bedrock clients are told about it (`DimensionData`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,15 +96,15 @@ enum Bedrock {
 }
 
 static VANILLA: [Info; 3] = [
-    Info { serial: 1, key: "minecraft:overworld", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0 },
-    Info { serial: 2, key: "minecraft:the_nether", type_id: "the_nether", min_y: 0, height: 256, skylight: false, dragon: false, bedrock: Bedrock::Nether, custom: None, there: true, made: 0 },
-    Info { serial: 3, key: "minecraft:the_end", type_id: "the_end", min_y: 0, height: 256, skylight: true, dragon: true, bedrock: Bedrock::End, custom: None, there: true, made: 0 },
+    Info { serial: 1, key: "minecraft:overworld", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0, number: 0 },
+    Info { serial: 2, key: "minecraft:the_nether", type_id: "the_nether", min_y: 0, height: 256, skylight: false, dragon: false, bedrock: Bedrock::Nether, custom: None, there: true, made: 0, number: 1 },
+    Info { serial: 3, key: "minecraft:the_end", type_id: "the_end", min_y: 0, height: 256, skylight: true, dragon: true, bedrock: Bedrock::End, custom: None, there: true, made: 0, number: 2 },
 ];
 
 /// A place where no dimension is.
 static NOTHING: Info = Info { serial: 0, key: "flint:nothing", there: false, ..VANILLA_OVERWORLD };
 const VANILLA_OVERWORLD: Info =
-    Info { serial: 0, key: "", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0 };
+    Info { serial: 0, key: "", type_id: "overworld", min_y: -64, height: 384, skylight: true, dragon: false, bedrock: Bedrock::Overworld, custom: None, there: true, made: 0, number: u32::MAX };
 
 /// Every place's dimension. An `Info` in here is never changed and never freed, so whoever
 /// has one can keep it.
@@ -164,7 +179,7 @@ impl Info {
         let keep = |s: &str| &*Box::leak(s.to_string().into_boxed_str());
         let key = known.map_or_else(|| keep(key), |k| k.key);
         let type_id = VANILLA.iter().map(|i| i.type_id).find(|t| *t == type_id).unwrap_or_else(|| keep(type_id));
-        Ok(Info { serial: SERIAL.fetch_add(1, Relaxed), key, type_id, min_y, height, skylight, dragon: flag("has_ender_dragon_fight"), bedrock, custom, there: *there, made: *made })
+        Ok(Info { serial: SERIAL.fetch_add(1, Relaxed), key, type_id, min_y, height, skylight, dragon: flag("has_ender_dragon_fight"), bedrock, custom, there: *there, made: *made, number: number(at, key, *made) })
     }
 }
 
@@ -267,6 +282,27 @@ impl Dim {
     /// Whether this is a place for the worlds plugins make while the server runs.
     pub fn is_spare(self) -> bool {
         self.index() >= FIRST_SPARE.load(Acquire)
+    }
+
+    /// What plugins know the dimension by, now and after every restart. No other gets it, also when a
+    /// world is removed and another gets its id.
+    pub fn number(self) -> u32 {
+        self.info().number
+    }
+
+    /// The dimension that has this number, or a place where none is: nothing comes of what a plugin
+    /// does there. (Somewhere else would be worse.)
+    pub fn from_number(n: u32) -> Dim {
+        // Where one was found the last time: plugins ask for the same few again and again.
+        static FOUND: [AtomicUsize; 16] = [const { AtomicUsize::new(0) }; 16];
+        let known = &FOUND[n as usize % FOUND.len()];
+        let is = |d: &Dim| d.number() == n && d.there();
+        if let Some(d) = Dim::from_index(known.load(Relaxed)).filter(is).or_else(|| Dim::all().find(is)) {
+            known.store(d.index(), Relaxed);
+            return d;
+        }
+        let gone = |d: &Dim| !d.there();
+        Dim::every().rev().find(|d| gone(d) && d.number() == n).or_else(|| Dim::every().rev().find(gone)).unwrap_or(Dim::Overworld)
     }
 
     /// Which of the worlds plugins ever made here this is, 0 for a dimension of the game's or a

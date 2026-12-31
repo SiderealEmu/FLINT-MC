@@ -77,9 +77,8 @@ impl Plugin for Wardrobe {
         Ok(Wardrobe::default())
     }
 
-    fn on_join(&mut self, p: Player) -> Outcome {
+    fn on_join(&mut self, p: Player) {
         dress(&p);
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _: String, args: Vec<String>) -> Outcome {
@@ -106,7 +105,7 @@ impl Plugin for Wardrobe {
         Outcome::Allow
     }
 
-    fn on_form_response(&mut self, p: Player, form: u32, response: FormResponse) -> Outcome {
+    fn on_form_response(&mut self, p: Player, form: u32, response: FormResponse) {
         if let (Some(_), FormResponse::Button(n)) = (self.open.remove(&form), response) {
             match OWN.get(n as usize) {
                 Some(own) => {
@@ -117,10 +116,9 @@ impl Plugin for Wardrobe {
                 None => take_off(&p),
             }
         }
-        Outcome::Allow
     }
 
-    fn on_skin(&mut self, p: Player, skin: NpcSkin, problem: Option<String>) -> Outcome {
+    fn on_skin(&mut self, p: Player, skin: NpcSkin, problem: Option<String>) {
         match problem {
             None => {
                 let _ = storage::set(&p.uuid, written(&skin));
@@ -128,7 +126,6 @@ impl Plugin for Wardrobe {
             }
             Some(why) => p.send_message(&format!("§cYou cannot have {}: {why}", called(&skin))),
         }
-        Outcome::Allow
     }
 }
 

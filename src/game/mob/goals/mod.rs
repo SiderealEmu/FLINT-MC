@@ -125,14 +125,6 @@ impl Targeting {
         }
         true
     }
-
-    /// `TargetingConditions.test` with no targeter (only combat checks apply).
-    pub fn test_alone(&self, cx: &Cx, t: &Ent) -> bool {
-        if !seen_by_anyone(t) {
-            return false;
-        }
-        !(self.combat && (!seen_as_enemy(t) || cx.difficulty == Difficulty::Peaceful))
-    }
 }
 
 /// `canBeSeenByAnyone`: alive and not a spectator.

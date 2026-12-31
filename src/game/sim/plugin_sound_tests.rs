@@ -96,8 +96,8 @@ fn a_plugin_changes_what_is_heard() {
     // A tick without a sound: it is not asked. What plugins play for one player is as they want it.
     s.plugin_sounds();
     let at = plugins::api_loc(s.players[&j].snap.pos, s.players[&j].snap.dim);
-    s.play_sound(None, "minecraft:entity.pig.ambient", at, 1.0, 1.0, Some(j));
-    s.play_sound(Some(crate::plugin::SoundCategory::Block), "minecraft:entity.pig.ambient", at, 0.5, 1.0, Some(j));
+    s.play_sound(None, "minecraft:entity.pig.ambient", at, 1.0, 1.0, Some(&[j]));
+    s.play_sound(Some(crate::plugin::SoundCategory::Block), "minecraft:entity.pig.ambient", at, 0.5, 1.0, Some(&[j]));
     assert_eq!(heard_on_java(&mut java), ["cmd minecraft:entity.pig.ambient 0 1 1", "cmd minecraft:entity.pig.ambient 4 0.5 1"]);
     s.plugin_sounds();
     assert_eq!(told(&mut s), "");
@@ -189,7 +189,7 @@ fn a_blast_and_its_bang_are_told_apart() {
     s.plugin_sounds();
     let told = console(&mut s, "told");
     assert!(told.starts_with("minecraft:entity.generic.explode SoundCategory::Block from None carries 64 "), "{told}");
-    let mut hear = |rx: &mut Rx| {
+    let hear = |rx: &mut Rx| {
         let (mut blasts, mut bangs) = (Vec::new(), 0);
         while let Ok(ev) = rx.try_recv() {
             match &*ev {

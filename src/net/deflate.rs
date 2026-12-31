@@ -13,6 +13,7 @@
 //! stand anywhere in a stream.
 
 use super::pack::{self, Packer};
+use super::quick::{self, Quick};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
 use crate::memory::Kept;
 
@@ -121,6 +122,7 @@ impl Deflater {
 // borrow one for the duration of a single (synchronous) call.
 static PACKERS: Kept<Packer> = Kept::new();
 static SMALL_PACKERS: Kept<Packer> = Kept::new();
+static QUICK: Kept<Quick> = Kept::new();
 /// By their levels. Players are tuned to a handful (the configured one, a faster one for local
 /// players, a stronger one for struggling connections), and chunks have their own
 /// (`SplicedTail`).
@@ -165,6 +167,53 @@ pub fn keep_buffer(mut b: Vec<u8>) {
 /// Run `f` with a compressor for `level`.
 pub fn with_deflater<R>(level: u32, f: impl FnOnce(&mut Deflater) -> R) -> R {
     DEFLATERS[level.min(9) as usize].with(|| Deflater::new(level), f)
+}
+
+/// What [`press`] makes.
+#[derive(Clone, Copy)]
+pub enum Stream {
+    /// A complete zlib stream (Java packets).
+    Zlib,
+    /// A complete raw deflate stream (Bedrock batches).
+    Raw,
+    /// Raw deflate blocks with more to come ([`Deflater::part`]).
+    Part,
+}
+
+/// Appends `packet`, compressed at `level`: for what one connection sends and others may, too. If
+/// one of them has just done so, its work is used again.
+pub fn press(stream: Stream, level: u32, packet: &[u8], out: &mut Vec<u8>) {
+    let level = level.min(9);
+    super::lately::pressed(stream as u8 * 10 + level as u8, packet, out, |out| {
+        // (Level 1 is for players on the same machine or network, where size hardly matters: zlib
+        // then does with a lot less. Above 5 it looks harder than `Quick`, for bad lines.)
+        if (2..=5).contains(&level) && packet.len() <= quick::LARGEST {
+            return press_quick(stream, packet, out);
+        }
+        with_deflater(level, |d| match stream {
+            Stream::Zlib => d.zlib(packet, out),
+            Stream::Raw => d.raw(packet, out),
+            Stream::Part => d.part(packet, out),
+        })
+    })
+}
+
+fn press_quick(stream: Stream, packet: &[u8], out: &mut Vec<u8>) {
+    if let Stream::Zlib = stream {
+        out.extend_from_slice(&[0x78, 0x5e]);
+    }
+    let from = out.len();
+    let more = matches!(stream, Stream::Part);
+    QUICK.with(Quick::default, |q| q.pack(packet, more, out));
+    if out.len() - from > packet.len() + 5 {
+        out.truncate(from);
+        stored_block(packet, out);
+        // (The last one, or not.)
+        out[from] = !more as u8;
+    }
+    if let Stream::Zlib = stream {
+        out.extend_from_slice(&adler32(packet).to_be_bytes());
+    }
 }
 
 /// Run `f` with what unpacks a zlib (`zlib = true`) or raw deflate stream, ready for a new one.

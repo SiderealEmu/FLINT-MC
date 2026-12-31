@@ -266,6 +266,12 @@ impl Sim {
         }
     }
 
+    /// What was in `state` is taken out of it; false if a plugin kept it there. (A rail up a slope may be gone
+    /// by the time it is dry, and its water was taken all the same.)
+    fn takes_out(&mut self, p: P, state: u16, rest: u16, flags: u32) -> bool {
+        self.set_block_flags(p, rest, flags) || self.bs(p) != state
+    }
+
     /// Vanilla `BucketPickup.pickupBlock`: take a water or lava source, a waterlogged
     /// block's water, a bubble column or powder snow. The filled bucket's name and the
     /// pickup sounds (Java, Bedrock), or None (also when a plugin keeps it there). Only a player
@@ -276,7 +282,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Liquid => {
                 let f = fluid::of(state);
-                if !f.source || !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                if !f.source || !self.takes_out(p, state, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
                 Some(match fluid::own(f.kind) {
@@ -286,13 +292,13 @@ impl Sim {
                 })
             }
             Kind::BubbleColumn => {
-                if !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                if !self.takes_out(p, state, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
                 Some(("water_bucket", "item.bucket.fill", "bucket.fill.water"))
             }
             _ if name == "powder_snow" => {
-                if !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
+                if !self.takes_out(p, state, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
                 // (Java shows it break, Bedrock does not.)
@@ -300,7 +306,7 @@ impl Sim {
                 Some(("powder_snow_bucket", "item.bucket.fill_powder_snow", "bucket.fill.powder_snow"))
             }
             _ if r.prop(state, "waterlogged") == Some("true") && (in_creative || name != "barrier") => {
-                if !self.set_and_update(p, kind::set_bool(state, "waterlogged", false)) {
+                if !self.takes_out(p, state, kind::set_bool(state, "waterlogged", false), fl::ALL) {
                     return None;
                 }
                 // (Coral, a sign or a ladder that hung on only as long as nobody touched it.)
@@ -477,9 +483,15 @@ impl Sim {
 
     /// Vanilla `ItemUtils.createFilledResult`: creative players keep their item (and get the
     /// new one if they have none); others use one up and get the new item.
-    pub(super) fn filled_result(&mut self, id: i32, slot: usize, mut stack: ItemStack, new: ItemStack) -> ItemStack {
+    pub(super) fn filled_result(&mut self, id: i32, slot: usize, stack: ItemStack, new: ItemStack) -> ItemStack {
+        let item = stack.id;
+        self.filled_as(id, slot, stack, new, item)
+    }
+
+    /// The same where the use counts for another item (`Stats.ITEM_USED`).
+    pub(super) fn filled_as(&mut self, id: i32, slot: usize, mut stack: ItemStack, new: ItemStack, counts_for: u16) -> ItemStack {
         // Every way here is a bucket or a bottle put to use (`BucketItem.use`, `BottleItem`).
-        self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
+        self.award_item_stat(id, crate::game::stats::USED, counts_for, 1);
         let Some(p) = self.players.get_mut(&id) else { return stack };
         if p.gamemode == 1 {
             if !p.inv.slots.iter().any(|s| s.stacks_with(&new) && !s.is_empty()) {

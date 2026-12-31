@@ -11,14 +11,16 @@ use crate::text::Text;
 impl Sim {
     /// `Interaction.skipAttackInteraction`: an interaction entity notes the player who hit
     /// it. True when the hit ends there (the entity gives no response); with a response
-    /// the attack goes on and lands on nothing, with its sound.
+    /// the attack goes on and lands on nothing, with its sound. Either way it counts as harm
+    /// done to it (`player_hurt_entity`: 1 of generic damage), which is how packs hear of it.
     pub(super) fn interaction_hit(&mut self, player: i32, target: i32) -> bool {
         let now = self.world.game_time() as i64;
         let Some(uuid) = self.players.get(&player).map(|p| p.snap.uuid) else { return false };
         let Some(m) = self.mobs.list.get_mut(&target).filter(|m| !m.removed) else { return false };
         let Some(c) = display::clicks_mut(m) else { return false };
         c.attack = Some((uuid, now));
-        !display::responds(m)
+        self.adv_hurt(player, super::commands::triggers::kind::PLAYER_HURT_ENTITY, &mob::Damage::of(DamageKind::Generic), 1.0, 1.0, false, Some(target));
+        !self.mobs.list.get(&target).is_some_and(|m| display::responds(m))
     }
 
     /// A click on an interaction entity was noted. A Java client swings the arm itself when

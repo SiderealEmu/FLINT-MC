@@ -51,7 +51,7 @@ fn a_plugin_hears_of_what_it_asked_for() {
     let heard = console(&mut s, "heard");
     assert!(heard.starts_with("minecraft:stone, minecraft:red_bed["), "{heard}");
     // A block there is none of changes nothing.
-    assert_eq!(console(&mut s, "listen minecraft:stonk"), "Err(\"there is no block minecraft:stonk: did you mean minecraft:stone?\")");
+    assert_eq!(console(&mut s, "listen minecraft:stonk"), "Err(Error { kind: ErrorKind::Other, message: \"there is no block minecraft:stonk: did you mean minecraft:stone?\" })");
     assert_eq!(turns(&mut s, p, "water", "stone"), (true, 1));
     assert_eq!(console(&mut s, "listen minecraft:dirt"), "Ok(())");
     assert_eq!(turns(&mut s, p, "water", "stone"), (true, 0));
@@ -167,7 +167,7 @@ fn a_plugin_hears_of_clicks_with_its_items() {
     assert_eq!(console(&mut s, "holding stick gems:*"), "Ok(())");
     assert_eq!([clicks(&mut s, ""), clicks(&mut s, "stick"), clicks(&mut s, "stone")], [0, 1, 0]);
     // A wrong item changes nothing, and no item brings all of them back.
-    assert_eq!(console(&mut s, "holding minecraft:stonk"), "Err(\"there is no item minecraft:stonk: did you mean minecraft:stone?\")");
+    assert_eq!(console(&mut s, "holding minecraft:stonk"), "Err(Error { kind: ErrorKind::Other, message: \"there is no item minecraft:stonk: did you mean minecraft:stone?\" })");
     assert_eq!([clicks(&mut s, "stick"), clicks(&mut s, "stone")], [1, 0]);
     assert_eq!(console(&mut s, "holding"), "Ok(())");
     assert_eq!([clicks(&mut s, ""), clicks(&mut s, "stone")], [1, 1]);
@@ -191,7 +191,7 @@ fn a_plugin_hears_of_clicks_on_its_blocks() {
     assert_eq!(all(&mut s), [1, 1, 1], "all of them unless it says so");
     assert_eq!(console(&mut s, "clicked bell"), "Ok(())");
     assert_eq!(all(&mut s), [0, 1, 0]);
-    assert_eq!(console(&mut s, "clicked stonk"), "Err(\"there is no block stonk: did you mean minecraft:stone?\")");
+    assert_eq!(console(&mut s, "clicked stonk"), "Err(Error { kind: ErrorKind::Other, message: \"there is no block stonk: did you mean minecraft:stone?\" })");
     assert_eq!(all(&mut s), [0, 1, 0]);
     assert_eq!(console(&mut s, "clicked"), "Ok(())");
     assert_eq!(all(&mut s), [1, 1, 1]);

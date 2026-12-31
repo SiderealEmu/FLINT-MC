@@ -27,6 +27,8 @@ public final class Generate {
     private static final Set<String> FIRST = Set.of(
         "on-command", "on-complete", "on-timer", "on-form-response", "on-place-found", "on-http-response", "on-job-done", "on-quit", "on-word",
         "on-menu-click", "on-menu-close");
+    /** These the SDK has in its own way: `ServerError`, and methods that return nothing. */
+    private static final Set<String> OWN = Set.of("error", "heard");
     /** More numbers than these are handed over in memory. */
     private static final int MOST = 16;
     private static final Object MISSING = new Object();
@@ -63,6 +65,7 @@ public final class Generate {
 
     private void all() throws IOException {
         for (Named named : api.types.values()) {
+            if (OWN.contains(named.name())) continue;
             String name = Names.pascal(named.name()), made = named(named);
             Path more = this.more.resolve(name + ".java");
             // (Before the brace that ends the class.)
@@ -85,7 +88,7 @@ public final class Generate {
 
     /** The comment of something in {@code flint.wit} as Javadoc. */
     static String doc(List<String> lines, String indent, String... more) {
-        List<String> all = new ArrayList<>(lines.stream().filter(l -> !l.startsWith("@older:") && !l.startsWith("-----")).toList());
+        List<String> all = new ArrayList<>(lines.stream().filter(l -> !l.startsWith("@older:") && !l.startsWith("@was:") && !l.startsWith("-----")).toList());
         while (!all.isEmpty() && all.get(0).isEmpty()) all.remove(0);
         while (!all.isEmpty() && all.get(all.size() - 1).isEmpty()) all.remove(all.size() - 1);
         StringBuilder out = new StringBuilder();
@@ -243,6 +246,12 @@ public final class Generate {
             hash.add(array ? "java.util.Arrays.hashCode(" + own + ")" : "java.util.Objects.hashCode(" + own + ")");
             text.add("\"" + m.name() + "=\" + " + (type.equals("byte[]") ? "(" + own + " == null ? 0 : " + own + ".length) + \" bytes\"" : array ? "java.util.Arrays.toString(" + own + ")" : own));
         }
+        if (entity) {
+            // (However they were when each of the two was made: `playing.contains(player)`.)
+            same = List.of("uuid.equals(o.uuid)");
+            hash = List.of("uuid.hashCode()");
+            out.append("    /** Whether it is the same ").append(named.name()).append(", however they were when each was made. */\n");
+        }
         out.append("    @Override\n    public boolean equals(Object other) {\n        return other instanceof ").append(name).append(" o\n            && ").append(String.join("\n            && ", same)).append(";\n    }\n\n");
         out.append("    @Override\n    public int hashCode() {\n        int hash = 0;\n");
         hash.forEach(h -> out.append("        hash = hash * 31 + ").append(h).append(";\n"));
@@ -281,7 +290,31 @@ public final class Generate {
 
     private boolean isEntity(Member p) {
         Type t = p.type().is("option") ? p.type().first() : p.type();
-        return ENTITIES.contains(p.name()) && t.is("s32");
+        return t.is("s32") && (ENTITIES.contains(p.name()) || p.name().equals("by") && p.type().is("option"));
+    }
+
+    /** Whether it is those that something is for, however many, and nobody named is everybody. */
+    private static boolean areEntities(Member p) {
+        return p.name().equals("only") && p.type().is("option") && p.type().first().is("list") && p.type().first().first().is("s32");
+    }
+
+    /** A parameter of a call, as Java writes it. */
+    private String taken(Member p) {
+        return (areEntities(p) ? "int..." : names.type(p.type())) + " " + Names.camel(p.name());
+    }
+
+    /** What becomes of a call that was for a player or an entity that is not there: nothing, if {@code defaults.json} says so. */
+    @SuppressWarnings("unchecked")
+    private boolean goneIsNothing(Function f) {
+        return ((List<Object>) ((Map<String, Object>) defaults.get("gone-is-nothing")).get("calls")).contains(f.name());
+    }
+
+    /** The Java type of what a call gives back. */
+    private String gives(Function f) {
+        if (f.onlyDone()) return "boolean";
+        Type result = f.result() != null && f.result().is("result") ? f.result().first() : f.result();
+        if (result == null) return "void";
+        return goneIsNothing(f) && !result.is("bool") ? names.boxed(result) : names.type(result);
     }
 
     private boolean canGo(Type t) {
@@ -300,12 +333,15 @@ public final class Generate {
         List<Member> params = f.params();
         int fewest = params.size();
         while (fewest > 0 && canGo(params.get(fewest - 1).type())) fewest--;
-        // With everything, without what is nothing, and without more and more of what is usual.
-        List<Integer> lengths = new ArrayList<>(fewest == params.size() ? List.of(fewest) : List.of(params.size(), fewest));
+        // With everything, and without more and more of what is nothing or as usual.
+        List<Integer> lengths = new ArrayList<>();
+        for (int n = params.size(); n >= fewest; n--) lengths.add(n);
         while (fewest > 0 && (canGo(params.get(fewest - 1).type()) || usual(f, params.get(fewest - 1)) != MISSING)) lengths.add(--fewest);
-        boolean entities = params.stream().anyMatch(this::isEntity);
+        boolean entities = params.stream().anyMatch(this::isEntity), many = params.stream().anyMatch(Generate::areEntities);
         List<Way> out = new ArrayList<>();
-        for (boolean ids : entities ? new boolean[] {true, false} : new boolean[] {true}) {
+        // By their numbers, by themselves, and as a list.
+        for (int how = 0; how < (many ? 3 : entities ? 2 : 1); how++) {
+            boolean ids = how == 0;
             for (int n : lengths) {
                 List<String> taken = new ArrayList<>(), handed = new ArrayList<>(), left = new ArrayList<>();
                 for (int i = 0; i < params.size(); i++) {
@@ -315,12 +351,15 @@ public final class Generate {
                     if (i == 0 && method) {
                         handed.add("id()");
                     } else if (i >= n) {
-                        handed.add(usual(f, p) != MISSING && !canGo(p.type()) ? said(p.type(), usual(f, p)) : p.type().is("bool") ? "false" : p.type().is("list") ? "java.util.List.of()" : isEntity(p) ? "(Integer) null" : "null");
+                        handed.add(usual(f, p) != MISSING && !canGo(p.type()) ? said(p.type(), usual(f, p)) : p.type().is("bool") ? "false" : p.type().is("list") ? "java.util.List.of()" : isEntity(p) ? "(Integer) null" : areEntities(p) ? "(int[]) null" : "null");
+                    } else if (!ids && areEntities(p)) {
+                        taken.add((how == 1 ? "HasId... " : "java.util.Collection<? extends HasId> ") + own);
+                        handed.add("Memory.ids(" + own + ")");
                     } else if (!ids && isEntity(p)) {
                         taken.add("HasId " + own);
                         handed.add(p.type().is("option") ? own + " == null ? null : (Integer) " + own + ".id()" : own + ".id()");
                     } else {
-                        taken.add(names.type(p.type()) + " " + own);
+                        taken.add(taken(p));
                         handed.add(own);
                     }
                 }
@@ -336,10 +375,6 @@ public final class Generate {
         return w.taken().stream().map(t -> t.substring(0, t.lastIndexOf(' '))).toList();
     }
 
-    private Type result(Function f) {
-        return f.result() != null && f.result().is("result") ? f.result().first() : f.result();
-    }
-
     /** What the server can do with a player or an entity, as methods of it. */
     private void methods(Named named, StringBuilder out) {
         Set<String> firsts = named.name().equals("player") ? Set.of("player", "entity", "id") : Set.of("entity", "id");
@@ -350,22 +385,37 @@ public final class Generate {
             String name = Names.camel(f.name());
             for (Way w : ways(f, true)) {
                 if (w.taken().isEmpty() && named.members().stream().anyMatch(m -> Names.camel(m.name()).equals(name))) continue;
-                out.append(doc(f.doc(), "    ", w.told())).append("    public ").append(result(f) == null ? "void" : names.type(result(f))).append(" ").append(name).append("(").append(String.join(", ", w.taken())).append(") {\n        ")
-                    .append(result(f) == null ? "" : "return ").append("Server.").append(name).append("(").append(String.join(", ", w.handed())).append(");\n    }\n\n");
+                String gives = gives(f), called = (gives.equals("void") ? "" : "return ") + "Server." + name + "(" + String.join(", ", w.handed()) + ");\n    }\n\n";
+                out.append(doc(f.doc(), "    ", w.told())).append("    public ").append(gives).append(" ").append(name).append("(").append(String.join(", ", w.taken())).append(") {\n        ").append(called);
+                if (f.was() != null) out.append(renamed(name)).append("    public ").append(gives).append(" ").append(Names.camel(f.was())).append("(").append(String.join(", ", w.taken())).append(") {\n        ").append(called);
             }
         }
+    }
+
+    /** What stands before the name that a call had once. */
+    private static String renamed(String name) {
+        return "    /** @deprecated It is called {@code " + name + "} now. */\n    @Deprecated\n";
     }
 
     private String server() {
         StringBuilder out = new StringBuilder("/** Everything a plugin can ask the server for. What cannot be done throws a {@link ServerError} that says why. */\n@SuppressWarnings(\"cast\")\npublic final class Server {\n    private Server() {}\n\n");
         StringBuilder raw = new StringBuilder();
         for (Function f : api.functions) {
-            String name = Names.camel(f.name()), result = result(f) == null ? "void" : names.type(result(f));
-            List<String> taken = f.params().stream().map(p -> names.type(p.type()) + " " + Names.camel(p.name())).toList();
+            String name = Names.camel(f.name()), result = gives(f);
+            List<String> taken = f.params().stream().map(this::taken).toList();
             out.append(doc(f.doc(), "    ")).append("    public static ").append(result).append(" ").append(name).append("(").append(String.join(", ", taken)).append(") {\n");
             call(f, name, out, raw);
             out.append("    }\n\n");
-            for (Way w : ways(f, false)) {
+            List<Way> ways = ways(f, false);
+            if (f.was() != null) {
+                List<Way> all = new ArrayList<>(List.of(new Way(taken, f.params().stream().map(p -> Names.camel(p.name())).toList(), List.of())));
+                all.addAll(ways);
+                for (Way w : all) {
+                    out.append(renamed(name)).append("    public static ").append(result).append(" ").append(Names.camel(f.was())).append("(").append(String.join(", ", w.taken())).append(") {\n        ")
+                        .append(result.equals("void") ? "" : "return ").append(name).append("(").append(String.join(", ", w.handed())).append(");\n    }\n\n");
+                }
+            }
+            for (Way w : ways) {
                 out.append(doc(f.doc(), "    ", w.told())).append("    public static ").append(result).append(" ").append(name).append("(").append(String.join(", ", w.taken())).append(") {\n        ")
                     .append(result.equals("void") ? "" : "return ").append(name).append("(").append(String.join(", ", w.handed())).append(");\n    }\n\n");
             }
@@ -410,10 +460,18 @@ public final class Generate {
         Type result = f.result();
         if (result != null && result.is("result")) {
             int inside = Math.max(result.first() == null ? 1 : abi.align(result.first()), 4);
-            out.append("        if (Memory.u8(back_) != 0) throw Memory.error(back_ + ").append(inside).append(", mark_);\n");
-            if (result.first() == null) {
-                out.append("        Memory.release(mark_);\n");
+            String error = "(back_ + " + inside + ", mark_)";
+            out.append("        if (Memory.u8(back_) != 0) ");
+            if (f.onlyDone()) {
+                out.append("return Memory.gone").append(error).append(";\n        Memory.release(mark_);\n        return true;\n");
                 return;
+            }
+            if (!goneIsNothing(f)) {
+                out.append("throw Memory.error").append(error).append(";\n");
+            } else if (result.first().is("bool")) {
+                out.append("return Memory.gone").append(error).append(";\n");
+            } else {
+                out.append("{\n            Memory.gone").append(error).append(";\n            return null;\n        }\n");
             }
             out.append("        ").append(names.type(result.first())).append(" result_ = ").append(abi.load(result.first(), "back_ + " + inside)).append(";\n");
         } else if (result != null) {
@@ -426,14 +484,13 @@ public final class Generate {
     // ----- what a plugin is told -----
 
     private String ignored(Type t) {
-        if (t == null) return "";
         if (t.is("option")) return "null";
         return "flint." + Names.pascal(t.name()) + ".UNHANDLED";
     }
 
     /** The answer that lets an event go on as if the plugin were not there, and has the next one told as well. */
     private String allowed(Type t) {
-        if (t == null || t.is("option")) return ignored(t);
+        if (t.is("option")) return ignored(t);
         for (String word : List.of("allow", "pass")) {
             if (api.named(t).members().stream().anyMatch(m -> m.name().equals(word) && m.type() == null)) return "flint." + Names.pascal(t.name()) + "." + Names.capitals(word);
         }
@@ -444,9 +501,9 @@ public final class Generate {
         StringBuilder out = new StringBuilder("/** All that a plugin can be told of. A plugin has the methods it wants. */\npublic abstract class Events {\n");
         for (Function e : api.events) {
             List<String> taken = e.params().stream().map(p -> names.type(p.type()) + " " + Names.camel(p.name())).toList();
-            String result = e.result() == null ? "void" : names.type(e.result());
+            String result = e.onlyTold() ? "void" : names.type(e.result());
             out.append(doc(e.doc(), "    ")).append("    public ").append(result).append(" ").append(Names.camel(e.name())).append("(").append(String.join(", ", taken)).append(") {\n");
-            if (e.result() != null) out.append("        return ").append(ignored(e.result())).append(";\n");
+            if (!e.onlyTold()) out.append("        return ").append(ignored(e.result())).append(";\n");
             out.append("    }\n\n");
         }
         out.setLength(out.length() - 1);
@@ -464,8 +521,8 @@ public final class Generate {
             boolean inMemory = flat.size() > MOST;
             if (inMemory) flat = List.of("int");
             for (int i = 0; i < flat.size(); i++) taken.add(flat.get(i) + " a" + i);
-            List<String> back = e.result() == null ? List.of() : abi.flat(e.result());
-            String raws = back.isEmpty() ? "void" : back.size() > 1 ? "int" : back.get(0);
+            List<String> back = abi.flat(e.result());
+            String raws = back.size() > 1 ? "int" : back.get(0);
             out.append("    @org.teavm.interop.Export(name = \"").append(world).append(e.name()).append("\")\n    static ").append(raws).append(" ").append(name).append("(").append(String.join(", ", taken)).append(") {\n");
             int at = 0;
             for (Member p : e.params()) {
@@ -486,11 +543,14 @@ public final class Generate {
             }
             out.append("        Memory.reset();\n");
             if (!FIRST.contains(e.name())) idle.add(e);
-            String given = String.join(", ", values), result = e.result() == null ? null : names.type(e.result());
-            if (result == null) {
-                out.append("        try {\n            Inner.plugin().").append(name).append("(").append(given).append(");\n        } catch (Throwable t) {\n            Inner.failed(\"").append(name).append("\", t);\n        }\n    }\n\n");
+            String given = String.join(", ", values);
+            if (e.onlyTold()) {
+                // (What the SDK waited for itself is not told to the plugin.)
+                out.append("        try {\n            ").append(FIRST.contains(e.name()) ? "if (!Inner." + name + "(" + given + ")) " : "").append("Inner.plugin().").append(name).append("(").append(given)
+                    .append(");\n        } catch (Throwable t) {\n            Inner.failed(\"").append(name).append("\", t);\n        }\n        return 1;\n    }\n\n");
                 continue;
             }
+            String result = names.type(e.result());
             out.append("        ").append(result).append(" answer;\n        try {\n");
             if (FIRST.contains(e.name())) {
                 out.append("            answer = Inner.").append(name).append("(").append(given).append(");\n            if (answer == null) answer = Inner.plugin().").append(name).append("(").append(given).append(");\n");
@@ -511,11 +571,13 @@ public final class Generate {
         }
         // For the build: what an event is that the plugin has no method for. (Then nothing has to be brought across.)
         for (Function e : idle) {
-            List<String> back = e.result() == null ? List.of() : abi.flat(e.result());
-            out.append("    static ").append(back.isEmpty() ? "void" : "int").append(" ").append(Names.camel(e.name())).append("Unhandled() {\n");
-            if (back.size() == 1) {
+            List<String> back = abi.flat(e.result());
+            out.append("    static int ").append(Names.camel(e.name())).append("Unhandled() {\n");
+            if (e.onlyTold()) {
+                out.append("        return 0;\n");
+            } else if (back.size() == 1) {
                 out.append("        return ").append(ignored(e.result())).append(".ordinal();\n");
-            } else if (back.size() > 1) {
+            } else {
                 out.append("        Memory.reset();\n        int back = Memory.alloc(").append(abi.size(e.result())).append(", ").append(abi.align(e.result())).append(");\n        Memory.put8(back, ")
                     .append(e.result().is("option") ? "0" : ignored(e.result()) + ".tag").append(");\n        return back;\n");
             }

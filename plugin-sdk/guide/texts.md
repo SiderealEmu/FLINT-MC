@@ -89,6 +89,24 @@ as its last output, and in a function nobody reads it. When a plugin's command h
 plugin's; data packs and command blocks, which were written for the game's, keep that one, and reach
 the plugin's as `<plugin>:<command>`. The example `warps` has a command with every kind of part.
 
+## Colours
+
+Texts have the game's codes on both editions: `§a` is green, `§l` bold, `§r` ends it all. For every other colour there are six
+digits, `§#ff8800`, wherever a code does, in messages, titles, names of items, boards and menus:
+
+```rust
+player.send_message("§#ff8800Orange, §land bold, §rand plain");
+player.send_message(&format!("{}Orange", color::rgb(0xff8800)));
+player.send_title(&color::gradient("Welcome", &[0xff0000, 0xffff00]), "");
+server::reply(&color::codes("&6Gold &#ff8800and orange, as owners write it in a file"));
+```
+
+- Like the other codes for colours it ends what came before: `§l` goes after it.
+- Java players see exactly this colour. **Bedrock's game knows no other colours than its codes**, so its players see the nearest of
+  them: a gradient becomes two or three steps there. Look whether a text is still good to read then.
+- `gradient` is in every language: `gradient('Welcome', '#ff0000', '#ffff00')` in JavaScript and Python, `flint.Gradient` in
+  Go, `Words.gradient` in Java, `Words.Gradient` in C#.
+
 ## Words to click on
 
 A message can be made of pieces, and a piece can do something when a player clicks on it or
@@ -104,6 +122,9 @@ p.send_parts(&[
     MessagePart::new("§n§9the rules").opens("https://example.org/rules"),
 ])?;
 ```
+
+In JavaScript and Python any message can have them, `player.sendMessage(['Ada wants to trade. ', { text: '[Accept]', color: 'green', click: '/trade accept',
+hover: 'Opens the trade' }])`, and the texts of the game's `/tellraw` (`click_event`, `hover_event`, `extra`) are taken as they are.
 
 A click runs the command as the player, with their permissions: anyone can type it too, so
 check in the command whether they may. Other clicks put text into the chat line
@@ -129,7 +150,7 @@ let line = words::fill_in(self, &settings::text("greeting"), Some(&player));
 ```
 
 - The game has words of its own: `{player}`, `{player.health}`, `{player.world}`, `{player.ping}`,
-  `{player.prefix}`, `{player.score:kills}`, `{player.statistic:custom/deaths}`, `{server.online}`,
+  `{player.prefix}`, `{player.score:kills}`, `{player.statistic:deaths}`, `{server.online}`,
   `{server.tps}`, `{server.time}` and more. `/plugins words` lists them with those of all plugins,
   and `/plugins words Hello {player}` tries a text out. `server::known_words` has the list.
 - `{word|otherwise}` says what stands there when there is nothing to say, or no such word:
@@ -230,9 +251,8 @@ fn content() -> Content {
         .language("de_de", include_str!("../lang/de_de.json"))
 }
 
-fn on_join(&mut self, player: Player) -> Outcome {
+fn on_join(&mut self, player: Player) {
     player.send_translated("welcome", &[&player.name]);
-    Outcome::Allow
 }
 ```
 

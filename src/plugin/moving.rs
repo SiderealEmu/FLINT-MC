@@ -64,7 +64,7 @@ pub fn cut(id: &str, c: &mut Content, notes: &mut Vec<String>) {
 }
 
 /// The first picture of a column, with the column in it. None for what is no column.
-fn with_column(png: &[u8], moves: &PictureMoves) -> Option<Result<Vec<u8>, String>> {
+pub(super) fn with_column(png: &[u8], moves: &PictureMoves) -> Option<Result<Vec<u8>, String>> {
     let (w, h) = super::content::png_size(png).filter(|(w, h)| *w > 0 && h > w)?;
     let made = || {
         if h % w != 0 {
@@ -197,6 +197,7 @@ pub mod tests {
             blocks,
             icons: Vec::new(),
             menu_pictures: Vec::new(),
+            item_boards: Vec::new(),
             recipes: Vec::new(),
             loot: Vec::new(),
             models,

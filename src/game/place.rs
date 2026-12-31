@@ -955,7 +955,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
         }
     }
     if r.prop(s, "waterlogged").is_some() && cls != "LightBlock" {
-        // Coral, sea pickles and conduits are wet by default: not on dry land.
+        // Coral, sea pickles and conduits are wet by default: not on dry land. (Falling water does for
+        // corals and conduits: it is as full as a source.)
+        let water = water || (cls == "ConduitBlock" || cls.contains("Coral")) && plants::full_water(target);
         s = set(s, "waterlogged", if water { "true" } else { "false" });
         if water && cls == "CampfireBlock" {
             s = set(s, "lit", "false");

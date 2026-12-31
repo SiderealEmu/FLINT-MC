@@ -1,9 +1,18 @@
-name: Draft a release
+name: Release
 
-# Started by hand (Actions, "Draft a release", "Run workflow") with a version number. Makes a draft
-# from a development build (scripts/draft_release.sh). The owner publishes it on the Releases
-# page; until then nobody else sees it and there is no tag.
+# A release comes out when a change to main says so in docs/releases/publish: one line with the
+# version and the full commit it is made from, such as "0.9.1 4aded8ab...". That change has nothing
+# else in it, comes from the owner's account, and is only made once the owner has said yes to this
+# version. (Its merge must not say "[skip ci]", or nothing starts.) The commit needs main's workflow
+# files. First everything is tried, then the draft is made, compared with what was checked, and
+# published (scripts/draft_release.sh). If something is wrong it stops, and nothing is out.
+#
+# Started by hand (Actions, "Release", "Run workflow") it only tries, or makes a draft for the owner to
+# publish on the Releases page; until then nobody else sees it and there is no tag.
 on:
+  push:
+    branches: [main]
+    paths: [docs/releases/publish]
   workflow_dispatch:
     inputs:
       version:
@@ -26,6 +35,7 @@ permissions:
 
 jobs:
   draft:
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -34,7 +44,7 @@ jobs:
           ref: main
           fetch-depth: 0
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         if: inputs.commit
       - run: .github/scripts/draft_release.sh "$VERSION" "$COMMIT"
         env:
@@ -42,3 +52,40 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           DRY_RUN: ${{ inputs.try && '1' || '' }}
           GH_TOKEN: ${{ github.token }}
+
+  publish:
+    if: github.event_name == 'push' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: What is to come out
+        id: what
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          changed="$(git diff --name-only "$BEFORE" HEAD)"
+          [ "$changed" = docs/releases/publish ] || { echo "::error::A release is a change of docs/releases/publish alone. This one has: $changed"; exit 1; }
+          line="$(cat docs/releases/publish)"
+          [[ "$line" =~ ^([0-9]+\.[0-9]+\.[0-9]+)\ ([0-9a-f]{40})$ ]] || { echo "::error::docs/releases/publish is not one line with a version and a full commit."; exit 1; }
+          echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          echo "commit=${BASH_REMATCH[2]}" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Try it
+        run: .github/scripts/draft_release.sh "$VERSION" "$COMMIT"
+        env:
+          VERSION: ${{ steps.what.outputs.version }}
+          COMMIT: ${{ steps.what.outputs.commit }}
+          DRY_RUN: 1
+          PUBLISH: 1
+      - name: Publish it
+        run: .github/scripts/draft_release.sh "$VERSION" "$COMMIT"
+        env:
+          VERSION: ${{ steps.what.outputs.version }}
+          COMMIT: ${{ steps.what.outputs.commit }}
+          PUBLISH: 1

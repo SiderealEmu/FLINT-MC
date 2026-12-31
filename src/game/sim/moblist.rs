@@ -198,7 +198,7 @@ macro_rules! logged {
             /// into a section: `adopt` them there.
             pub fn hand_out(&mut self, ids: impl Iterator<Item = i32>) -> Vec<$of> {
                 self.settle();
-                let mut out = Vec::new();
+                let mut out = Vec::with_capacity(ids.size_hint().0.min(self.map.len()));
                 for id in ids {
                     self.touched.one(id);
                     self.wake(id);
@@ -210,6 +210,14 @@ macro_rules! logged {
                 let map = &self.map;
                 self.sections.sweep(|id| map.contains_key(&id));
                 out
+            }
+            /// The same with all of them, in no order.
+            pub fn hand_all(&mut self) -> Vec<$of> {
+                self.settle();
+                self.wake_all();
+                self.touched.all();
+                self.sections.gives_all();
+                std::mem::take(self.own()).into_values().collect()
             }
             /// They come from another list of the same level.
             pub fn adopt(&mut self, all: Vec<$of>) {
@@ -225,6 +233,7 @@ macro_rules! logged {
                     }
                 }
             }
+            #[cfg(test)]
             pub fn clear(&mut self) {
                 self.wake_all();
                 self.swept += 1;
@@ -233,6 +242,7 @@ macro_rules! logged {
                 self.settle_all();
             }
             /// To change them in ways that move nobody.
+            #[allow(dead_code)] // not every list needs it
             pub fn still_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
                 self.wake_all();
                 self.swept += 1;
@@ -510,6 +520,7 @@ macro_rules! logged {
             /// Calls `f` with those whose box touches `area`, in no order and without some that are further
             /// from `from` than `far` says by then (squared). False if nobody was looked at, because those
             /// with the tag or of the types are so few that another search is as good.
+            #[allow(dead_code)] // not every list needs it
             pub fn each_nearer<'a>(&'a self, area: &Aabb, tag: Option<&str>, tys: Option<&[u16]>, from: [f64; 3], far: &std::cell::Cell<f64>, mut f: impl FnMut(&'a $of)) -> bool {
                 if self.few(area, tag, tys) {
                     return false;

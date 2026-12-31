@@ -297,6 +297,7 @@ pub const HURT_BY_FALL: i32 = 5;
 
 /// The damage cause a Bedrock hurt event carries (the client picks a burning, drowning or
 /// freezing player's cry by it). Numbers from Mojang's server (bedrock_diff `hurtcause`).
+#[allow(non_upper_case_globals)] // the kinds are named as vanilla names them
 pub fn hurt_cause(kind: DamageKind) -> i32 {
     use crate::game::damage::kinds::*;
     match kind {
@@ -792,7 +793,7 @@ pub(super) fn stand_height(d: &Synced) -> f64 {
 
 /// Bedrock's armor stand poses, by their number: the head, the body, the left and the right
 /// arm, the left and the right leg, in the angles Java's poses have too.
-const STAND_POSES: [[[f32; 3]; 6]; 13] = [
+pub(crate) const STAND_POSES: [[[f32; 3]; 6]; 13] = [
     [[0.0; 3], [0.0; 3], [-10.0, 0.0, -10.0], [-15.0, 0.0, 10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
     [[0.0; 3]; 6],
     [[15.0, 0.0, 0.0], [0.0, 0.0, 2.0], [-30.0, 15.0, 15.0], [-60.0, -20.0, -10.0], [-1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
@@ -2194,19 +2195,21 @@ fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
 
 /// Where Bedrock has a villager that sleeps, and which way it is turned: a little below the
 /// pillow, looking away from it. The client lays it down backwards from there (BDS 1.26.71, for
-/// babies as well; script `bedtime` of tools/bedrock_diff).
+/// babies as well; script `bedtime` of tools/bedrock_diff). One whose bed is not known to face any way
+/// lies on the pillow: it must not pass for a sleeper of another kind, which is told of its bed: the
+/// client would keep that bed for as long as it has the villager.
 fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
     if d.ty != ty::VILLAGER {
         return None;
     }
     let [x, y, z] = sleeping_in(d)?.map(f64::from);
     // Vanilla direction indices: north 2, south 3, west 4, east 5.
-    let (dx, dz, yaw) = match d.bed_facing? {
-        2 => (0.0, 1.0, 0.0),
-        3 => (0.0, -1.0, 180.0),
-        4 => (1.0, 0.0, 270.0),
-        5 => (-1.0, 0.0, 90.0),
-        _ => return None,
+    let (dx, dz, yaw) = match d.bed_facing {
+        Some(2) => (0.0, 1.0, 0.0),
+        Some(3) => (0.0, -1.0, 180.0),
+        Some(4) => (1.0, 0.0, 270.0),
+        Some(5) => (-1.0, 0.0, 90.0),
+        _ => (0.0, 0.0, 0.0),
     };
     Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
 }
@@ -2495,7 +2498,22 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
 /// small to see and below the player, whose passenger it is so that it stays near. Geyser does
 /// the same. Returns the AddActor and the SetActorLink.
 pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
-    let mut meta = metadata(&crate::game::mob::data::Data::new(ty::VILLAGER).snapshot(), actor, [0.0; 2]);
+    companion(ty::VILLAGER, actor, player, pos, |_| {})
+}
+
+/// The same for a chest screen of somebody who is on the move: a cart with a chest of so many slots
+/// that is called so.
+pub fn chest_along(actor: i32, player: i32, pos: [f32; 3], slots: i32, name: &str) -> (Vec<u8>, Vec<u8>) {
+    companion(ty::CHEST_MINECART, actor, player, pos, |meta| {
+        meta.entries.retain(|e| ![key::CONTAINER_SIZE, key::NAME].contains(&e.0));
+        meta.put(key::CONTAINER_SIZE, META_T_I32, |b| b.zz32(slots));
+        meta.put(key::NAME, META_T_STRING, |b| b.str(name));
+    })
+}
+
+fn companion(kind: u16, actor: i32, player: i32, pos: [f32; 3], also: impl FnOnce(&mut Meta)) -> (Vec<u8>, Vec<u8>) {
+    let mut meta = metadata(&crate::game::mob::data::Data::new(kind).snapshot(), actor, [0.0; 2]);
+    also(&mut meta);
     const NONE: [u32; 3] = [key::SCALE, key::WIDTH, key::HEIGHT];
     meta.entries.retain(|e| !NONE.contains(&e.0));
     for k in NONE {
@@ -2504,7 +2522,7 @@ pub fn shopkeeper(actor: i32, player: i32, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) 
     let mut b = Vec::with_capacity(160);
     b.zz64(actor as i64);
     b.uvar64(actor as u64);
-    b.str(types::get(ty::VILLAGER).bedrock);
+    b.str(types::get(kind).bedrock);
     b.vec3(pos[0], pos[1] - 3.0, pos[2]);
     b.vec3(0.0, 0.0, 0.0);
     for _ in 0..4 {
@@ -2874,6 +2892,11 @@ pub fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
 /// The actor that shows the name over entity `id`.
 pub fn tag_actor(id: i32) -> i32 {
     id ^ 0x4000_0000
+}
+
+/// The actor of the chest that goes along with a player (`chest_along`).
+pub fn menu_actor(player: i32) -> i32 {
+    tag_actor(player) ^ SECOND
 }
 
 pub fn remove(id: i32) -> (u32, Vec<u8>) {
@@ -3875,7 +3898,7 @@ mod tests {
             data.set_int(m::ENTITY_POSE, pose::SLEEPING);
             data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
             data.set_bed_facing(Some(facing));
-            let mut told = |shown: &mut Shown, u: &MobUpdate| {
+            let told = |shown: &mut Shown, u: &MobUpdate| {
                 let mut out = Vec::new();
                 update(u, shown, &mut out);
                 out.iter().map(|(pid, _)| *pid).filter(|p| *p != UPDATE_ATTRIBUTES).collect::<Vec<_>>()
@@ -3891,6 +3914,22 @@ mod tests {
             data.set_bed_facing(None);
             told(&mut shown, &news(&mut data));
             assert_eq!(place(&shown), stood);
+        }
+    }
+
+    /// Nobody is ever told in which bed a villager lies, also not of one that was just loaded and does
+    /// not know which way its bed faces: Bedrock keeps what it was told once.
+    #[test]
+    fn no_villager_is_told_with_its_bed() {
+        use crate::game::mob::data::{Data, pose};
+        let told_of_bed = |d: &Synced| metadata(d, 9, [0.0; 2]).entries.iter().any(|e| e.0 == key::BED_POSITION);
+        for (kind, told) in [(ty::VILLAGER, false), (ty::CAT, true)] {
+            let mut data = Data::new(kind);
+            data.set_int(m::ENTITY_POSE, pose::SLEEPING);
+            data.set(m::LIVING_ENTITY_SLEEPING_POS, Value::Pos(Some([100, 64, 8])));
+            assert_eq!(told_of_bed(&data.snapshot()), told);
+            data.set_bed_facing(Some(3));
+            assert_eq!(told_of_bed(&data.snapshot()), told);
         }
     }
 
@@ -4129,7 +4168,7 @@ mod tests {
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
         let mut shown = Shown::of(&s, false);
-        let mut tell = |shown: &mut Shown, u: MobUpdate| {
+        let tell = |shown: &mut Shown, u: MobUpdate| {
             let mut out = Vec::new();
             update(&u, shown, &mut out);
             assert!(out.is_empty());
@@ -4338,7 +4377,7 @@ mod tests {
         change(&mut often, &d, 0);
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
         assert_eq!(change(&mut often, &d, 0), [SET_ACTOR_DATA]);
-        let mut change = |shown: &mut Shown, d: &Synced, dirty: u64| {
+        let change = |shown: &mut Shown, d: &Synced, dirty: u64| {
             shown.held.as_mut().unwrap().calm();
             change(shown, d, dirty)
         };

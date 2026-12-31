@@ -10,6 +10,13 @@ export const root = dirname(dirname(fileURLToPath(import.meta.url)))
 export const api = readWit(readFileSync(join(root, '..', 'wit', 'flint.wit'), 'utf8'))
 
 let runs = 0
+// (Whatever comes from the server is new each time, and everybody has a uuid.)
+const anew = value => {
+  if (typeof value !== 'object' || value === null) return value
+  const copy = structuredClone(value)
+  if ('kind' in copy && 'id' in copy) copy.uuid ??= `of ${copy.id}`
+  return copy
+}
 /**
  * @param {string} source the plugin's module
  * @param {object} answers what the server's calls give back, by their names
@@ -23,7 +30,7 @@ export async function run(source, answers = {}) {
   globalThis[id] = Object.fromEntries(
     api.functions.map(({ name }) => {
       const js = name.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase())
-      return [js, (...values) => (asked.push([js, ...values]), typeof all[js] === 'function' ? all[js](...values) : all[js])]
+      return [js, (...values) => (asked.push([js, ...values]), anew(typeof all[js] === 'function' ? all[js](...values) : all[js]))]
     }),
   )
   const modules = {
@@ -60,6 +67,7 @@ export async function run(source, answers = {}) {
   const scope = { [id]: globalThis[id] }
   try {
     const plugin = new Function('own', `with (own) { return (() => { 'use strict'\n${code}\n})() }`)(own)
+    for (const [name, told] of Object.entries(plugin.events)) plugin.events[name] = (...values) => told(...values.map(anew))
     return { plugin, asked, take: () => asked.splice(0) }
   } finally {
     Object.assign(globalThis, kept)

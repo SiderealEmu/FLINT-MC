@@ -580,7 +580,7 @@ impl Sim {
                 }
                 Ok("true".into())
             }
-            "gamerules" => Ok(array(RULES.iter().filter(|r| enabled(r.0, self.s.features)).map(|r| rule_json(r.0, r.1, self.rules.get(r.0))))),
+            "gamerules" => Ok(array(RULES.iter().filter(|r| enabled(r.0, self.s.features)).map(|r| rule_json(r.0, r.1, self.rules.server(r.0))))),
             "gamerules/update" => {
                 let o = p_obj(&p)?;
                 let key = p_str(field(o, "key")?)?;
@@ -605,7 +605,7 @@ impl Sim {
                 if !enabled(name, self.s.features) {
                     return Err(RpcError::Internal(Some(format!("Tried to access invalid game rule {id}"))));
                 }
-                let old = self.rules.get(name);
+                let old = self.rules.server(name);
                 if !self.set_rule(name, v) {
                     return Err(RpcError::Internal(Some(format!("A plugin keeps game rule {id} as it is"))));
                 }
@@ -647,12 +647,12 @@ impl Sim {
                     log("difficulty", &s);
                     save("difficulty", &crate::config::toml_string(s));
                     let d = if self.cmd.admin.settings.hardcore { 3 } else { d };
-                    if self.s.difficulty != d {
-                        self.s.difficulty = d;
+                    if self.difficulty_of_all() != d {
+                        self.set_difficulty_of_all(d);
                         self.tell_difficulty();
                     }
                 }
-                quote(DIFFICULTIES[self.s.difficulty as usize & 3])
+                quote(DIFFICULTIES[self.difficulty_of_all() as usize & 3])
             }
             "enforce_allowlist" | "use_allowlist" => {
                 let enforce = name == "enforce_allowlist";
@@ -757,6 +757,7 @@ impl Sim {
                     let v = p_int(&p)?;
                     log("view distance", &v);
                     self.cmd.distances = Some([v, self.cmd.distances.map_or(self.s.simulation_distance, |d| d[1])]);
+                    self.cmd.view_set = Some(v.clamp(2, 32));
                     self.new_distances();
                     save("view_distance", &n(v.max(0)));
                 }
@@ -835,13 +836,11 @@ impl Sim {
 
     /// The view or simulation distance was set: everyone online is told, whoever joins later is too.
     /// (Chunks run at most as far as they are shown. The real chunks of worlds with surface
-    /// chunks beyond them keep their own distance.)
+    /// chunks beyond them keep their own distance until the next start.)
     fn new_distances(&mut self) {
         let Some([view, sim]) = self.cmd.distances else { return };
-        if self.worlds.get(Dim::Overworld).far_options().is_none() {
-            self.s.view_distance = view.clamp(2, 32);
-        }
-        self.s.simulation_distance = sim.clamp(2, self.s.view_distance);
+        self.s.view_distance = view.clamp(2, 32);
+        self.s.simulation_distance = sim.clamp(2, self.view_in(&self.worlds.get(Dim::Overworld)));
         for p in self.players.all() {
             p.send(self.distances_for(p));
         }
@@ -878,7 +877,7 @@ impl Sim {
         self.save_all_blocking();
         self.save_cmd();
         self.cmd.control.notify().send_bare("server/saving");
-        self.worlds.open().iter().for_each(|w| drop(w.save_all()));
+        self.worlds.open().iter().for_each(|w| _ = w.save_all());
         crate::files::settle(true);
         self.cmd.control.notify().send_bare("server/saved");
     }
@@ -965,7 +964,7 @@ fn rule_json(name: &str, is_bool: bool, v: i32) -> String {
 }
 
 /// Vanilla's bounds of the integer game rules: (min, max).
-pub(super) fn rule_bounds(name: &str) -> (i32, Option<i32>) {
+pub(in crate::game::sim) fn rule_bounds(name: &str) -> (i32, Option<i32>) {
     match name {
         "fire_spread_radius_around_player" => (-1, None),
         "max_block_modifications" => (1, None),

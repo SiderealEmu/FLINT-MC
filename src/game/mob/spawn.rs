@@ -561,10 +561,11 @@ pub fn placement_ok(t: &MobType, v: &dyn BlockView, p: [i32; 3]) -> bool {
     }
     match t.placement {
         Placement::None => true,
-        Placement::InWater => fluid::of(v.block(x, y, z)).is_water() && !registry().info(v.block(x, y + 1, z)).has(flag::CONDUCTOR),
-        Placement::InLava => fluid::of(v.block(x, y, z)).is_lava(),
+        Placement::InWater => v.tell(x, y, z, &|s| fluid::of(s).is_water()) && !v.tell(x, y + 1, z, &|s| registry().info(s).has(flag::CONDUCTOR)),
+        Placement::InLava => v.tell(x, y, z, &|s| fluid::of(s).is_lava()),
         Placement::OnGround => {
-            valid_spawn(v.block(x, y - 1, z), spawn_class(t)) && valid_empty(t, v.block(x, y, z), false) && valid_empty(t, v.block(x, y + 1, z), false)
+            let (class, empty) = (spawn_class(t), |s| valid_empty(t, s, false));
+            v.tell(x, y - 1, z, &|s| valid_spawn(s, class)) && v.tell(x, y, z, &empty) && v.tell(x, y + 1, z, &empty)
         }
     }
 }
@@ -572,7 +573,7 @@ pub fn placement_ok(t: &MobType, v: &dyn BlockView, p: [i32; 3]) -> bool {
 /// `SpawnPlacementType.adjustSpawnPosition`: ground mobs step down onto a block they can
 /// walk through (snow layers, carpets).
 pub fn adjust_position(t: &MobType, v: &dyn BlockView, p: [i32; 3]) -> [i32; 3] {
-    if t.placement == Placement::OnGround && pathfindable_land(v.block(p[0], p[1] - 1, p[2])) { [p[0], p[1] - 1, p[2]] } else { p }
+    if t.placement == Placement::OnGround && v.tell(p[0], p[1] - 1, p[2], &pathfindable_land) { [p[0], p[1] - 1, p[2]] } else { p }
 }
 
 // ---------------------------------------------------------------- spawn rules

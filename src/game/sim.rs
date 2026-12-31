@@ -10,7 +10,7 @@ use super::physics::{self, Aabb};
 use super::place::{self, Ctx};
 use super::gameevent::GameEvent;
 use super::envattr::{self, Attr, Now, Val};
-use super::player::{self, Dig as DigState, Player, Using};
+use super::player::{self, Dig as DigState, Player, SeenBy, Using};
 use super::Answers;
 use super::*;
 use crate::game::kind::{self, Kind};
@@ -22,7 +22,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::{Clock, Containers};
-pub(super) use commands::admin::admin_dir;
+pub(crate) use commands::admin::admin_dir;
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -40,6 +40,7 @@ mod apart_tests;
 mod at_rest_tests;
 mod blocks_ahead;
 mod away;
+mod returning;
 mod backups;
 mod biome_looks;
 mod history;
@@ -172,6 +173,7 @@ mod plugin_mob_words_tests;
 #[cfg(test)]
 mod plugin_effect_tests;
 mod plugin_belongings;
+mod plugin_tops;
 pub(crate) use plugin_belongings::read_data;
 mod plugin_fallen;
 #[cfg(test)]
@@ -214,6 +216,8 @@ mod plugin_yield_tests;
 mod plugin_word_tests;
 #[cfg(test)]
 mod plugin_world_tests;
+#[cfg(test)]
+mod own_rules_tests;
 #[cfg(test)]
 mod plugin_score_tests;
 #[cfg(test)]
@@ -490,6 +494,7 @@ mod plugin_building_tests;
 mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
+mod own_rules;
 mod plugin_words;
 mod plugin_follow;
 #[cfg(test)]
@@ -682,6 +687,7 @@ mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
+pub(crate) use redstone::note_block_beside;
 mod dust;
 mod ties;
 #[cfg(test)]
@@ -774,7 +780,8 @@ use levels::Players;
 pub struct Settings {
     pub replays: crate::config::ReplaysConfig,
     pub max_players: usize,
-    /// The longest chunk radius a client is sent.
+    /// The longest chunk radius a client is sent, in worlds without surface chunks
+    /// (`Sim::view_in`).
     pub view_distance: i32,
     /// How far around players the world runs: chunks tick, mobs are loaded and spawn
     /// (vanilla's simulation distance; never more than `view_distance`).
@@ -1097,6 +1104,8 @@ struct Sim {
     cmd: Baton<commands::CmdState>,
     /// The chunks that tickets keep, by level.
     forced: commands::forceload::ForcedLevels,
+    /// What dimensions have for themselves that are not here for now (sim/own_rules.rs).
+    own_left: crate::nbt::Compound,
     /// The locator bars of the one level that this simulation has (apart.rs).
     waypoints_here: commands::waypoint::LevelWaypoints,
     /// Advancement triggers that fire at the end of the tick.
@@ -1144,6 +1153,8 @@ struct Sim {
     debug: debug_views::DebugViews,
     /// Players are being taken out for a live update, not leaving.
     parking: bool,
+    /// Those whom a live update has join anew (returning.rs).
+    returning: Vec<returning::Returning>,
     /// Those who wait for land that is not there yet (land.rs).
     land: land::Waiting,
 }
@@ -1253,7 +1264,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                                     let _ = reply.send(());
                                     return;
                                 }
-                                Some(ToGame::Stop { reply }) | Some(ToGame::Save { reply }) => {
+                                Some(ToGame::Stop { reply }) => {
                                     let _ = reply.send(());
                                 }
                                 Some(ToGame::ServerCommand { reply, .. }) => {
@@ -1340,6 +1351,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 alarm.as_mut().reset(clock.next);
                 sim.cmd.control.begin();
                 sim.let_through();
+                sim.not_back(None);
                 if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
                 sim.plugin_sounds();
                 sim.players.ring(None);
@@ -1373,6 +1385,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
 }
 
 impl Sim {
+    #[cfg(test)]
     fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         Sim::with_worlds(crate::world::Worlds::new(world), online, settings)
     }
@@ -1405,6 +1418,7 @@ impl Sim {
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.tick = sim.s.first_tick;
         sim.apply_rules();
+        sim.load_own();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
     }
@@ -1413,7 +1427,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1778,14 +1792,11 @@ impl Sim {
             p.menu.work.offers[3] = seed;
         }
         p.using = None;
-        // (A Bedrock client opens a chest screen on a chest only, so for a plugin's block it
-        // is shown one of its own: `plugin_menu.rs`.)
-        p.send(Event::OpenScreen { window, kind, block: (!plugins).then_some(block), title, entity: None });
-        self.screen_begins(id);
         if self.doer.is_some() {
-            self.players.get_mut(&id).unwrap().menu.unseen = true;
+            p.menu.unseen = true;
         } else if !spectator {
-            // Lids open: each chest half, the ender chest or shulker box itself.
+            // Lids open: each chest half, the ender chest or shulker box itself. (As the menu is made,
+            // before anybody hears of the screen.)
             let lids: Vec<[i32; 3]> = match kind {
                 MenuKind::EnderChest if blind => Vec::new(),
                 MenuKind::EnderChest => vec![block],
@@ -1795,6 +1806,12 @@ impl Sim {
                 self.lid(pos, 1, Some(id));
             }
         }
+        // (A Bedrock client opens a chest screen on a chest only, so for a plugin's block it
+        // is shown one of its own: `plugin_menu.rs`.)
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::OpenScreen { window, kind, block: (!plugins).then_some(block), title, entity: None });
+        }
+        self.screen_begins(id);
     }
 
     /// Make sure a block's inventory is live (read from its block entity on first use).
@@ -2111,6 +2128,13 @@ impl Sim {
 
     /// The same, leaving what plugins are to be asked about the result for later.
     fn on_view<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
+        let r = self.on_view_untold(id, f)?;
+        self.tell_inventory(id);
+        Some(r)
+    }
+
+    /// The same, before what changed counts (`AbstractContainerMenu.broadcastChanges` comes last).
+    fn on_view_untold<R>(&mut self, id: i32, f: impl FnOnce(&mut menu::View) -> R) -> Option<R> {
         let (judged, table_asks) = (self.results_judged(id), self.table_asks(id));
         let guest = self.guest_items(id);
         let p = self.players.get_mut(&id)?;
@@ -2192,7 +2216,6 @@ impl Sim {
         if !fx.is_empty() {
             self.screen_fx(id, fx);
         }
-        self.tell_inventory(id);
         for pos in touched {
             self.contents_changed(pos);
         }
@@ -2580,6 +2603,8 @@ impl Sim {
             ToGame::MenuPick { id, entry } => self.server_menu_pick(id, entry.as_deref()),
             ToGame::MenuPage { id } => self.server_menu_page(id),
             ToGame::PlaysOn { uuid, game } => self.plays_on(uuid, game),
+            ToGame::ExpectBack { uuid, name, patience } => self.expect_back(uuid, name, patience),
+            ToGame::NotBack { uuid } => self.not_back(Some(uuid)),
             ToGame::SkinLayers { id, parts, left_handed } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     let hat = |parts: u8| parts & 0x40 != 0;
@@ -3140,13 +3165,6 @@ impl Sim {
                 }
             }
             ToGame::Stop { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } => {} // handled by the game loop
-            ToGame::Save { reply } => {
-                self.each_level(|s| s.save_mobs(true));
-                self.save_all_blocking();
-                self.save_cmd();
-                crate::files::settle(true);
-                let _ = reply.send(());
-            }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
             ToGame::KeepHistory(pen) => self.log = Some(Box::new(history::Scribe::new(pen))),
             ToGame::Tell { who, text } => {
@@ -3198,22 +3216,36 @@ impl Sim {
 
     /// Whether there is no room for this player.
     fn full_for(&self, uuid: Uuid) -> bool {
-        self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid)
+        self.players.total() + self.returning.len() >= self.s.max_players && !self.expects(uuid) && !self.players.all().any(|p| p.snap.uuid == uuid)
     }
 
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
     fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>, full: bool) -> Option<Text> {
-        // (Who is banned as one of two linked accounts is not let in as the other.)
-        let banned = |s: &mut Sim, a: super::links::Account| s.cmd.admin.ban_refusal(a.uuid, &a.name);
-        let linked = self.cmd.control.links.of(uuid);
         let reason = match self.cmd.admin.login_refusal(uuid, name, ip, full) {
             Some(r) => r,
-            None => linked.and_then(|l| banned(self, l.java).or_else(|| banned(self, l.bedrock)))?,
+            None => self.linked_ban(uuid)?,
         };
         let admin = &self.cmd.admin;
         let hint = if admin.knocked.first().is_some_and(|k| k.0 == uuid) { format!(" (whitelist add {} lets them in)", admin.typed_name(uuid, name)) } else { String::new() };
         log::info!("{name} was refused: {}{hint}", reason.to_plain());
         Some(reason)
+    }
+
+    /// Who is banned as one of two linked accounts is not let in as the other.
+    fn linked_ban(&mut self, uuid: Uuid) -> Option<Text> {
+        let l = self.cmd.control.links.of(uuid)?;
+        [l.java, l.bedrock].iter().find_map(|a| self.cmd.admin.ban_refusal(a.uuid, &a.name))
+    }
+
+    /// Why somebody who was let in before may not go on: what makes players who are online leave (a
+    /// ban of them, of their address or of the account theirs is linked to, an enforced whitelist).
+    fn sent_away_since(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>) -> Option<Text> {
+        if self.cmd.admin.settings.enforce_whitelist {
+            return self.login_refusal(uuid, name, ip, false);
+        }
+        let admin = &mut self.cmd.admin;
+        let reason = admin.ban_refusal(uuid, name).or_else(|| ip.and_then(|ip| admin.ip_ban_refusal(&ip.to_string())));
+        reason.or_else(|| self.linked_ban(uuid))
     }
 
     /// `ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup`.
@@ -3310,16 +3342,26 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
+        // (Who played a Bedrock world alone has no name in it.)
+        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
         }
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
-        // player a live update carried over was let in before.
+        // player a live update carried over was let in before, and the place of one whose game joins
+        // anew after it was kept.
         let full = resume.is_none() && self.full_for(uuid);
         let asked = self.plugins.wants(crate::plugin::Ev::Login);
         if resume.is_none()
             && let Some(reason) = self.login_refusal(uuid, &name, ip, full && !asked)
+        {
+            let _ = reply.send(Err(reason));
+            return;
+        }
+        // (What makes players who are online leave holds for them too.)
+        if resume.is_some_and(|r| r.anew)
+            && let Some(reason) = self.sent_away_since(uuid, &name, ip)
         {
             let _ = reply.send(Err(reason));
             return;
@@ -3362,12 +3404,18 @@ impl Sim {
                 self.next_id = self.next_id.max(r.id.wrapping_add(1).max(1));
                 r.id
             }
-            Some(_) => {
+            Some(r) if !r.anew => {
                 let _ = reply.send(Err("The server was updated. Please join again.".into()));
                 return;
             }
-            None => self.alloc_id(),
+            // (Something else may have got the number while a client heard everything anew. It is told
+            // of another one then, as of all the rest.)
+            _ => self.alloc_id(),
         };
+        // Whether they were here before the update, and never left as far as anybody knows; and
+        // whether their game joins anew for it.
+        let stays = resume.is_some() || self.expects(uuid);
+        let anew = resume.map_or(stays, |r| r.anew);
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
         let world_spawn = self.world.spawn_as_set();
@@ -3382,6 +3430,7 @@ impl Sim {
         let mut p = Player::new(snap, tx, self.s.gamemode);
         p.language = language;
         p.played_on = played_on;
+        p.newcomer = saved.is_none();
         p.snap.op = self.cmd.admin.level(uuid, &name) >= 2;
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -3389,14 +3438,14 @@ impl Sim {
             }
         }
         // In a world that was taken back to a backup they come from where their client is.
-        let home = resume.and_then(|r| r.from).map(|from| {
+        let home = resume.filter(|r| !r.anew).and_then(|r| r.from).map(|from| {
             let home = (p.snap.dim, p.snap.pos);
             let [x, y, z] = from.pos;
             (p.snap.dim, p.snap.pos) = (from.dim, Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: false });
             (home, from.dead)
         });
         // `calculateGameModeForNewPlayer`. (After a live update they are where they were.)
-        if self.cmd.admin.settings.force_gamemode && resume.is_none() {
+        if self.cmd.admin.settings.force_gamemode && !stays {
             p.gamemode = self.s.gamemode;
         }
         // `GameType.updatePlayerAbilities`.
@@ -3421,31 +3470,33 @@ impl Sim {
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
         p.sky = self.time.skies.of(p.snap.dim).map(|_| self.sky_told(p.snap.dim, p.snap.pos.x, p.snap.pos.z));
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.time_told_in(p.snap.dim), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
         p.limited_crafting = self.rules.bool("limited_crafting");
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
             p.go_on(&r.busy, self.tick);
-            p.carried_over = true;
         }
+        p.carried_over = stays;
+        p.told_anew = anew;
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
             Some(ip) if self.cmd.admin.settings.log_ips => format!("/{ip}"),
             Some(_) => "IP hidden".into(),
             None => "local".into(),
         };
-        let verb = if resume.is_some() { "carried on" } else { "joined" };
+        let verb = if stays { "carried on" } else { "joined" };
         log::info!("{name}[{addr}] {verb} ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
         if reply.send(Ok(info)).is_err() {
             return;
         }
+        self.is_back(uuid);
         // Initial state, sent after the connection has its join reply.
         p.inv.begin();
         p.health_dirty = true;
         p.xp_dirty = true;
         // A resumed client may have picked another slot meanwhile: its own word comes next.
-        if resume.is_none() {
+        if anew || !stays {
             p.send(Event::SelectSlot(p.inv.selected as u8));
         }
         for e in &p.effects {
@@ -3483,9 +3534,9 @@ impl Sim {
         self.mobs.look_now = true;
         // `PlayerList.placeNewPlayer`: everyone already in the game hears of it, before they
         // see the player (a plugin may have the line otherwise, or hide the player).
-        let line = match resume {
-            Some(_) => None,
-            None => {
+        let line = match stays {
+            true => None,
+            false => {
                 let shown = self.profile_display_name(uuid, &name);
                 let msg = if known_as.eq_ignore_ascii_case(&name) { Text::tr("multiplayer.player.joined", vec![shown]) } else { Text::tr("multiplayer.player.joined.renamed", vec![shown, Text::plain(known_as)]) }.color("yellow");
                 self.plugin_announce(id, crate::plugin::Announcement::Join, msg)
@@ -3499,7 +3550,7 @@ impl Sim {
         if let Some(line) = line {
             self.message_except(Some(id), line);
         }
-        if resume.is_none() {
+        if !stays {
             self.cmd.control.notify().send("players/joined", || crate::management::player_json(uuid, &name));
             self.filter_joined(id);
         }
@@ -3783,9 +3834,11 @@ impl Sim {
         // (All levels share them.)
         if !self.plugins.disguises.is_empty() || !self.plugins.screens.marks.is_empty() {
             for &d in &ticked {
-                self.enter(d);
-                self.tick_plugin_marks();
-                self.tick_disguises();
+                self.in_all_areas(d, |s| s.tick_plugin_marks());
+                if !self.plugins.disguises.is_empty() {
+                    self.enter(d);
+                    self.tick_disguises();
+                }
             }
         }
         // (Side by side they had them there.)
@@ -3812,6 +3865,7 @@ impl Sim {
             }
         }
         self.looks.in_level = false;
+        self.waypoints_told();
         self.ask_of_new();
         self.enter_lightly(Dim::Overworld);
         self.update_stat_scores();
@@ -3880,6 +3934,10 @@ impl Sim {
             self.sleep_level_tick();
         }
         self.tick_cameras();
+        #[cfg(test)]
+        if let Some(f) = self.looks.at_turn {
+            f(self);
+        }
         // Scheduled block and fluid ticks, then block events.
         if runs {
             self.tick_level();
@@ -3939,7 +3997,7 @@ impl Sim {
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         if !area {
-            self.tick_waypoints();
+            self.waypoints_begin();
         }
     }
 
@@ -5006,7 +5064,11 @@ impl Sim {
                     self.block_attack(id, [x, y, z], state);
                 }
                 if registry().info(world.get_block(x, y, z)).has(flag::AIR) {
-                    return; // a dragon egg jumped away
+                    // A dragon egg jumped away.
+                    if self.players.get(&id).is_some_and(|p| !creative && destroy_progress(&world, p, state) >= 1.0) {
+                        self.mines_the_air_it_left(id);
+                    }
+                    return;
                 }
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if creative {
@@ -5154,25 +5216,6 @@ impl Sim {
         let block = reg.block_index(state);
         let harvest = !reg.info(state).has(flag::REQUIRES_TOOL) || tool.tool().is_some_and(|t| t.correct_for_drops(block));
         let hardness = reg.info(state).hardness;
-        if survival {
-            // (`Block.playerDestroy`: only what is broken with the right tool.)
-            if harvest {
-                p.add_exhaustion(0.005);
-            }
-            // (`ShearsItem.mineBlock`: shears wear on flowers and vines too.)
-            let blunts = if tool.info().class == "ShearsItem" { !items::tags().block("fire").is_some_and(|t| t.contains(block)) } else { hardness != 0.0 };
-            if blunts {
-                let wear = tool.tool().map_or(0, |t| t.damage_per_block());
-                if wear > 0 {
-                    let sel = p.inv.selected;
-                    damage_item(p, sel, wear);
-                }
-            }
-        }
-        if survival {
-            // Statistics: the tool used and, if it could harvest the block, the block mined.
-            self.mined_stats(id, block, harvest, tool.tool().is_some().then_some(tool.id));
-        }
         // A creative player breaking a piston head takes the piston too (no drops).
         if !survival && kind::of(state) == Kind::PistonHead {
             self.head_player_will_destroy(state, [x, y, z]);
@@ -5252,6 +5295,21 @@ impl Sim {
                     self.hive_creative_drop([x, y, z], state, be);
                 }
                 self.spill_block_entity([x, y, z], state, be);
+            }
+        }
+        if survival {
+            // `ItemStack.mineBlock`, once the block is gone and before it drops anything. (`ShearsItem.mineBlock`:
+            // shears wear on flowers and vines too.)
+            let blunts = if tool.info().class == "ShearsItem" { !items::tags().block("fire").is_some_and(|t| t.contains(block)) } else { hardness != 0.0 };
+            let wear = tool.tool().map_or(0, |t| t.damage_per_block());
+            if let Some(sel) = self.players.get(&id).map(|p| p.inv.selected).filter(|_| blunts && wear > 0) {
+                self.tool_wears(id, sel, wear);
+            }
+            // Statistics: the tool used and, if it could harvest the block, the block mined.
+            self.mined_stats(id, block, harvest && changed, tool.tool().is_some().then_some(tool.id));
+            // (`Block.playerDestroy`: only what is broken with the right tool.)
+            if let Some(p) = self.players.get_mut(&id).filter(|_| harvest && changed) {
+                p.add_exhaustion(0.005);
             }
         }
         if survival && !harvest && changed && !tall_plant {
@@ -6383,9 +6441,11 @@ impl Sim {
         if kind.damages_helmet() && !p.inv.slots[inventory::HEAD].is_empty() {
             if amount > 0.0 && enchant_fx::wears_when_hurt(&p.inv.slots[inventory::HEAD], kind) {
                 damage_item(p, inventory::HEAD, ((amount / 4.0) as u16).max(1));
+                self.adv_worn(id);
             }
             amount *= 0.75;
         }
+        let Some(p) = self.players.get_mut(&id) else { return false };
         let mut dealt;
         let full;
         if p.rests() && !kind.bypasses_cooldown() {
@@ -6548,6 +6608,7 @@ impl Sim {
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });
+        self.forgiven_in_death(id);
         self.player_loot(id, blow);
         let (pos, drops, xp) = self.part_with_belongings(id, keep, blow.attacker);
         if shown {
@@ -6572,6 +6633,22 @@ impl Sim {
         self.plugin_death(id, &message.to_plain());
         self.combat_recheck(id);
         self.env_sync(id);
+    }
+
+    /// `ServerPlayer.tellNeutralMobsThatIDied`: with forgive_dead_players, the neutral mobs around are no
+    /// longer angry at the player who died.
+    fn forgiven_in_death(&mut self, id: i32) {
+        if !self.rules.bool("forgive_dead_players") {
+            return;
+        }
+        let Some((uuid, at)) = self.players.get(&id).map(|p| (p.snap.uuid, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z].map(f64::floor))) else { return };
+        let area = Aabb { min: [at[0] - 32.0, at[1] - 10.0, at[2] - 32.0], max: [at[0] + 33.0, at[1] + 11.0, at[2] + 33.0] };
+        let angry: Vec<i32> = self.mobs.list.near_that(&area, None, |m| m.angry_at == Some(uuid)).into_iter().map(|m| m.id).collect();
+        for m in angry {
+            if let Some(m) = self.mobs.list.get_mut(&m) {
+                mob::kinds::tame::stop_being_angry(m);
+            }
+        }
     }
 
     /// What a new body knows nothing of (`PlayerList.respawn` makes a new player), after death
@@ -7391,6 +7468,17 @@ fn progress_of(world: &World, p: &Player, state: u16, pace: Pace) -> f32 {
     speed / hardness / if correct { 30.0 } else { 100.0 }
 }
 
+impl Sim {
+    /// `ItemStack.hurtAndBreak` for what `id` works with: worn, and told of at once, before
+    /// anything else that the use does. Never in creative mode.
+    fn tool_wears(&mut self, id: i32, slot: usize, amount: u16) {
+        if let Some(p) = self.players.get_mut(&id).filter(|p| p.survival_like()) {
+            damage_item(p, slot, amount);
+            self.adv_worn(id);
+        }
+    }
+}
+
 /// Wear an item down (with Unbreaking's chance to skip), breaking it when worn out.
 fn damage_item(p: &mut Player, slot: usize, amount: u16) {
     wear_item(p, slot, amount as i32);
@@ -7415,7 +7503,6 @@ fn wear_by(p: &mut Player, slot: usize, n: i32) {
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
         p.forget_worn(slot);
-        p.stat_later(super::stats::Stat::item(super::stats::BROKEN, s.id), 1);
         let which = match slot {
             inventory::OFFHAND => 1,
             inventory::FEET => 2,

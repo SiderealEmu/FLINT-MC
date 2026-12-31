@@ -1,78 +1,53 @@
-# Replays and spectating
+# Replays & Live Spectating
 
-Flint can record the game on the server and play it back inside the game, and an operator can look
-through another player's eyes live. Java and Bedrock players can both be recorded, and both can
-watch. Nobody installs anything.
+Flint can record server-side replays and play them back inside the Minecraft client, or let operators spectate any player's live perspective. Both Java and Bedrock players can be recorded and can watch replays with zero client mods.
 
-## Record
+## Recording
 
-- `/replay start` records everyone who is online, and whoever joins later.
-- `/replay start duel Ann Bob` records only Ann and Bob, under the name `duel`.
-- `/replay stop` ends the recording.
+Requires operator level 2+ (or console):
+- `/replay start` — record all online players (and anyone who joins later).
+- `/replay start duel Ann Bob` — record only `Ann` and `Bob` under the name `duel`.
+- `/replay stop` — stop recording.
 
-The server console can do this too. To have Flint record by itself whenever somebody is online, set
-`automatic = true` under `[replays]` in `flint.toml`. It then starts a new file every hour and
-deletes its own old files by the limits you set. It never deletes a recording you started yourself.
+For continuous automatic recording whenever players are online, set `[replays] automatic = true` in `flint.toml`. Flint rotates files hourly and prunes old automatic recordings by age/size limits without ever deleting manual recordings.
 
-## Watch
+## Watching Replays
 
-Type `/replay` for a menu with all recordings. On Bedrock it is a normal form, so it works on
-phones and with a controller. You then stand in a copy of the world as it was, as a spectator, while
-the recording plays around you. When you leave, you are back where you were, with the game mode you
-had. That also holds if you disconnect or the server stops in the middle.
+Run `/replay` to open the recording menu (rendered as a native form on Bedrock for phones/controllers). Selecting a recording puts you in a spectator copy of the recorded world; when you leave (or disconnect/restart), you return to your original position and game mode.
 
-While you watch, `/replay` opens the controls. The same as commands:
+While watching, `/replay` opens playback controls, or use commands directly:
 
-| Command | What it does |
+| Command | Description |
 | --- | --- |
-| `/replay play <name>` | Watch a recording |
-| `/replay pause`, `resume` | Stop and go on |
-| `/replay speed 0.5` | Slower or faster, from 0.1 to 20 |
-| `/replay back 10`, `skip 1:00` | Wind back or ahead by a time |
-| `/replay jump 12:30` | Go to a time |
-| `/replay restart` | Go to the beginning |
-| `/replay follow <player>` | See what that player saw; sneak to fly about again |
-| `/replay join <player>` | Watch together with somebody, at the same moment |
-| `/replay leave` | Go back to the game |
-| `/replay list`, `delete <name>` | See or delete recordings |
+| `/replay play <name>` | Start watching a recording |
+| `/replay pause` / `resume` | Pause or resume playback |
+| `/replay speed <0.1–20>` | Change playback speed (e.g. `0.5`) |
+| `/replay back <time>` / `skip <time>` | Seek backward or forward (e.g. `10`, `1:00`) |
+| `/replay jump <time>` | Jump to a timestamp (e.g. `12:30`) |
+| `/replay restart` | Jump to the start |
+| `/replay follow <player>` | Lock camera to a player's perspective (sneak to free-fly; Java can also click a player) |
+| `/replay join <player>` | Sync playback with another viewer |
+| `/replay leave` | Exit replay and return to the game |
+| `/replay list` / `delete <name>` | Manage saved recordings |
 
-On Java you can also click a player in the recording to see through their eyes.
+## Live Spectating
 
-## Watch somebody live
+Run `/watch <player>` to view a player's live perspective across dimensions (invisible to non-spectators). Sneak to detach and fly around nearby; run `/watch stop` to return to where you were.
 
-`/watch <player>` shows you what that player sees right now, also when they go to another dimension.
-Players who are not spectators themselves can't see you. Sneak to fly about near them, and
-`/watch stop` takes you back to where you were.
+## What Is Recorded & Overhead
 
-## Who may use it
+- **Captured:** Chunks within `chunks` radius (default 8) of recorded players, block changes, players (skins, armor, movement), mobs, items, sounds, particles, time, weather, and public chat.
+- **Not captured:** Private messages, open containers/inventories, boss bars, world border, and scoreboards.
+- **Storage & compatibility:** Saved under `replays/` and flushed every few seconds (crash-resilient). Replays play back on servers running the same Minecraft version. Recordings contain public chat and player activity, so restrict folder access accordingly.
+- **Performance:** Zero overhead when idle. Recording 100 walking players on a superflat world (4 cores) added ~1–2 % of one core, 11 MB RAM, and ~6 MB/min of disk (natural terrain uses more disk).
 
-Operators of level 2 and higher. Recordings hold public chat and everything people did, so keep the
-folder to those who should see it.
-
-## What is in a recording
-
-The land around each recorded player (8 chunks each way unless you change it), every block that
-changes in it, players with their skins, armour and movements, mobs, items, sounds, particles, the
-time, the weather and public chat. Private messages, inventories, open chests, boss bars, the world
-border and scoreboards are not recorded.
-
-Recordings are files in the `replays` folder. Each one is written a few seconds at a time, so if the
-server crashes, only the last seconds are missing. A recording can be watched by a server of the same
-Minecraft version it was made with.
-
-## What it costs
-
-With no recording running, nothing measurable. Measured with 100 walking players on a flat world and
-4 cores (December 24, 2026): recording all of them took 1 to 2% of one core and 11 MB of memory on
-top, and about 6 MB of disk a minute. Land with hills and caves takes more room than flat land.
-
-## Settings
+## Configuration
 
 ```toml
 [replays]
 folder = "replays"
-chunks = 8            # land kept around each recorded player, in chunks (2 to 32)
-automatic = false     # record by itself while anyone is online
-keep_days = 7         # automatic recordings are deleted after this many days (0: never)
-max_size_mb = 10240   # and when all of them take more room than this (0: no limit)
+chunks = 8            # chunk radius around recorded players (2–32)
+automatic = false     # auto-record hourly while anyone is online
+keep_days = 7         # delete automatic recordings after N days (0 = never)
+max_size_mb = 10240   # total size cap for automatic recordings (0 = unlimited)
 ```

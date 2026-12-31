@@ -15,7 +15,7 @@ use crate::command::reader::Reader;
 use crate::command::snbt;
 use crate::game::mob::types::{self, Category, MobType};
 use crate::game::mob::types_gen::{attr, id};
-use crate::nbt::Compound;
+use crate::nbt::{Compound, Tag};
 use crate::skin::image::{self, Image};
 
 const MAX_MOBS: usize = 1024;
@@ -242,7 +242,7 @@ fn read(plugin: &str, m: CustomMob) -> Result<(OwnMob, Option<Vec<u8>>), String>
         }
         _ => Compound::new(),
     };
-    crate::game::sim::plain_mob_words(m.made_like.strip_prefix("minecraft:").unwrap_or(&m.made_like), &mut data)?;
+    crate::game::sim::plain_mob_words(plugin, m.made_like.strip_prefix("minecraft:").unwrap_or(&m.made_like), &mut data)?;
     // Which one it is and where, and what rides it, is not for all of them to share.
     for key in ["id", "UUID", "Pos", "Passengers", KEY] {
         data.remove(key);
@@ -427,6 +427,21 @@ pub fn check_drops(mobs: &mut [OwnMob], wrong: impl Fn(&Drops) -> Option<String>
     }
 }
 
+/// Take what is no item (`wrong`) out of what they wear and hold, once all items are known.
+pub fn check_worn(mobs: &mut [OwnMob], wrong: impl Fn(&str) -> Option<String>) {
+    for m in mobs {
+        let Some(Tag::Compound(worn)) = m.data.get_mut("equipment") else { continue };
+        worn.0.retain(|(slot, one)| {
+            let id = if let Tag::Compound(one) = one { one.get("id").and_then(Tag::as_str) } else { None };
+            let why = id.and_then(|id| wrong(&if id.contains(':') { id.into() } else { format!("minecraft:{id}") }));
+            if let Some(why) = &why {
+                log::error!("mob {} has as its {slot} what {why}; it does without", m.id);
+            }
+            why.is_none()
+        });
+    }
+}
+
 /// Whether armour is drawn on the shape of any of them.
 pub fn wear_armour(mobs: &[OwnMob]) -> bool {
     shapes_of(mobs).any(|s| !s.limbs.is_empty())
@@ -509,6 +524,14 @@ mod tests {
             |s: &str| checked(CustomMob { data: Some(s.into()), ..declare("ape", "cow") }).map(|(m, _)| m.data.0.into_iter().map(|e| e.0).collect::<Vec<_>>());
         assert_eq!(data("{Tags:[\"a\"],Pos:[0d,0d,0d],id:\"pig\",Glowing:1b}"), Some(vec!["Tags".to_string(), "Glowing".to_string()]));
         assert_eq!([data("{Tags:["), data("7")], [None, None]);
+
+        // What it wears can be named as it is, and what is no item it does without.
+        let (m, _) = checked(CustomMob { data: Some("{equipment:{hand:'iron_sword',head:'crown',feet:'iron_botos'}}".into()), ..declare("ape", "zombie") }).unwrap();
+        let mut all = [m];
+        check_worn(&mut all, |id| (!["minecraft:iron_sword", "zoo:crown"].contains(&id)).then(|| "is no item".into()));
+        let worn = all[0].data.compound("equipment").unwrap();
+        assert_eq!([worn.compound("mainhand").and_then(|i| i.str("id")), worn.compound("head").and_then(|i| i.str("id"))], [Some("minecraft:iron_sword"), Some("zoo:crown")]);
+        assert_eq!(worn.0.iter().count(), 2);
     }
 
     #[test]

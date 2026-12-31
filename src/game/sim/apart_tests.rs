@@ -118,7 +118,7 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
             s.enter(d);
         }
         let mut dice = Vec::new();
-        s.in_each_area(d, |s| dice.push(fastrand::get_seed()));
+        s.in_each_area(d, |_| dice.push(fastrand::get_seed()));
         if let Some(Some(a)) = s.areas.get(d.index()) {
             if a.here.is_none() {
                 dice.extend(a.parts.iter().flatten().map(|l| l.dice));
@@ -140,7 +140,13 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
     all.sort();
     out.extend(all.into_iter().map(|p| p.1));
     for (i, rx) in heard.iter_mut().enumerate() {
+        // (Told in the order of the structures' UUIDs.)
+        let mut shades = Vec::new();
         while let Ok(e) = rx.try_recv() {
+            if matches!(&*e, Event::Shade(_)) {
+                shades.push(format!("player {i} hears {}", without_uuids(&format!("{e:?}"))));
+                continue;
+            }
             let mut e = without_uuids(&format!("{e:?}"));
             if e.starts_with("Cmd(Advancements") {
                 // (The time of day at which something was earned.)
@@ -151,6 +157,8 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
             }
             out.push(format!("player {i} hears {e}"));
         }
+        shades.sort();
+        out.append(&mut shades);
     }
 }
 
@@ -272,6 +280,20 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
             if m.t.name == "wolf" && i % 3 > 0 {
                 // Theirs, wherever they are.
                 m.owner = Some(players[rng.int(who) as usize].1);
+            }
+        }
+    }
+    if seed % 2 == 1 {
+        // A floor that comes up under whoever is there, with one that nobody can stand on.
+        use crate::plugin::{Host, Location, StructureBlock, StructureMotion, Vec3};
+        for &(d, [mx, mz]) in places {
+            let v = |y: f64| Vec3 { x: 0.0, y, z: 0.0 };
+            for (i, solid) in [true, false].into_iter().enumerate() {
+                let blocks: Vec<_> = (0..25).map(|i| StructureBlock { x: i % 5, y: 0, z: i / 5, block: "minecraft:oak_planks".into() }).collect();
+                let at = Location { dimension: super::plugins::api_dim(d), x: mx as f64 - 1.5, y: FLOOR as f64 - 0.5 + 6.0 * i as f64, z: mz as f64 - 1.5, yaw: 0.0, pitch: 0.0 };
+                let id = Host::spawn_structure(&mut *s, &blocks, at).unwrap();
+                Host::set_structure_solid(&mut *s, id, solid).unwrap();
+                Host::drive_structure(&mut *s, id, StructureMotion { velocity: v(0.02), axis: v(1.0), degrees: 0.5 }).unwrap();
             }
         }
     }
@@ -644,7 +666,7 @@ fn short_moves_by_plugins_keep_the_areas() {
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     s.rules.set("spawn_mobs", 0);
     s.next_id = 5000;
-    let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+    let told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
     let to = |x: f64| Location { dimension: crate::plugin::Dimension::Overworld, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
     let made = ["armor_stand", "text_display"].map(|kind| Host::spawn_entity(&mut *s, &format!("minecraft:{kind}"), to(8.5), Some("{NoGravity:1b}")).unwrap());
     let split = |s: &mut Sim| {
@@ -655,7 +677,7 @@ fn short_moves_by_plugins_keep_the_areas() {
     };
     let moves = |s: &mut Sim, id: i32, x: f64| {
         s.about_to_move(id, to(x));
-        Host::teleport(s, id, to(x));
+        Host::teleport(s, id, to(x)).unwrap();
         s.has_looked();
         let apart = s.scattered(Dim::Overworld);
         assert!(s.goes_to(id), "{id} is gone");
@@ -672,10 +694,457 @@ fn short_moves_by_plugins_keep_the_areas() {
         assert!(moves(&mut s, id, 1204.5), "it belongs to the other area now");
         split(&mut s);
     }
-    // Whoever rides comes along: that is for all of the level.
+    // Whoever rides comes along, a player too.
     let [stand, sign] = made;
     s.enter(Dim::Overworld);
     assert!(s.start_riding(sign, stand, true));
     split(&mut s);
-    assert!(!moves(&mut s, stand, 1206.5));
+    assert!(moves(&mut s, stand, 1206.5));
+    split(&mut s);
+    assert!(!moves(&mut s, stand, 8.5), "into another area");
+    s.stop_riding(sign);
+    let rider = told[0].0;
+    assert!(s.start_riding(rider, stand, true));
+    split(&mut s);
+    assert!(moves(&mut s, stand, 12.5));
+    s.enter_player(rider);
+    assert_eq!(s.players[&rider].snap.pos.x, 12.5);
+}
+
+/// What plugins show and do in one area leaves the others alone, and comes to the same as in a level that is whole.
+#[test]
+fn what_plugins_show_keeps_the_areas() {
+    use crate::game::command_out::CmdEvent;
+    use crate::plugin::{AreaPlacing, BlockArea, BlockPos, Dimension, Host, Location, Mark, MarkPlace, MobTask, StayTask, TemplateMirror, TemplateTurn, Vec3};
+    let _content = crate::plugin::content::tests::with_test_blocks();
+    let end = [true, false].map(|whole| {
+        let mut s = sim("areas-shows");
+        (s.sides.whole, s.sides.split_small) = (whole, true);
+        (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+        s.rules.set("spawn_mobs", 0);
+        s.next_id = 5000;
+        let mut told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+        let to = |x: f64| Location { dimension: Dimension::Overworld, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+        let block = |x: i32| BlockPos { dimension: Dimension::Overworld, x, y: -60, z: 3 };
+        for x in [2, 1202] {
+            s.set_block_flags([x, -60, 3], st("stone", &[]), super::update::fl::ALL);
+        }
+        let [stand, cow, zombie] = [("armor_stand", 1204.5), ("cow", 1206.5), ("zombie", 1207.5)]
+            .map(|(kind, x)| Host::spawn_entity(&mut *s, &format!("minecraft:{kind}"), to(x), Some("{NoGravity:1b,Silent:1b,PersistenceRequired:1b}")).unwrap());
+        let uuid = Host::entity(&mut *s, cow).unwrap().uuid;
+        for _ in 0..3 {
+            s.run_tick();
+        }
+        // Of each player: marks, cracks and what bodies play.
+        let mut heard = Vec::new();
+        let mut run = |s: &mut Sim, told: &mut Vec<(i32, Rx)>, n: u32| {
+            for t in 0..n {
+                s.run_tick();
+                assert_eq!(s.scattered(Dim::Overworld), !whole, "tick {t}");
+                for (i, (_, rx)) in told.iter_mut().enumerate() {
+                    while let Ok(e) = rx.try_recv() {
+                        match &*e {
+                            Event::BreakProgress { x, stage, .. } => heard.push(format!("{i} cracks {x} {stage}")),
+                            // (Who does not have that body there does nothing with it.)
+                            Event::PlayerMove { id, play } if i == 1 => heard.push(format!("{i} body {id} {}", play.is_some())),
+                            Event::Cmd(e) => {
+                                if let CmdEvent::Waypoints { batch, picks } = &**e {
+                                    // (Which place, and whether it is new, moved or gone. Its id is another each time.)
+                                    heard.extend(picks.iter().map(|&p| &batch.msgs[p as usize]).map(|m| format!("{i} mark {} {:?}", m.op, m.body)));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            heard.push("-".into());
+        };
+        run(&mut s, &mut told, 2);
+        // Marks on a place, on a thing far away and on the other player, all on the first one's bar.
+        let (a, b) = (told[0].0, told[1].0);
+        for (name, at) in [("place", MarkPlace::Block(block(7))), ("stand", MarkPlace::Entity(stand)), ("friend", MarkPlace::Entity(b))] {
+            s.set_mark("quests", a, name, &Mark { at, color: None, icon: None }).unwrap();
+        }
+        run(&mut s, &mut told, 3);
+        s.about_to_move(stand, to(1209.5));
+        Host::teleport(&mut *s, stand, to(1209.5)).unwrap();
+        s.has_looked();
+        run(&mut s, &mut told, 3);
+        s.about_to_touch(stand);
+        assert!(Host::remove_entity(&mut *s, stand));
+        s.has_looked();
+        run(&mut s, &mut told, 3);
+        // A machine at work beside each of them.
+        for (x, p) in [(2, 0.25), (1202, 0.55)] {
+            s.about_to_look_around(Dimension::Overworld, [x as f64 - 48.0, -45.0], [x as f64 + 48.0, 51.0]);
+            s.show_cracks(block(x), Some(p)).unwrap();
+            s.has_looked();
+        }
+        run(&mut s, &mut told, 120);
+        s.about_to_look_around(Dimension::Overworld, [1154.0, -45.0], [1250.0, 51.0]);
+        s.show_cracks(block(1202), None).unwrap();
+        s.has_looked();
+        s.enter(Dim::Overworld);
+        s.set_block_flags([2, -60, 3], 0, super::update::fl::ALL);
+        run(&mut s, &mut told, 3);
+        // Bodies that play something until it is over.
+        s.about_to_touch(b);
+        Host::play_animation(&mut *s, b, Some("flint_test:bow")).unwrap();
+        s.has_looked();
+        run(&mut s, &mut told, 10);
+        // One hurts the other, one is sent somewhere, and somebody asks who has a UUID.
+        s.about_to_touch_both(cow, zombie);
+        assert!(Host::damage(&mut *s, cow, 3.0, Some(zombie), None).unwrap());
+        s.has_looked();
+        s.about_to_touch_both(zombie, cow);
+        Host::set_attack_target(&mut *s, zombie, Some(cow)).unwrap();
+        s.has_looked();
+        s.about_to_touch(cow);
+        Host::set_task(&mut *s, cow, Some(&MobTask::StayNear(StayTask { at: Vec3 { x: 1206.5, y: -60.0, z: 8.5 }, radius: 0.5, speed: 1.0 }))).unwrap();
+        s.has_looked();
+        s.about_to_list();
+        let found = Host::entity_by_uuid(&mut *s, &uuid).unwrap();
+        s.has_looked();
+        assert_eq!(s.scattered(Dim::Overworld), !whole);
+        // What blocks beside each of them hold changed, and something goes off beside the second one.
+        for x in [4, 1202] {
+            s.plugins.contents.insert((Dim::Overworld, [x, -60, 3]));
+        }
+        run(&mut s, &mut told, 2);
+        assert!(s.plugins.contents.is_empty());
+        s.about_to_look_around(Dimension::Overworld, [1195.5, -2.5], [1217.5, 19.5]);
+        Host::explode(&mut *s, to(1208.5), 1.5, false, false, None).unwrap();
+        s.has_looked();
+        assert_eq!(s.scattered(Dim::Overworld), !whole);
+        s.about_to_touch(zombie);
+        let hurt = Host::entity(&mut *s, zombie).unwrap().health;
+        s.has_looked();
+        // (How much depends on where it walked.)
+        assert!(hurt < 20.0);
+        // Many blocks at once beside each of them, then across all that is between.
+        for x in [8, 1192] {
+            s.about_to_look_around(Dimension::Overworld, [x as f64 - 48.0, -39.0], [x as f64 + 52.0, 61.0]);
+            while !s.world.load_if_ready(crate::world::ChunkPos { x: x >> 4, z: 0 }) {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+            let quiet = AreaPlacing { turn: TemplateTurn::None, mirror: TemplateMirror::None, updates: false };
+            let area = BlockArea { width: 4, height: 1, depth: 2, palette: vec!["minecraft:stone".into()], blocks: vec![0; 8], data: vec![] };
+            assert_eq!(Host::set_blocks(&mut *s, BlockPos { x, z: 9, ..block(0) }, &area, quiet), Ok(8));
+            assert_eq!(Host::fill_blocks(&mut *s, BlockPos { x, z: 11, ..block(0) }, BlockPos { x: x + 3, z: 12, ..block(0) }, "minecraft:dirt"), Ok(8));
+            s.has_looked();
+        }
+        run(&mut s, &mut told, 2);
+        heard.push(format!("{} {}", found.id == cow, found.health));
+        // (These two are in two areas.)
+        s.about_to_touch_both(cow, a);
+        assert!(Host::damage(&mut *s, cow, 9.0, Some(a), None).is_ok());
+        s.has_looked();
+        assert!(!s.scattered(Dim::Overworld));
+        heard
+    });
+    assert!(end[0].iter().any(|l| l.contains("mark")) && end[0].iter().any(|l| l.contains("cracks")) && end[0].iter().any(|l| l.contains("body")), "{:?}", end[0]);
+    assert_eq!(end[0], end[1]);
+}
+
+/// A plugin may name places as far from each other as it likes: whose land that is, is not looked up piece by piece.
+#[test]
+fn half_a_world_is_not_looked_through() {
+    use crate::plugin::{Dimension, Host};
+    let mut s = sim("areas-wide");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+    (0..3).for_each(|_| s.run_tick());
+    assert!(s.scattered(Dim::Overworld));
+    let began = std::time::Instant::now();
+    s.about_to_look_around(Dimension::Overworld, [-3.0e7; 2], [3.0e7; 2]);
+    s.has_looked();
+    assert!(!s.scattered(Dim::Overworld) && began.elapsed().as_secs() < 10);
+}
+
+/// In the middle of a tick, once it has everybody at hand, a plugin does something to a player in another area of the
+/// level: the players around them see and hear it, whichever area has its turn.
+#[test]
+fn what_plugins_do_to_players_in_other_areas_is_felt_there() {
+    use crate::plugin::{Dimension, Host, ItemStack, Location, Shot, Vec3};
+    use std::sync::Mutex;
+    /// In which tick somebody has whom do what to whom, and whether the level is put together for it.
+    static WHAT: Mutex<(u64, i32, i32, bool)> = Mutex::new((0, 0, 0, false));
+    fn at_turn(s: &mut Sim) {
+        let (tick, by, whom, whole) = *WHAT.lock().unwrap();
+        if s.tick != tick || !s.mobs.list.contains_key(&by) {
+            return;
+        }
+        assert!(s.apart.is_some(), "the areas tick side by side");
+        let place = s.place();
+        s.plugins_may_look(|s| {
+            let about = |s: &mut Sim, other: Option<i32>| {
+                // (As after a question about the server.)
+                s.about_to_ask();
+                match other {
+                    _ if whole => s.about_to_look(),
+                    Some(other) => s.about_to_touch_both(whom, other),
+                    None => s.about_to_touch(whom),
+                }
+            };
+            about(s, Some(by));
+            assert!(Host::damage(s, whom, 3.0, Some(by), None).unwrap());
+            about(s, None);
+            let up = Some(Vec3 { x: 0.0, y: 1.0, z: 0.0 });
+            Host::shoot(s, whom, &Shot { kind: "minecraft:snowball".into(), speed: 0.5, spread: 0.0, direction: up, damage: None, critical: false, item: None, pickup: false }).unwrap();
+            about(s, None);
+            // (More than anybody has room for.)
+            let stone = ItemStack { id: "minecraft:stone".into(), count: 255, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+            (0..10).for_each(|_| Host::give_item(s, whom, &stone).unwrap());
+            s.has_looked();
+            if s.place() != place {
+                s.go_back(place);
+            }
+        });
+    }
+    // (Whoever does it has its turn before the other area, or after it.)
+    for (at, whom) in [(6.5, 2), (1206.5, 0)] {
+        let [whole, light] = [true, false].map(|whole| {
+            let mut s = sim("areas-next-door");
+            s.sides.split_small = true;
+            (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+            s.rules.set("spawn_mobs", 0);
+            s.next_id = 5000;
+            let mut told: Vec<(i32, Rx)> = [0.5, 4.5, 1200.5, 1204.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+            let to = Location { dimension: Dimension::Overworld, x: at, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+            let cow = Host::spawn_entity(&mut *s, "minecraft:cow", to, Some("{NoAI:1b,Silent:1b,PersistenceRequired:1b}")).unwrap();
+            // (Until nobody is safe any more because they have just come.)
+            for _ in 0..80 {
+                s.run_tick();
+            }
+            told.iter_mut().for_each(|(_, rx)| while rx.try_recv().is_ok() {});
+            *WHAT.lock().unwrap() = (s.tick + 1, cow, told[whom].0, whole);
+            s.looks.at_turn = Some(at_turn);
+            let mut heard = Vec::new();
+            for t in 0..3 {
+                s.run_tick();
+                assert!(s.scattered(Dim::Overworld));
+                for (i, (_, rx)) in told.iter_mut().enumerate() {
+                    while let Ok(e) = rx.try_recv() {
+                        let e = match &*e {
+                            Event::Hurt { id, .. } => format!("hurt {id}"),
+                            Event::MobSound { java, .. } => format!("sound {java}"),
+                            Event::MobsShown(all) => format!("{} shown", all.len()),
+                            Event::EntitySpawned(_) => "an item".into(),
+                            _ => continue,
+                        };
+                        heard.push(format!("{t} {i} {e}"));
+                    }
+                }
+            }
+            heard
+        });
+        assert!(["hurt", "sound", "shown", "item"].iter().all(|w| light.iter().any(|l| l.contains(w))), "{light:?}");
+        assert_eq!(whole, light);
+    }
+}
+
+/// Moving structures go with their areas; players in others see them from afar as before.
+#[test]
+fn structures_leave_the_areas_as_they_are() {
+    use crate::plugin::{Dimension, Host, Location, StructureBlock, Turn, Vec3};
+    let mut s = sim("areas-structures");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let mut told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+    for (x, z) in [0, 75].into_iter().flat_map(|c| (-1..=2).flat_map(move |x| (-1..=1).map(move |z| (c + x, z)))) {
+        while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    let made = [0.5, 1200.5].map(|x| {
+        let blocks: Vec<_> = (0..9).map(|i| StructureBlock { x: i % 3 - 1, y: 0, z: i / 3 - 1, block: "minecraft:stone".into() }).collect();
+        let id = Host::spawn_structure(&mut *s, &blocks, Location { dimension: Dimension::Overworld, x, y: -60.5, z: 0.5, yaw: 0.0, pitch: 0.0 }).unwrap();
+        Host::set_structure_solid(&mut *s, id, true).unwrap();
+        id
+    });
+    let split = |s: &mut Sim| {
+        for _ in 0..3 {
+            s.run_tick();
+        }
+        assert!(s.scattered(Dim::Overworld), "no areas");
+    };
+    // What of structures a player has been told of since: how many look like something, and like nothing.
+    let mut heard = |i: usize| {
+        let (mut there, mut gone) = (0, 0);
+        while let Ok(e) = told[i].1.try_recv() {
+            if let Event::Shade(s) = &*e {
+                *(if s.cells.is_some() { &mut there } else { &mut gone }) += 1;
+            }
+        }
+        (there, gone)
+    };
+    split(&mut s);
+    for i in [0, 1] {
+        assert!(heard(i).0 >= 2, "each hears of both");
+        assert!(s.goes_to(made[i]));
+        let near = &s.mobs.solids.feet;
+        assert_eq!(near.len(), 1, "who is near it has something to stand on");
+    }
+    // One that is on its way, as plugins see to it.
+    let turn = Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    let to = |x: f64| Vec3 { x, y: -56.0, z: 0.5 };
+    s.about_to_touch(made[0]);
+    Host::move_structure(&mut *s, made[0], to(4.5), turn, 30).unwrap();
+    s.has_looked();
+    assert!(s.scattered(Dim::Overworld), "a structure on its way put the level together");
+    for _ in 0..70 {
+        s.run_tick();
+        assert!(s.scattered(Dim::Overworld));
+    }
+    assert!(heard(0).0 > 0 && heard(1).0 > 0, "both see it from afar where it went");
+    // It is in the other area at once: whoever is on it would be, too.
+    s.about_to_look();
+    Host::move_structure(&mut *s, made[0], to(1210.5), turn, 0).unwrap();
+    s.has_looked();
+    s.run_tick();
+    assert!(!s.scattered(Dim::Overworld), "it leapt");
+    split(&mut s);
+    assert!(s.goes_to(made[1]));
+    assert_eq!(s.mobs.moving.len(), 2, "it is with the other one");
+    // On the edge between two areas none of them can have it alone.
+    // (They are at 1200 and 1210, in the chunks 75, and tiles are four chunks wide.)
+    assert!(s.structures_fit(Dim::Overworld, |t| (t.x > 20) as usize));
+    assert!(!s.structures_fit(Dim::Overworld, |t| (t.x > 18) as usize));
+    s.about_to_look();
+    assert!(Host::remove_entity(&mut *s, made[0]));
+    s.has_looked();
+    split(&mut s);
+    assert!(heard(0).1 == 1 && heard(1).1 == 1, "both hear that it is gone");
+}
+
+/// A structure that a plugin sends to the land of others within a tick or two pushes whoever stands
+/// there, as in a level that is whole.
+#[test]
+fn structures_that_rush_arrive_on_others() {
+    use crate::plugin::{Dimension, Host, Location, StructureBlock, Turn, Vec3};
+    for ticks in [1, 2] {
+        let end = [true, false].map(|whole| {
+            let mut s = sim("areas-rush");
+            (s.sides.whole, s.sides.split_small) = (whole, true);
+            (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+            s.rules.set("spawn_mobs", 0);
+            s.next_id = 5000;
+            // (Somebody halfway: where nobody is, it would be put away.)
+            let _told: Vec<(i32, Rx)> = [0.5, 1200.5, 597.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 8.5])).into();
+            for (x, z) in [0, 74, 37].into_iter().flat_map(|c| (-1..=2).flat_map(move |x| (-1..=1).map(move |z| (c + x, z)))) {
+                while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+            let blocks: Vec<_> = (0..9).map(|i| StructureBlock { x: i % 3 - 1, y: 0, z: i / 3 - 1, block: "minecraft:stone".into() }).collect();
+            let id = Host::spawn_structure(&mut *s, &blocks, Location { dimension: Dimension::Overworld, x: 4.5, y: -57.5, z: 0.5, yaw: 0.0, pitch: 0.0 }).unwrap();
+            Host::set_structure_solid(&mut *s, id, true).unwrap();
+            // (The wall stops it soon.)
+            (-60..-54).for_each(|y| _ = s.world.set_block(1192, y, 0, st("stone", &[])));
+            let stand = s.summon_nbt("armor_stand", [1190.5, -60.0, 0.5], &Default::default()).unwrap();
+            for _ in 0..3 {
+                s.run_tick();
+            }
+            assert_eq!(s.scattered(Dim::Overworld), !whole);
+            // As the runtime says it for one that has time.
+            s.about_to_touch(id);
+            Host::move_structure(&mut *s, id, Vec3 { x: 1190.5, y: -59.5, z: 0.5 }, Turn { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, ticks).unwrap();
+            s.has_looked();
+            for _ in 0..ticks {
+                s.run_tick();
+                assert!(!s.scattered(Dim::Overworld), "it rushes from area to area");
+            }
+            s.enter(Dim::Overworld);
+            assert_eq!(s.mobs.list[&id].pos[0], 1190.5);
+            let there = s.mobs.list[&stand].pos;
+            for _ in 0..4 {
+                s.run_tick();
+            }
+            assert_eq!(s.scattered(Dim::Overworld), !whole, "it has arrived");
+            there
+        });
+        assert_ne!(end[0], [1190.5, -60.0, 0.5], "it has met nobody");
+        assert_eq!(end[0], end[1]);
+    }
+}
+
+/// A plugin that asks who is near a place leaves the areas as they are.
+#[test]
+fn questions_about_a_place_keep_the_areas() {
+    use crate::plugin::{Dimension, Host, Location};
+    let mut s = sim("areas-asks");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+    let to = |x: f64| Location { dimension: Dimension::Overworld, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+    for x in [4.5, 8.5, 1204.5] {
+        Host::spawn_entity(&mut *s, "minecraft:armor_stand", to(x), Some("{NoGravity:1b}")).unwrap();
+    }
+    let split = |s: &mut Sim| {
+        for _ in 0..3 {
+            s.run_tick();
+        }
+        assert!(s.scattered(Dim::Overworld), "no areas");
+    };
+    for (x, selector, many, stays) in [
+        (4.5, "@e[type=armor_stand,distance=..9]", 2, true),
+        (1200.5, "@e[type=armor_stand,distance=..9]", 1, true),
+        (0.5, "@e[type=armor_stand,x=1200,distance=..9.0]", 1, true),
+        // (Somewhere between the areas there is an edge.)
+        (600.5, "@e[type=armor_stand,distance=..700]", 3, false),
+        // (And these ask one area after the other.)
+        (0.5, "@e[type=armor_stand]", 3, true),
+        (0.5, "@e[type=armor_stand,limit=2]", 2, true),
+        (700.5, "@e[type=armor_stand,sort=nearest,limit=1]", 1, true),
+        (0.5, "@e", 5, true),
+        (0.5, "@a", 2, true),
+        (0.5, "@s", 0, false),
+    ] {
+        split(&mut s);
+        s.about_to_select(selector, to(x));
+        let ids = |s: &mut Sim| Host::select(s, selector, to(x), None).unwrap().iter().map(|e| (e.id, e.location.x.to_bits())).collect::<Vec<_>>();
+        let found = ids(&mut s);
+        s.has_looked();
+        assert_eq!((found.len(), s.scattered(Dim::Overworld)), (many, stays), "{selector}");
+        s.all_whole();
+        assert_eq!(found, ids(&mut s), "{selector}");
+    }
+    split(&mut s);
+    s.about_to_list();
+    let ids = |s: &mut Sim| Host::entities(s, Dimension::Overworld).iter().map(|e| e.id).collect::<Vec<_>>();
+    let found = ids(&mut s);
+    s.has_looked();
+    assert!(found.len() == 5 && s.scattered(Dim::Overworld));
+    s.all_whole();
+    assert_eq!(found, ids(&mut s));
+    for (line, many, stays) in [
+        ("execute if entity @e[type=armor_stand,x=4,y=-60,z=8,distance=..9]", 2, true),
+        ("execute in minecraft:overworld if entity @e[type=armor_stand,x=1200,y=-60,z=8,distance=..9]", 1, true),
+        ("execute if entity @e[type=armor_stand,x=1200,y=-60,z=8,distance=..9] run say hello", 0, false),
+        ("execute if entity @e[type=armor_stand,distance=..9]", 0, false),
+        ("execute if entity @e[type=armor_stand]", 3, true),
+        ("execute if entity @e[type=armor_stand,x=600,y=-60,z=8,distance=..700]", 3, true),
+        ("execute unless entity @e[type=pig]", 0, true),
+        ("execute as @e[type=armor_stand] if entity @s", 0, false),
+        ("difficulty", 0, true),
+        ("advancement grant p1000 only story/root", 0, true),
+        ("summon minecraft:falling_block 1200.5 -50 0.5 {Time:1}", 0, true),
+        ("execute in minecraft:overworld run summon item 0.5 -50 0.5 {Item:{id:stone},Passengers:[]}", 0, false),
+    ] {
+        split(&mut s);
+        // (They are kept from the third time on in a level that is whole: never in an area.)
+        for _ in 0..4 {
+            s.about_to_run(line);
+            let said = Host::run_command(&mut *s, line).join(" ");
+            assert!(many == 0 || said.contains(&many.to_string()), "{line}: {said}");
+            s.has_looked();
+        }
+        assert_eq!(s.scattered(Dim::Overworld), stays, "{line}");
+    }
 }

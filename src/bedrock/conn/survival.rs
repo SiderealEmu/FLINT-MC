@@ -290,6 +290,7 @@ pub(super) const FLAG2_BLOCKING: i64 = 72 - 64;
 const FLAG2_TRANSITION_BLOCKING: i64 = 73 - 64;
 /// Its shield stopped a blow (BDS sets the one for a damaged shield, 75, with it, also when the shield is new).
 const FLAGS2_GUARDED: i64 = 1 << (74 - 64) | 1 << (75 - 64);
+pub(super) const KEY_SCALE: u32 = 38;
 pub(super) const KEY_WIDTH: u32 = 53;
 pub(super) const KEY_HEIGHT: u32 = 54;
 
@@ -370,6 +371,11 @@ pub(super) fn blocks(look: &crate::game::effect::Look, acting: u8, bedrock: bool
 /// (`eyes`), not by where the eyes of one who stands are.
 pub(super) fn lies(look: &crate::game::effect::Look) -> bool {
     look.stance.pose == crate::game::stance::pose::SLEEPING
+}
+
+/// How big a player is told to be (the `scale` attribute).
+pub(super) fn scale_of(p: &crate::game::PlayerSnapshot) -> f32 {
+    p.attrs.iter().find(|a| a.id == crate::game::attribute::SCALE).map_or(1.0, |a| a.value() as f32)
 }
 
 const ACTING_USES: u8 = 1;
@@ -1229,8 +1235,10 @@ impl Conn {
         self.screen = Some((window, kind));
         // A screen with nothing behind it (a plugin's item menu, a workstation a plugin
         // opened) gets a block of its own to open on.
-        if block.is_none() && entity.is_none() && plugin_menu::fake_block(kind).is_some() {
-            return self.fake_chest_open(window, kind, title, pictures);
+        // (The entity is the player for who is on the move.)
+        let along = entity == Some(self.id);
+        if block.is_none() && (entity.is_none() || along) && plugin_menu::fake_block(kind).is_some() {
+            return self.fake_chest_open(window, kind, title, pictures, along);
         }
         self.fake_chest_restore();
         self.shopkeeper_gone();
@@ -1902,9 +1910,10 @@ impl Conn {
     }
 
     /// The size of the player's own body, which the client collides with. A client shrinks
-    /// its player when it dies and does not grow it back by itself: Mojang's server sends
-    /// 0.2 x 0.2 at the death and 0.6 x 1.8 after the respawn. Without the second one the
-    /// player walks part of the way into blocks from then on (and suffocates in them).
+    /// its player when it dies or lies down in a bed and does not grow it back by itself:
+    /// Mojang's server sends 0.2 x 0.2 then and 0.6 x 1.8 after the respawn or on getting up.
+    /// Without the second one the player walks part of the way into blocks from then on (and
+    /// suffocates in them).
     pub(super) fn own_size(&mut self, width: f32, height: f32) {
         let id = self.id;
         self.send(SET_ACTOR_DATA, |b| {
@@ -1918,6 +1927,55 @@ impl Conn {
             b.uvar(0);
             b.uvar64(0);
         });
+    }
+
+    /// How big the player is (the `scale` attribute). The client makes its body's size bigger or
+    /// smaller by it, so that size is told as ever (as by Mojang's server, for which a pack made
+    /// players twice as big). One that does not know that it is bigger walks into blocks.
+    pub(super) fn own_scale_event(&mut self, list: &[crate::game::attribute::Attr]) {
+        if let Some(scale) = list.iter().find(|a| a.id == crate::game::attribute::SCALE) {
+            self.tell_own_scale(scale.value() as f32);
+        }
+    }
+
+    fn tell_own_scale(&mut self, scale: f32) {
+        if std::mem::replace(&mut self.own_scale, scale) != scale {
+            self.tell_scale(self.id, scale);
+        }
+    }
+
+    /// Another player grew or shrank (`own_scale_event`).
+    pub(super) fn other_scale_event(&mut self, id: i32, list: &[crate::game::attribute::Attr]) {
+        let Some(new) = list.iter().find(|a| a.id == crate::game::attribute::SCALE) else { return };
+        let Some(o) = self.others.get_mut(&id) else { return };
+        let old = scale_of(o);
+        // (Kept for when its body is shown later.)
+        let attrs = std::sync::Arc::make_mut(&mut o.attrs);
+        attrs.retain(|a| a.id != new.id);
+        attrs.push(new.clone());
+        let scale = scale_of(o);
+        if scale != old && self.stage == Stage::Playing {
+            self.tell_scale(id, scale);
+        }
+    }
+
+    fn tell_scale(&mut self, id: i32, scale: f32) {
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, KEY_SCALE, META_T_F32);
+            b.f32_le(scale);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
+    /// Alive again, in a new body: as big as any player's. (If it is to be bigger, that is told
+    /// with its attributes.)
+    pub(super) fn own_new_body(&mut self) {
+        self.own_size(0.6, 1.8);
+        self.tell_own_scale(1.0);
     }
 
     /// Where recovery compasses point: the player's last death.
@@ -1967,7 +2025,7 @@ impl Conn {
             b.uvar64(id as u64);
         });
         self.own_data();
-        self.own_size(0.6, 1.8);
+        self.own_new_body();
         self.teleport(pos);
         self.center = None;
         self.update_chunks();
@@ -2495,6 +2553,14 @@ impl Conn {
             b.uvar(0);
             b.uvar64(0);
         });
+        // The client shrinks its own player in bed too, and has to be told that it is up again.
+        if id == self.id {
+            self.abed = bed.is_some();
+            match bed {
+                Some(_) => self.own_size(0.2, 0.2),
+                None => self.own_size(0.6, 1.8),
+            }
+        }
     }
 
     /// The player's own spawn point moved to a bed or anchor (SetSpawnPosition, player
@@ -2615,6 +2681,18 @@ impl Conn {
             .as_deref()
             .unwrap_or(crate::plugin::player_moves::bedrock_rest());
         let (packet, body) = super::super::held::animate(id, (name, "flint.player_move"), "");
+        self.send(packet, |b| b.bytes(&body));
+    }
+
+    /// A player stands still on a ship that sails, or does no more: their legs are not to walk because of
+    /// where that takes them.
+    pub(super) fn stands_aboard(&mut self, id: i32, on: bool) {
+        use crate::plugin::player_moves as moves;
+        if self.stage != Stage::Playing || !(id == self.id || self.others.contains_key(&id)) {
+            return;
+        }
+        let name = if on { moves::ABOARD } else { moves::bedrock_rest() };
+        let (packet, body) = super::super::held::animate(id, (name, "flint.aboard"), "");
         self.send(packet, |b| b.bytes(&body));
     }
 

@@ -99,12 +99,15 @@ your editor shows it.
 | `match event { TcpEvent::Data(bytes) => .. }` | `switch (said) { case TcpEvent.Data data: ... data.Value ... }` |
 | `Option<String>`: `None`, `Some(name)` | `string?`: `null`, or the text |
 | `Vec<u8>`, `include_bytes!("ruby.png")` | `byte[]`, `Resources.Bytes("ruby.png")` |
-| `Result<T, String>` | the `T`. What went wrong is a `ServerException`. |
+| `Result<T, Error>` | the `T`. What went wrong is a `ServerException`, with its `Kind`. |
+| `Result<(), Error>` | `true`; `false` if the player or the entity is not there any more; anything else is a `ServerException` |
+| `Some(&[player.id])` for who hears a sound | as many as you like at the end: `Server.PlaySound(sound, at, 1, 1, player, other)`, or `[.. players]`. Nobody named is everybody. |
 
 - What the server gives are records: `item with { Count = 3 }` is another one, and two that say the same are equal.
+  A `Player` or an `Entity` is equal to every other of the same one, also after they left and came back: `playing.Contains(player)`,
+  `wins[player]`. What it says is how they were when it was made.
 - Where a player or an entity is asked for, a `Player`, an `Entity` and an `EntityId` all do.
-- A `Player` says how they were when it was made. Keep `player.Uuid` or `player.Id`, and ask `Server.GetPlayer(id)` how they are
-  now (`null` if they left).
+- `Server.GetPlayer(player)` says how they are now (`null` if they left).
 - What is as usual can be left out at the end of a call: `player.SendTitle("Go!")`. Your editor shows what it is then.
 - `new Location(8, 64, -3)` and `new BlockPos(8, 64, -3)` are places in the overworld, `... { Dimension = Dimension.Named("the_nether")! }`
   one elsewhere. They have `Offset`, `Next`, `Center`, `Block` and `Distance`.
@@ -112,10 +115,11 @@ your editor shows it.
 ## Events
 
 `Events.Join`, `Events.BlockBreak`, `Events.Chat`: there is one for each of [the events](../guide/events.md#events), and any number
-may listen with `+=`. Who returns nothing lets it happen. Who returns an answer decides:
+may listen with `+=`. Most only tell of what has happened. Where the plugin has a say, who returns nothing lets it happen, and
+who returns an answer decides:
 
 - `Outcome.Allow`: it happens, as if the plugin were not there;
-- `Outcome.Cancel`: it does not, where the event can be cancelled;
+- `Outcome.Cancel`: it does not;
 - for those that take more, that or what they take: `new ChatOutcome.Rewrite(message.ToUpper())`,
   `new LoginOutcome.Deny("Closed today")`.
 
@@ -123,6 +127,29 @@ Several can listen to the same event: each is asked until one does not allow it.
 asked about events that nobody listens to, so they cost nothing.
 
 If something is thrown, the log says so with the places in your code it came through, and the event goes on.
+
+## When something does not work
+
+A call that cannot be done throws a `ServerException`. Its `Message` says what is wrong, for the log or for whoever ran the
+command, and its `Kind` what kind of thing it is:
+
+- `ErrorKind.Gone`: the player or the entity is not there any more. Calls that return nothing else say `false` for it and throw
+  nothing, as it is seldom worth a word: `player.SendMessage(...)` to somebody who has just left does nothing. `Damage` says `false`
+  too, and `Teleport` null;
+- `ErrorKind.NotLoaded`: the place is in land that is not loaded;
+- `ErrorKind.NotAllowed`: the server's owner does not let the plugin do it;
+- `ErrorKind.Other`: everything else, such as a block that there is none of.
+
+```csharp
+try
+{
+    Server.SetBlock(pos, "stone");
+}
+catch (ServerException error) when (error.Kind == ErrorKind.NotLoaded)
+{
+    player.SendMessage("Nobody is near enough to that place.");
+}
+```
 
 ## Commands
 

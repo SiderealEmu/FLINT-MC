@@ -91,7 +91,7 @@ impl Errands {
             "together" => {
                 _ = tasks::start(async {
                     let began = server::current_tick();
-                    let (long, short) = (tasks::place(BlockPos::new(0, 0, 0).find_structure("#village")), tasks::job("double", &[21]));
+                    let (long, short) = (tasks::place(Ok(BlockPos::new(0, 0, 0).find_structure("#village")?)), tasks::job("double", &[21]));
                     let doubled = short.await?;
                     let found = long.await?.is_some();
                     tasks::sleep(10).await;
@@ -113,8 +113,8 @@ impl Errands {
                 _ = tasks::start(async {
                     let at = BlockPos::new(3, -61, 3);
                     server::set_block(at, "minecraft:gold_block")?;
-                    let changed = tasks::land(server::renew_land(at, at, true)).await?;
-                    say(&format!("{changed} block as it was: {}", server::get_block(at).starts_with("minecraft:grass_block")));
+                    let changed = tasks::land(Ok(server::renew_land(at, at, true)?)).await?;
+                    say(&format!("{changed} block as it was: {}", server::block(at).starts_with("minecraft:grass_block")));
                     Ok(())
                 })
             }
@@ -173,24 +173,20 @@ impl Plugin for Errands {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         say(&format!("on_timer: {}", task == self.timer));
-        Outcome::Allow
     }
 
-    fn on_menu_click(&mut self, _player: Player, menu: u32, slot: u32, _click: MenuClick) -> Outcome {
+    fn on_menu_click(&mut self, _player: Player, menu: u32, slot: u32, _click: MenuClick) {
         say(&format!("on_menu_click: {} {slot}", menu == self.form));
-        Outcome::Allow
     }
 
-    fn on_form_response(&mut self, _player: Player, form: u32, response: FormResponse) -> Outcome {
+    fn on_form_response(&mut self, _player: Player, form: u32, response: FormResponse) {
         say(&format!("on_form_response: {} {response:?}", form == self.form));
-        Outcome::Allow
     }
 
-    fn on_job_done(&mut self, _job: u32, name: String, _end: Result<Vec<u8>, String>) -> Outcome {
+    fn on_job_done(&mut self, _job: u32, name: String, _end: Result<Vec<u8>, String>) {
         say(&format!("wrong: on_job_done: {name}"));
-        Outcome::Allow
     }
 
     fn run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String> {

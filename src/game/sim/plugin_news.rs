@@ -235,7 +235,7 @@ impl Sim {
 
     /// A plugin pushes a player who glides, with a rocket that nobody has to have.
     pub(super) fn plug_boost_glide(&mut self, id: i32, rocket: Option<&pl::ItemStack>) -> Result<i32, String> {
-        let p = self.players.get(&id).ok_or("that player is not online")?;
+        let p = self.players.get(&id).ok_or(pl::fails::NO_PLAYER)?;
         if !p.fall_flying {
             return Err("that player does not glide".into());
         }
@@ -249,7 +249,7 @@ impl Sim {
 
     /// A plugin turns a player to another slot of their hotbar.
     pub(super) fn plug_hold_slot(&mut self, id: i32, slot: u32) -> Result<(), String> {
-        let p = self.players.get_mut(&id).ok_or("no such player")?;
+        let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         if slot > 8 {
             return Err(format!("the hotbar has slots 0 to 8, not {slot}"));
         }
@@ -312,16 +312,18 @@ impl Sim {
     /// End the animations of players which are `over` by the tick they go on until, and of those
     /// who left.
     pub(super) fn end_moves(&mut self, over: impl Fn(Option<u64>) -> bool) {
-        let level = self.dim();
+        let place = self.place();
         let ended: Vec<i32> =
-            self.plugins.playing.iter().filter(|(id, p)| over(p.until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
+            self.plugins.playing.iter().filter(|(id, p)| over(p.until) || self.players.get_near(id).is_none()).map(|(&id, _)| id).collect();
         ended.into_iter().for_each(|id| self.end_moves_of(id));
-        self.enter(level);
+        if self.place() != place {
+            self.go_back(place);
+        }
     }
 
     /// A player's body does what the player does again. (Their level is the active one then.)
     pub(super) fn end_moves_of(&mut self, id: i32) {
-        if self.plugins.playing.remove(&id).is_some() && self.players.contains_key(&id) {
+        if self.plugins.playing.remove(&id).is_some() && self.players.get_near(&id).is_some() {
             self.enter_player(id);
             self.broadcast(Event::PlayerMove { id, play: None });
         }

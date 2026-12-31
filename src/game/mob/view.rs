@@ -12,13 +12,16 @@ use crate::world::chunk::Chunk;
 use crate::world::walks::Walks;
 use crate::world::{ChunkPos, World};
 use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 /// Read access to blocks for mobs. Unloaded chunks read as air and are reported by `loaded`.
 pub trait BlockView {
     fn block(&self, x: i32, y: i32, z: i32) -> u16;
+    /// What `f` says of a block. It may be asked about others too: `Chunk::tell`.
+    fn tell(&self, x: i32, y: i32, z: i32, f: &dyn Fn(u16) -> bool) -> bool {
+        f(self.block(x, y, z))
+    }
     fn loaded(&self, x: i32, z: i32) -> bool;
     /// (sky light, block light) at a position.
     fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8);
@@ -206,6 +209,9 @@ impl BlockView for Region<'_> {
         }
         self.with(x >> 4, z >> 4, |c| c.map_or(ids::AIR, |c| c.at(x, y, z)))
     }
+    fn tell(&self, x: i32, y: i32, z: i32, f: &dyn Fn(u16) -> bool) -> bool {
+        self.with(x >> 4, z >> 4, |c| c.map_or_else(|| f(ids::AIR), |c| c.tell(x, y, z, f)))
+    }
     fn loaded(&self, x: i32, z: i32) -> bool {
         self.with(x >> 4, z >> 4, |c| c.is_some())
     }
@@ -289,6 +295,7 @@ impl BlockView for Region<'_> {
 }
 
 /// Collision boxes of the blocks a box touches, for nobody in particular.
+#[cfg(test)]
 pub fn block_boxes<V: BlockView + ?Sized>(v: &V, area: &Aabb, out: &mut Vec<Aabb>) {
     block_boxes_for(v, &Who::NONE, area, out)
 }
@@ -747,19 +754,16 @@ pub fn has_shape(state: u16) -> bool {
 /// A world for tests: a map of blocks over air, every chunk loaded, full sky light.
 #[cfg(test)]
 pub struct TestView {
-    pub blocks: HashMap<(i32, i32, i32), u16>,
+    pub blocks: std::collections::HashMap<(i32, i32, i32), u16>,
 }
 
 #[cfg(test)]
 impl TestView {
     pub fn new() -> Self {
-        TestView { blocks: HashMap::new() }
+        TestView { blocks: Default::default() }
     }
     pub fn set(&mut self, x: i32, y: i32, z: i32, name: &str) {
         self.blocks.insert((x, y, z), registry().block(name).unwrap().default);
-    }
-    pub fn set_state(&mut self, x: i32, y: i32, z: i32, state: u16) {
-        self.blocks.insert((x, y, z), state);
     }
     /// A floor of `name` at height y over a square.
     pub fn floor(&mut self, y: i32, r: i32, name: &str) {

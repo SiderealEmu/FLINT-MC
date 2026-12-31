@@ -20,6 +20,15 @@
 //! plugin of this version. The rest of the server knows nothing of all this: to it the three
 //! together are a plugin of its own version.
 //!
+//! What has changed otherwise since a plugin was built is put right too, where it is one of these:
+//!
+//! - a function or the case of an answer has another name (`@was: get-block` in its comment);
+//! - a function takes more, which are options: the older plugin leaves them out;
+//! - a function that answered nothing, or a plain value, answers a `result`: an older plugin is not
+//!   told why something failed, and gets off, none or empty in place of the value;
+//! - something is one of several cases (`@was: string` at the case) or a part of a record now
+//!   (`@was: string` at the part), or can be left out, or can be several (a list).
+//!
 //! The older types are read from the plugin itself, so no list of them is needed to run one.
 //! `plugin-sdk/older` holds them for the tests, which make a plugin of each version that uses
 //! all there was, and so notice a change that would leave older plugins behind.
@@ -28,7 +37,7 @@ mod shim;
 
 use super::modules::wrapped;
 use shim::Shim;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use wasm_compose::graph::{Component, CompositionGraph, EncodeOptions};
 use wit_component::{DecodedWasm, decode};
@@ -45,7 +54,7 @@ pub enum Carried {
     /// It was built for this version, or is no Flint plugin at all.
     AsItIs,
     /// It was built for the version named, and is wrapped up for this one.
-    From(String, Vec<u8>),
+    From(#[allow(dead_code)] String, Vec<u8>),
 }
 
 /// The older version a plugin was built for, if any, from the versions of the plugin API there are
@@ -195,13 +204,15 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
             let id = r.push_str("host.wit", &world).map_err(|e| bad(&e))?;
             let mut shim = Shim::new(&r)?;
             let (from, to) = (r.id_of(is).unwrap_or_default(), r.id_of(was).unwrap_or_default());
-            let mut same = BTreeSet::new();
+            let mut same = BTreeMap::new();
             for (name, f) in &r.interfaces[was].functions {
-                let g = r.interfaces[is].functions.get(name).ok_or(format!("the plugin API has no {name} any more"))?;
+                let all = &r.interfaces[is].functions;
+                let renamed = || all.values().find(|g| shim::was(&g.docs).contains(&name.as_str()));
+                let g = all.get(name).or_else(renamed).ok_or(format!("the plugin API has no {name} any more"))?;
                 let export = format!("{to}#{name}");
                 if shim.alike(f, g) {
                     shim.passed_on(&export, f, (&from, g));
-                    same.insert(name.as_str());
+                    same.insert(name.as_str(), g.name.as_str());
                 } else {
                     shim.function(&export, f, Some((&from, g))).map_err(|e| format!("{name}: {e}"))?;
                 }
@@ -239,13 +250,13 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
     }
     let from = was.and_then(|i| r.id_of(i));
     let to = r.id_of(is).unwrap_or_default();
-    let mut same = BTreeSet::new();
+    let mut same = BTreeMap::new();
     for (name, f) in &r.interfaces[is].functions {
         let export = format!("{to}#{name}");
         match from.as_deref().zip(was.and_then(|i| r.interfaces[i].functions.get(name))) {
             Some((from, g)) if shim.alike(f, g) => {
                 shim.passed_on(&export, f, (from, g));
-                same.insert(name.as_str());
+                same.insert(name.as_str(), name.as_str());
             }
             other => shim.function(&export, f, other).map_err(|e| format!("{name}: {e}"))?,
         }
@@ -287,12 +298,12 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
 }
 
 /// Have a translator give `same`, functions of the interface it exports, as they come from `from`, the
-/// interface it imports, instead of its own.
+/// interface it imports, instead of its own: by their names here, and what they are called there.
 ///
 /// Such a component lifts its functions out of its module and hands them to a component inside
 /// it, which gives them their names (`import-func-on-join`). So each `lift` of these becomes an alias
 /// of the function that was imported. Both make one more function, so all other numbers stay right.
-fn passed_on(translator: &[u8], from: &str, same: &BTreeSet<&str>) -> Result<Vec<u8>, String> {
+fn passed_on(translator: &[u8], from: &str, same: &BTreeMap<&str, &str>) -> Result<Vec<u8>, String> {
     use wasm_encoder::{Alias, ComponentAliasSection, ComponentExportKind, RawSection};
     use wasmparser::{CanonicalFunction, ComponentAlias, ComponentExternalKind as Kind, ComponentInstance, Parser, Payload};
     if same.is_empty() {
@@ -381,7 +392,7 @@ fn passed_on(translator: &[u8], from: &str, same: &BTreeSet<&str>) -> Result<Vec
             };
             let mut name = None;
             if let CanonicalFunction::Lift { .. } = c {
-                name = names.get(&function).copied().filter(|n| left.remove(n));
+                name = names.get(&function).and_then(|n| left.remove(n));
                 function += 1;
             }
             if let Some(name) = name {
@@ -393,8 +404,8 @@ fn passed_on(translator: &[u8], from: &str, same: &BTreeSet<&str>) -> Result<Vec
             }
         }
     }
-    match left.first() {
-        Some(name) => Err(format!("{name} is not handed on")),
+    match left.first_key_value() {
+        Some((name, _)) => Err(format!("{name} is not handed on")),
         None => Ok(out.finish()),
     }
 }
@@ -624,12 +635,16 @@ world plugin {
 
     /// A plugin with a server that keeps what it is asked and answers what it is told to.
     fn play(wasm: &[u8]) -> (Store<StoreLimits>, wasmtime::component::Instance, Asked) {
+        play_with(wasm, &["swap", "tell", "many", "plain"])
+    }
+
+    fn play_with(wasm: &[u8], names: &[&str]) -> (Store<StoreLimits>, wasmtime::component::Instance, Asked) {
         let engine = Engine::default();
         let code = Code::new(&engine, wasm).unwrap();
         let mut linker = Linker::<StoreLimits>::new(&engine);
         let asked = Asked::default();
         let mut server = linker.instance("flint:plugin/server@0.60.0").unwrap();
-        for name in ["swap", "tell", "many", "plain"] {
+        for name in names {
             let asked = asked.clone();
             server
                 .func_new(name, move |_, _, params, results| {
@@ -650,7 +665,10 @@ world plugin {
         let events = plugin.get_export_index(&mut *store, None, "flint:plugin/events@0.60.0").unwrap();
         let f = plugin.get_export_index(&mut *store, Some(&events), name).unwrap();
         let mut out = [Val::Bool(false)];
-        plugin.get_func(&mut *store, f).unwrap().call(&mut *store, args, &mut out).unwrap();
+        // (One that gives nothing back leaves it as it is.)
+        let f = plugin.get_func(&mut *store, f).unwrap();
+        let n = f.ty(&*store).results().len();
+        f.call(&mut *store, args, &mut out[..n]).unwrap();
         let [v] = out;
         v
     }
@@ -838,6 +856,98 @@ world plugin {
                 vec![9, 1, 4, 1, 100, 3]
             };
             assert_eq!(*got.lock().unwrap(), want);
+        }
+    }
+
+    /// What 0.157 did to many functions at once: failures are told, some take several where they took
+    /// one, some are called otherwise, and some events have another answer. An older plugin asks and
+    /// hears what it always did.
+    #[test]
+    fn an_older_plugin_is_answered_as_before() {
+        let functions = "set: func(n: s32);
+            name: func(n: s32) -> string;
+            find: func(n: s32) -> option<string>;
+            take: func(n: s32) -> result<u32, string>;
+            get-mode: func(n: s32) -> option<string>;
+            play: func(sound: string, only: option<s32>);
+            hide: func(n: s32, seen-by: option<string>);";
+        let then = format!(
+            "package flint:plugin@0.51.0;
+            interface types {{ enum outcome {{ unhandled, allow, cancel }} }}
+            interface server {{ use types.{{outcome}}; {functions} joined: func(n: s32) -> outcome; }}
+            interface events {{ use types.{{outcome}}; {functions} joined: func(n: s32) -> outcome; }}
+            world plugin {{ import server; export events; }}"
+        );
+        let now = format!(
+            "package flint:plugin@0.60.0;
+            interface types {{
+                enum outcome {{ unhandled, allow, cancel }}
+                enum heard {{
+                    unhandled,
+                    /// @was: allow, cancel
+                    heard,
+                }}
+                enum error-kind {{ gone, other }}
+                record error {{
+                    kind: error-kind,
+                    /// @was: string
+                    message: string,
+                }}
+                variant viewers {{
+                    /// @was: string
+                    with-permission(string),
+                    only(list<string>),
+                }}
+            }}
+            interface server {{
+                use types.{{outcome, error, viewers}};
+                set: func(n: s32) -> result<_, error>;
+                name: func(n: s32) -> result<string, error>;
+                find: func(n: s32) -> result<option<string>, error>;
+                take: func(n: s32) -> result<u32, error>;
+                /// @was: get-mode
+                mode: func(n: s32, at: option<u8>) -> option<string>;
+                play: func(sound: string, only: option<list<s32>>) -> result<_, error>;
+                hide: func(n: s32, seen-by: option<viewers>) -> result<_, error>;
+                joined: func(n: s32) -> outcome;
+            }}
+            interface events {{ use types.{{heard}}; {functions} joined: func(n: s32) -> heard; }}
+            world plugin {{ import server; export events; }}"
+        );
+        let (_, wasm) = carried(&echo(&then), &now).unwrap();
+        let (mut store, plugin, asked) = play_with(&wasm, &["set", "name", "find", "take", "mode", "play", "hide", "joined"]);
+        let mut ask = |name: &str, args: &[Val], answer: Val| {
+            asked.lock().unwrap().1.push(answer);
+            let out = call(&mut store, &plugin, name, args);
+            (out, asked.lock().unwrap().0.pop().unwrap())
+        };
+        let n = Val::S32(-5);
+        let gone = || Val::Result(Err(Some(Box::new(record(&[("kind", one("gone")), ("message", text("they left"))])))));
+        let done = |v: Option<Val>| Val::Result(Ok(v.map(Box::new)));
+        let nothing = Val::Bool(false);
+        for (name, answer, seen) in [
+            ("set", done(None), nothing.clone()),
+            ("set", gone(), nothing.clone()),
+            ("name", done(Some(text("Ann"))), text("Ann")),
+            ("name", gone(), text("")),
+            ("find", done(Some(some(text("here")))), some(text("here"))),
+            ("find", done(Some(none())), none()),
+            ("find", gone(), none()),
+            ("take", done(Some(Val::U32(9))), done(Some(Val::U32(9)))),
+            ("take", gone(), Val::Result(Err(Some(Box::new(text("they left")))))),
+        ] {
+            assert_eq!(ask(name, &[n.clone()], answer), (seen, vec![n.clone()]), "{name}");
+        }
+        assert_eq!(ask("get-mode", &[n.clone()], some(text("slow"))), (some(text("slow")), vec![n.clone(), none()]));
+        // One where there can be several, and one of several kinds.
+        let call = |only: Val| [text("bell"), only];
+        assert_eq!(ask("play", &call(some(Val::S32(3))), gone()).1, call(some(Val::List(vec![Val::S32(3)]))));
+        assert_eq!(ask("play", &call(none()), done(None)).1, call(none()));
+        assert_eq!(ask("hide", &[n.clone(), some(text("a.b"))], done(None)).1, [n.clone(), some(case("with-permission", Some(text("a.b"))))]);
+        assert_eq!(ask("hide", &[n.clone(), none()], done(None)).1, [n.clone(), none()]);
+        // An event that could never be called off.
+        for (answer, seen) in [("unhandled", "unhandled"), ("allow", "heard"), ("cancel", "heard")] {
+            assert_eq!(ask("joined", &[n.clone()], one(answer)).0, one(seen));
         }
     }
 

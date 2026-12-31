@@ -62,7 +62,7 @@ impl Plugin for Lounge {
 
     fn on_interact(&mut self, player: Player, hand: Hand, item: Option<ItemStack>, block: Option<BlockPos>) -> Outcome {
         let (Some(pos), Hand::MainHand, None, false) = (block, hand, item, player.sneaking) else { return Outcome::Allow };
-        let Some(seat) = seat_on(pos, &server::get_block(pos), &player) else { return Outcome::Allow };
+        let Some(seat) = seat_on(pos, &server::block(pos), &player) else { return Outcome::Allow };
         // Somebody may sit there already. (Their feet are a good half block under what they sit on.)
         if server::entities_near(seat, 0.9).iter().any(|e| e.id != player.id && server::vehicle(e.id).is_some()) {
             player.send_action_bar("§7Somebody sits there");
@@ -75,12 +75,11 @@ impl Plugin for Lounge {
         Outcome::Cancel
     }
 
-    fn on_get_up(&mut self, player: Player, pose: BodyPose) -> Outcome {
+    fn on_get_up(&mut self, player: Player, pose: BodyPose) {
         player.send_action_bar(match pose {
             BodyPose::Lying => "§7Well rested",
             BodyPose::Crawling => "§7On your feet again",
         });
-        Outcome::Allow
     }
 }
 

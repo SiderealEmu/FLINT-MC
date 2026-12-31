@@ -64,7 +64,7 @@ fn hud(evs: &[Arc<Event>]) -> Vec<String> {
 }
 
 fn menu(title: &str) -> pl::Form {
-    pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()], pictures: vec![] })
+    pl::Form::Buttons(pl::ButtonForm { title: title.into(), body: "Pick".into(), buttons: vec!["A".into(), "B".into()], pictures: vec![], drawn: None })
 }
 
 /// A Bedrock game shows no form while a chest is open; Java shows it over the chest.
@@ -112,7 +112,9 @@ fn a_player_has_one_form_and_only_its_answers_count() {
     // A button it has: answered, and that was that.
     s.plugin_form_answer(id, 1, Raw::Bedrock(Some("1".into())));
     assert!(s.plugins.screens.forms.is_empty());
+    // An answer to one that nobody knows: whatever is still on the screen goes. (A drawn one from before a live update is.)
     s.plugin_form_answer(id, 1, Raw::Bedrock(Some("1".into())));
+    assert_eq!(forms(&drain(&mut rx)), ["close"]);
 
     // A new form closes the one before it on the player's screen.
     assert_eq!(s.show_form("menus", id, menu("Second")), Ok(2));
@@ -127,8 +129,8 @@ fn a_player_has_one_form_and_only_its_answers_count() {
     assert!(s.plugins.screens.forms.is_empty());
 
     // A form with a mistake is refused with the reason, and so is one for nobody.
-    let empty = pl::Form::Buttons(pl::ButtonForm { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![] });
-    assert_eq!(s.show_form("menus", id, empty), Err("a form has 1 to 32 buttons, not 0".into()));
+    let empty = pl::Form::Buttons(pl::ButtonForm { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![], drawn: None });
+    assert_eq!(s.show_form("menus", id, empty), Err("a form has 1 to 128 buttons, not 0".into()));
     assert_eq!(s.show_form("menus", id + 50, menu("x")), Err("that player is not online".into()));
     assert!(forms(&drain(&mut rx)).is_empty());
 
@@ -630,4 +632,35 @@ fn a_full_picture_is_one_plugins() {
     s.show_full_picture("maps", id, pl::FullPicture { scale: 2, ..p }).unwrap();
     s.hide_full_picture("maps", id);
     assert_eq!(told(&mut rx), ["shown", "gone"]);
+}
+
+/// What a plugin draws stays on a Java screen after a click, so the server takes it away, but not
+/// when the plugin showed the next page.
+#[test]
+fn a_drawn_screen_goes_when_it_was_answered() {
+    let mut s = sim("plugin_drawn");
+    let page = |title: &str| {
+        let pl::Form::Buttons(mut b) = menu(title) else { panic!() };
+        let piece = pl::DrawnPiece { text: "A".into(), font: None, color: None, button: Some(0), hint: None };
+        b.drawn = Some(pl::DrawnText { width: 100, pieces: vec![piece], close: vec![], close_width: 100, over: None });
+        pl::Form::Buttons(b)
+    };
+    let press = |form: u32, what: &str| {
+        let payload = [("form", crate::nbt::Tag::Int(form as i32)), (what, crate::nbt::Tag::Int(0))];
+        Raw::Java(Some(crate::nbt::Tag::Compound(crate::nbt::Compound::of(payload.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))))
+    };
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let first = s.show_form("menus", id, page("First")).unwrap();
+    s.plugin_form_answer(id, first, press(first, "button"));
+    assert_eq!(forms(&drain(&mut rx)), [format!("form {first} First"), "close".into()]);
+    // The next page before that: only the page before is closed, once.
+    let second = s.show_form("menus", id, page("Second")).unwrap();
+    let third = s.show_form("menus", id, menu("Third")).unwrap();
+    s.plugin_form_answer(id, third, press(third, "closed"));
+    assert_eq!(forms(&drain(&mut rx)), [format!("form {second} Second"), "close".into(), format!("form {third} Third")]);
+    // Bedrock's game closes its forms by itself.
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    let fourth = s.show_form("menus", id, page("Fourth")).unwrap();
+    s.plugin_form_answer(id, fourth, Raw::Bedrock(Some("0".into())));
+    assert_eq!(forms(&drain(&mut rx)), [format!("form {fourth} Fourth")]);
 }

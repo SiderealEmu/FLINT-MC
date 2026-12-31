@@ -132,6 +132,29 @@ fn placing_a_sign_opens_its_editor_and_the_text_is_saved() {
     assert_eq!(lines(&s, SIGN, true)[0], "Hello");
 }
 
+/// Plugins read and write both sides, with colours; dye, glow and wax stay as they are.
+#[test]
+fn plugins_write_on_signs() {
+    use crate::plugin::{self as pl, Host};
+    let mut s = sim("sign_plugins");
+    let at = |[x, y, z]: P| pl::BlockPos { dimension: pl::Dimension::Overworld, x, y, z };
+    let pos = at(SIGN);
+    assert_eq!(s.sign_lines(pos, false), None);
+    assert!(s.set_sign_lines(pos, &["a".into()], false).unwrap_err().contains("no sign"));
+    s.set_block_flags(SIGN, registry().state("oak_sign", |_| None).unwrap(), fl::ALL);
+    assert_eq!(s.sign_lines(pos, false).unwrap(), ["", "", "", ""]);
+    s.merge_block_data(pos, "{front_text:{color:\"red\",has_glowing_text:1b,messages:[{text:\"Old\",color:\"gold\"},\"\",\"\",\"\"]},is_waxed:1b}").unwrap();
+    assert_eq!(s.sign_lines(pos, false).unwrap()[0], "\u{a7}6Old");
+    s.set_sign_lines(pos, &["\u{a7}1[Buy]".into(), "16\nbread".into()], false).unwrap();
+    s.set_sign_lines(pos, &four("1", "2", "3", "4"), true).unwrap();
+    assert_eq!(s.sign_lines(pos, false).unwrap(), ["\u{a7}1[Buy]", "16 bread", "", ""]);
+    assert_eq!(s.sign_lines(pos, true).unwrap(), ["1", "2", "3", "4"]);
+    let saved = be(&s, SIGN);
+    let front = saved.compound("front_text").unwrap();
+    assert_eq!((front.str("color"), front.int("has_glowing_text"), saved.int("is_waxed")), (Some("red"), Some(1), Some(1)));
+    assert!(s.set_sign_lines(pos, &["".into(), "".into(), "".into(), "".into(), "".into()], false).unwrap_err().contains("four lines, not 5"));
+}
+
 #[test]
 fn clicking_a_sign_edits_the_side_faced() {
     let (mut s, id, mut rx) = sign_and_player("sign_click");

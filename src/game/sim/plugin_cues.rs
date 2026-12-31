@@ -31,10 +31,10 @@ impl Sim {
     /// The same for the animations that players' bodies play.
     pub(super) fn moves_give_off(&mut self) {
         let Some(content) = crate::plugin::content::get() else { return };
-        let level = self.dim();
+        let place = self.place();
         let mut all = Vec::new();
         for (&id, playing) in &mut self.plugins.playing {
-            let (Some(p), Some(m)) = (self.players.get(&id), content.moves().get(playing.play)) else { continue };
+            let (Some(p), Some(m)) = (self.players.get_near(&id), content.moves().get(playing.play)) else { continue };
             let pos = p.snap.pos;
             let given = m.given_off(playing.told, [pos.x, pos.y, pos.z], pos.yaw, p.attr(crate::game::attribute::SCALE), || fastrand::i64(..));
             playing.told += 1;
@@ -46,6 +46,8 @@ impl Sim {
             self.enter_player(id);
             self.tell_given(given, |p| p.snap.id == id || p.sees.binary_search(&id).is_ok());
         }
-        self.enter(level);
+        if self.place() != place {
+            self.go_back(place);
+        }
     }
 }

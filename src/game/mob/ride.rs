@@ -117,6 +117,7 @@ pub fn is_animal(who: u16) -> bool {
 
 /// `Entity.positionRider`: a passenger's position from its vehicle's seat and its own
 /// vehicle attachment point.
+#[cfg(test)]
 pub fn riding_position(vehicle: &Mob, index: usize, passenger_point: [f64; 3]) -> [f64; 3] {
     riding_position_of(vehicle, index, passenger_point, super::types_gen::id::PLAYER)
 }

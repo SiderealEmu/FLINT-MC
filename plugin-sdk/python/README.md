@@ -45,6 +45,7 @@ This is what `plugin.py` can look like:
 from flint_plugin import ConfirmForm, CustomItem, ItemTraits, Player, command, content, file, on, server, sleep, storage
 
 content(items=[CustomItem("ruby", "Ruby", file("ruby.png"), traits=ItemTraits(rarity="rare"))])
+visits = storage.table("visits", 0)  # What is in a table is still there after a restart.
 
 
 @command
@@ -58,9 +59,8 @@ async def ruby(player: Player):
 
 @on.join
 def welcome(player):
-    visits = storage.get(player.uuid, 0) + 1
-    storage[player.uuid] = visits
-    player.send_message(f"§eWelcome, {player.name}! Visit number {visits}.")
+    visits[player] += 1
+    player.send_message(f"§eWelcome, {player.name}! Visit number {visits[player]}.")
 
 
 @on.block_break
@@ -92,20 +92,25 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 | `Option<String>`: `None` | `None`, or left out |
 | `Vec<u8>`, `include_bytes!("ruby.png")` | `bytes`, `file("ruby.png")`, a text, or a dict or list, which becomes JSON |
 | a list of pairs, `&[("a", 1)]` | a dict, `{"a": 1}`, or a list of pairs |
-| `Result<T, String>` | the `T`; what cannot be done raises a `ServerError` that says why |
+| `Result<T, Error>` | the `T`; what cannot be done raises a `ServerError` that says why, with a [`kind`](../guide/events.md#when-a-call-fails): `error.kind == "not-loaded"`. For somebody who has left, calls that answer nothing else answer `False` and raise nothing |
 
 - Where a player or an entity is asked for, give the object or its `id`.
 - What is spawned is given back as an `EntityId`, a number, and so is the `killer` or the `attacker` of an event. Those can be asked what a
   mob or a player is asked: `boss = server.spawn_entity("zombie", at)`, `boss.add_effect("strength", "5m")`, `killer.give_item("diamond")`.
-  What they are like the server knows: `server.get_entity(boss).health`.
+  What they are like is asked for each time, `boss.health`, `killer.name`, `boss.location`, and is `None` once they are gone.
+- A player is one object as long as your plugin runs, and a mob as long as you keep it: `player == last`, `player in playing` and
+  `wins[player]` say what you expect, also of a player who left and came back, and `killer == player` compares the id with them. What
+  you write on them, `player.streak = 3`, is there the next time, until the server stops (`storage` keeps things for longer).
+- What they are like is so now: whom you keep for later, or have when an `await` is over, is asked for again as soon as you look at
+  `player.health`. `copy(player)` does so as well: note what you want to compare with, `before = player.location`. Who is gone stays as they were last.
 - What the server does with a player or an entity, they can be asked themselves: `player.send_message("Hi")` is
   `server.send_message(player, "Hi")`, and `mob.set_health(5)` is `server.set_health(mob, 5)`. Whom it is about need not be
   said again: `mob.remove()` is `server.remove_entity(mob)`, `player.run_command("spawn")` is
   `server.run_command_as(player, "spawn")`. `player.play_sound("block.bell.use")` and
-  `player.spawn_particle("heart", count=5)` are for them alone, where they stand; those of a mob for everybody near. What stands
-  without brackets, such as `player.health`, is what the server said when it gave you the player, and stays as it was.
+  `player.spawn_particle("heart", count=5)` are for them alone, where they stand or at a place that comes second; those of a mob for everybody near. What stands
+  without brackets, such as `player.health`, is what they are like.
 - Where an item stack is asked for, `"minecraft:diamond"` is one diamond.
-- Where a place is asked for, any place will do: `server.get_block(player.location)`, `server.get_block((1, 64, 3))` or
+- Where a place is asked for, any place will do: `server.block(player.location)`, `server.block((1, 64, 3))` or
   `(1, 64, 3, "nether")`, and whoever is there: `server.spawn_entity("minecraft:pig", player)`. Without a dimension it is the overworld, and in the classes the dimension comes last:
   `BlockPos(1, 64, 3, "nether")`. The id of a dimension will do too, `(1, 64, 3, "mypack:moon")`, and
   `dimension_id(player.location.dimension)` is the one to write down or to compare.
@@ -115,11 +120,13 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - Write the names of calls out, as in `server.add_ban(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `getattr(server, name)` it asks
   for all.
-- Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`.
+- Where ticks are asked for, a time will do: `Effect("speed", duration="10s")`, or `"infinite"` for an effect.
 - One thing alone will do for a list of one, and just its name for what needs no more than that: `lore="Very old"`,
   `needs="bank"`, `enchantments=["power", "flame"]`.
 - What a plugin adds can stand under its name: `content(items={"ruby": {"texture": file("ruby.png")}})`. A `name` in it is
-  what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`.
+  what players see then, as it is beside an `id`: `{"id": "ruby", "name": "Big Ruby", "texture": file("ruby.png")}`. The
+  plugin calls it by that name wherever it asks for something, `player.give_item("ruby", 3)`, and is told its whole id:
+  `item.id == "gems:ruby"`.
 - In a dict, what an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{"name": "bun", "shapeless": ["wheat", "egg"], "output": "bun"}`. So can the traits of an item (`"lore": "Still warm"`,
   `"rarity": "rare"`), and a recipe can look as in the game's files (`"pattern"`, `"key"`, `"ingredients"`, `"type": "smelting"`, `"result"`).
@@ -128,16 +135,28 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - What has a name or a number and one thing more can be a dict: `enchantments={"sharpness": 5}`,
   `open_menu(player, title="Shop", rows=1, items={0: "diamond", 8: "bread"})`,
   `server.set_inventory(player, {0: "iron_sword", 39: "iron_helmet"})`.
-- A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`.
+- A button of a form can have its picture beside it: `buttons=["Bread", {"text": "Sword", "picture": "iron_sword"}]`,
+  and with `player.ask` what it does: `{"text": "Home", "on_click": go_home}` calls `go_home(player)`.
+- With no more than a title a question and a menu are shorter still: `await player.ask("Sure?")`,
+  `await player.ask("Where to?", ["Home", "Spawn"])`, `player.open_menu("Shop", ["bread", "apple"], sell)`.
+- Words can be as the game's `/tellraw` has them, wherever players read them: `player.send_message({"text": "Hi ", "color": "gold", "extra": ["there"]})`,
+  the name of an item, a title, what a command answers. In a message a click can do something, too:
+  `{"text": "[yes]", "color": "green", "click": "/yes", "hover": "Off we go"}`, or with the game's own `click_event`. A list of plain texts is so many lines.
+- A colour is a name of the chat's or a dye's, `"#ff8800"` or `0xFF8800`: `player.fade_screen("black", 10, 20, 10)`,
+  `{"id": "leather_boots", "color": "red"}`.
+  In a text `§#ff8800` stands before what has it, and `gradient("Welcome", "#ff0000", "#ffff00")` goes from one to the other.
+- `player.target_block(20)` and `player.target_entity(20)` are what they look at, or `None`.
 - What a block drops, or a chest holds, can be just named: `drops="ruby"`,
   `drops=["ruby", BlockDrop("stick", chance=0.5)]`.
 - What is as usual can be left out at the end of a call: `server.send_title(player, "Go!")`,
   `server.play_sound("minecraft:block.bell.use", player)`. `server.pyi` says what it is then.
 - A record can also be written as a dict: `{"id": "minecraft:bread", "count": 3}`, and where it comes last, by its parts:
-  `player.show_toast(title="Hi", icon="bread")`, `player.add_effect("speed", "10s", 1)`, `player.give_item("bread", 3)`.
+  `player.show_toast(title="Hi", icon="bread")`, `player.add_effect("speed", "10s", 1)`, `player.give_item("bread", 3)`,
+  `player.give_item(stack, name="Mine")`.
 - A name the API does not have, or a value it cannot take, is an error in the log that says what is wrong, what the
   call takes and in which line of your file. Nothing else stops because of it. `flint-plugin build` names calls of
-  `server` that there are not beforehand.
+  `server` that there are not beforehand, names that nobody made, and calls without their brackets
+  (`for player in server.online_players`).
 
 ## Events
 
@@ -148,6 +167,7 @@ Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Pyt
 - `False`: it does not, where the event can be cancelled;
 - for those that take more, what they take: `return ChatOutcome.Rewrite(message.upper())`, `return LoginOutcome.Deny("Closed today")`.
   The value alone will do where it can mean only that: `return amount / 2` for `on.damage`, `return message.strip()` for `on.chat`.
+  A text for `on.chat` that names the player is the whole line: `return f"[VIP] {player}: {message}"`.
 
 `@on.enable` is for what is to happen when the server starts (or the plugin is loaded again), `@on.disable` for when it
 stops. If `on.enable` raises something, the plugin does not run. If another function does, the error is logged and the
@@ -199,18 +219,19 @@ and complete it, and a line that does not fit never gets to the function:
 | Parameter | Typed |
 | --- | --- |
 | `int`, `Annotated[int, range(1, 65)]`, `float`, `bool` | a number, `true` or `false` |
+| `Duration` | a length of time: `30s`, `10m`, `1h30m`, `7d`. The function gets it in ticks: `time.time() + long / 20` is when it is over |
 | `Player`, `list[Player]` | somebody who is here; `@a`, `@a[distance=..5]` |
 | `Entity`, `list[Entity]` | `@n[type=cow]`, `@e[type=cow]` |
 | `Location`, `BlockPos` | `10 64 -3.5`, `~ ~1 ~` |
 | `ItemStack`, `Dimension` | `diamond`, `gems:ruby`; `the_nether` |
 | `Literal["on", "off"]` | one of these words |
 | `Annotated[str, "homes"]` | a word, completed from the list that `server.set_command_names("homes", [...])` keeps |
-| `str` | a word, or `"several words"` |
+| `str` | a word, or `"several words"`; at the end the rest of the line |
 | `*words: str` | any number of words |
-| `*, reason: str` | the rest of the line as one text |
+| `*, reason: str` | the rest of the line, given by its name |
 
 A parameter with a default may be left out. `raise Refuse("Not now")` tells them why not, in red, and the command has failed;
-a function that returns `False` shows how it is used, and a text it returns is the answer. A command with several ways to write it says them itself, and what was
+a function that returns `False` shows how it is used, and a text it returns is the answer (a list of texts: its lines). A command with several ways to write it says them itself, and what was
 not typed is `None` or the default:
 
 ```python
@@ -233,7 +254,7 @@ def set_arena(player: Player, name: str):
     arenas[name] = player.location
 ```
 
-What comes first is the call. `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
+What comes first is the call, unless it is said to be something typed (`def restart(seconds: int = 10)`). `call.reply(...)` answers whoever ran it, also after an `await`; `call.player` is the player,
 or `None` for the console and command blocks; `call.args` has the words as they were typed. A function that takes a
 `player` first (`def go(player)`, or anything that is said to be a `Player`) is given the player who runs it, and the console is told that only players can. Other completions for a `str` (Java only):
 
@@ -246,7 +267,41 @@ def homes(call):
     return [row["name"] for row in db.all("SELECT name FROM homes WHERE owner = ?", call.player.uuid)]
 ```
 
-The other options are `description`, `usage` and `permission`; `@command("name")` where the function is called something else.
+Such a function may take the `call`, the `player` or what is `typed` so far, and `@home.complete("name")` is for one of several parameters.
+
+`@command(cooldown="1d")` is how long each player waits until they can use it again: they are told how long that still is. It outlasts a
+restart, and does not begin when the function returns `False`, does `raise Refuse("No room")` or fails.
+The other options are `description`, `usage` and `permission` (with `default="op"` for who has it from the start); `@command("name")` where the function is called something else.
+
+## People and floating texts
+
+A shopkeeper and a sign in the air need no more than to be said. They are there as long as the plugin runs:
+
+```python
+from flint_plugin import hologram, npc
+
+best = ["Steve 12", "Alex 9"]
+
+@npc(at=(10, 64, 3), name="§6Otto", skin="Notch", watches=8, holds="diamond_sword")
+def keeper(player, npc):  # somebody clicked them
+    npc.swing_arm()
+    player.send_message("Welcome!")
+
+hologram(at=(0, 66, 0), text=["§6Welcome", "to my server"])
+
+@hologram(at=(5, 66, 0), every="10s")  # asked again and again
+def best_players():
+    return ["§eBest players", *best]
+```
+
+- Whole numbers for `x` and `z` are the middle of that block. `Location(10.5, 64, 3.5, 90)` says as well where a person looks, and
+  `(10, 64, 3, "nether")` is in the Nether.
+- A person can have all that [`Npc`](../guide/mobs.md#people-who-are-no-players) has, `equipment={"head": "golden_helmet"}`, and functions
+  for `on_hit=` and `on_spawn=`. A text can have all that is said of a `text_display`: `scale=2`, `see_through=True`, `background=0`.
+- The world does not keep them. If somebody does away with one, or its chunk goes and comes back, the plugin puts it there
+  again within a few seconds. So none stands there twice, and none is left behind when the plugin is gone.
+- For those whose places are found out only while the plugin runs, there are `server.spawn_npc` and
+  `server.spawn_entity("text_display", at, text="Hi", billboard="center")`.
 
 ## Waiting
 
@@ -256,7 +311,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | --- | --- |
 | `await sleep(20)`, `await sleep("10m")` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)`, `await player.ask(title="Where to?", buttons=["Home", "Spawn"])` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds (`{"title": "Report", "fields": [{"type": "text", "label": "Who?"}, {"type": "dropdown", "label": "Why?", "options": ["Cheating", "Spam"]}]}`; `toggle`, `slider` and `label` are the others); `None` when they closed it or left |
-| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
+| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed. `shop.set_item(4, "bread")` puts something else there, `shop.set_item(4, stack, lore="Sold", on_click=buy)` with more that is said of it, `shop.set_title("Page 2")` and `shop.close()` do what they say. One item's: `items={4: {"id": "bread", "on_click": sell}}`. `on_click=sell` beside the menu's `title` hears all others, with `def sell(player, slot, item)`, and `on_close` the end |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
 | `await when_loaded(start, end)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also as the plugin starts. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
@@ -267,6 +322,7 @@ After a wait the world has moved on: a player may have left. `server.get_player(
 It finds them by their `uuid` and by their name as well.
 
 `after(20, f)` runs something later, `every("10m", f)` again and again, and `.cancel()` on what they return ends it.
+A time can be named as well: `@every(minutes=10)`, `await sleep(seconds=2)`.
 `@after(20)` or `@every(20)` before a function does the same, from the start of the plugin on where it stands by itself.
 
 This is Python's own `asyncio`, turned by the server's ticks: `asyncio.create_task`, `gather`, `timeout`, `Queue`, `Event` and
@@ -430,10 +486,34 @@ def welcome(player):
 
 ## Keeping things
 
-`storage` is a dict that is still there after a restart, for whatever JSON can say: `storage["round"] = 3`,
-`storage.get(player.uuid, 0)`. Places and items can be kept as well: after `storage["spawn"] = player.location`,
-`server.teleport(player, storage["spawn"])` works. A list or a dict that you change has to be put back to be kept. For more,
-there is the [database](../guide/data.md#a-database):
+A table keeps itself: what you change in it is still there after a restart, and nothing has to be loaded or saved.
+
+```python
+coins = storage.table("coins", 0)
+homes = storage.table("homes", {})
+
+@command
+def sethome(player, name: str = "home"):
+    homes[player][name] = player.location
+    coins[player] -= 5
+
+@command
+def home(player, name: str = "home"):
+    if name not in homes[player]:
+        return f"You have {', '.join(homes[player]) or 'no homes'}"
+    player.teleport(homes[player][name])
+```
+
+It is a dict (`del homes[player]`, `player in homes`, `for uuid, all in homes.items()`), whose rows go by a player's uuid or by any name.
+What stands behind the table's own name is what a row is that is not there yet: `0`, `{"coins": 0, "friends": []}`, or what makes one, such as
+`list`; without it that is a `KeyError`. A row can be read as `homes[player].cave`, too. What you can put in: numbers,
+texts, lists, dicts, dataclasses, places and items. A list or a dict that you still have is the one in the table, as with any dict:
+after `homes[player] = mine`, `mine["cave"] = player.location` is kept as well.
+
+For single things `storage` is a dict itself: `storage["round"] = 3`, `storage.get("round", 0)`, `storage["spawn"] = player.location`, and `storage.round` is `storage["round"]`. A list or a dict
+from there keeps itself like the row of a table: `storage.setdefault("wins", {})`, and then `storage["wins"][player] = 1`. That can
+stand at the top of the file as well, `wins = storage.setdefault("wins", {})`: a plugin's file is read as it is built, where nobody knows yet
+what was kept, and `wins` is that once the plugin is enabled. All of it together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 
 ```python
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")
@@ -442,10 +522,16 @@ for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
 found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # found["x"] or found.x; or None
 ```
 
+What makes the tables can stand at the top of the file: `db.batch` and `db.run` there are done each time the plugin starts, before all else.
+
 The values can be one tuple or list as well (`(player.uuid, "home")`), or have names: `WHERE owner = :owner`, `{"owner": player.uuid}`.
 
-On an item stands what its `components` say: `ItemStack("tripwire_hook", name="Key", components={"custom_data": {"door": 3}})`,
-and `item_data(item).get("door")` reads it ([what else an item has](../guide/items.md#what-else-an-item-has)).
+What the game counts itself needs no keeping: `player.statistic("deaths")`, `player.statistic("mined")` for all blocks, and
+`server.top_statistic(10, "play_time")` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
+
+What you keep on an item is its `custom_data`: `ItemStack("tripwire_hook", name="Key", custom_data={"door": 3})`, and
+`item_data(item).get("door")` reads it. So stand `color`, `unbreakable`, `potion` and more beside its name, and all others in
+`components` ([what else an item has](../guide/items.md#what-else-an-item-has)).
 An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawn_entity("zombie", at, {"name": "§cBoss",
 "health": 200, "equipment": {"hand": "iron_sword"}})`. `snbt(server.entity_data(mob))["Health"]` reads what the game keeps of a mob, or of a chest with `server.block_data(pos)`.
 
@@ -456,6 +542,34 @@ The plugin's folder on the server is the current one: `open("settings.json")` re
 `content(...)` takes lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`, `loot`,
 `sounds`, `mobs`, `land`, `world_files` and so on. It can be called several times. `tags` is there for ease:
 `content(tags={"block": {"minecraft:logs": ["my-plugin:log"]}})`.
+
+All that is to be said of a thing can stand beside its name, and need not be in the part of it where the server looks for it:
+
+```python
+from flint_plugin import *
+
+ruby = file("ruby.png")
+content(
+    items={
+        "ruby": ruby,
+        "ruby_sword": {"texture": ruby, "attack_damage": 8, "durability": 900, "lore": "Very sharp"},
+        "ruby_pickaxe": {"texture": ruby, "tool": "pickaxe", "tier": "diamond", "durability": 1800},
+        "ruby_helmet": {"texture": ruby, "armor": 3},
+        "pie": {"texture": ruby, "nutrition": 8, "eat_ticks": "1s"},
+    },
+    blocks={"crate": {"textures": {"top": file("top.png"), "side": file("side.png")}, "hardness": 2, "inventory": 27, "drops": {"item": "ruby", "count": (1, 3)}}},
+    mobs={"knight": {"made_like": "zombie", "health": 100, "damage": 12, "equipment": {"hand": "iron_sword"}}},
+    loot={"chests/simple_dungeon": [{"item": "ruby", "chance": 0.1, "count": (1, 2)}]},
+    recipes={"ruby_sword": {"shape": ["R", "R", "S"], "ingredients": {"R": "ruby", "S": "stick"}, "output": "ruby_sword"}},
+)
+```
+
+Whatever of it cannot be meant is told all at once when the plugin is built, with what is meant most likely.
+
+What an item, a block or a mob does itself can stand with it: `"on_use": use_wand` is `@on.interact(item="wand")` before that
+function. An item has `on_use`, `on_hit`, `on_eat`, `on_drink`, `on_drop`, `on_pickup`, `on_release` and `on_break`; a block
+`on_use`, `on_hit`, `on_break` and `on_place`; a mob `on_use`, `on_spawn` (also when the plugin spawns it), `on_damage` and
+`on_death`; and all of them every other event that names one.
 
 **Your files run once, when the plugin is built**, and what they made is kept in the `.wasm`: big tables and pictures cost the
 server no time at the start. The server is not there yet then: ask it things from `on.enable` on. `file("name")` reads one
@@ -474,7 +588,7 @@ into the same `venv`, and what you import goes into the plugin.
 
 ## What it costs
 
-Python is a good deal slower than Rust. On the machine this was written on, a call such as `server.get_block` takes about
+Python is a good deal slower than Rust. On the machine this was written on, a call such as `server.block` takes about
 6 microseconds and a loop of a million steps some 65 milliseconds. That is plenty for commands, menus, shops, claims and
 most games. For work on every block of a chunk, use the calls that do many at once (`Area`, `server.fill_blocks`,
 `server.read_chunk`), jobs, or Rust.

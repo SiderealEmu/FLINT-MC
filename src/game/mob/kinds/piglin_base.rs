@@ -71,11 +71,6 @@ pub fn is_converting(m: &Mob, cx: &Cx) -> bool {
     own::turns(m) && !immune_to_zombification(m) && !m.no_ai && cx.env(Attr::PIGLINS_ZOMBIFY, m.pos).as_bool()
 }
 
-/// `isConverting` as of the mob's last AI tick (for code that has no `Cx`).
-pub fn converting(m: &Mob) -> bool {
-    base_of(m).converting
-}
-
 /// The first half of `customServerAiStep`: note whether it is converting, and shake.
 pub fn before_brain(m: &mut Mob, cx: &Cx) {
     let converting = is_converting(m, cx);

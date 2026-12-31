@@ -110,6 +110,11 @@ for t in ('spruce', 'jungle', 'dark_oak', 'pale_oak'):
     scene(f'{t}_four', f'5 0 5 10 0 10 grass_block\n8 1 8 9 1 9 {t}_sapling[stage=1]', size=16, high=38, picks=60)
 scene('mangrove_tree', '5 0 5 10 0 10 mud\n8 1 8 mangrove_propagule[stage=1]', size=16, high=28, picks=60)
 scene('oak_flowers', '5 0 5 10 0 10 grass_block\n8 1 8 oak_sapling[stage=1]\n6 1 8 dandelion', size=16, high=20, picks=60)
+# No room for a tree: who stands beside the sapling notices that it was tried (a lamp that an observer switches).
+SEEN = '\n4 1 3 observer[facing=west]\n5 1 3 waxed_copper_bulb'
+for t in ('oak_sapling', 'mangrove_propagule', 'mangrove_propagule[waterlogged=true]'):
+    scene(f'stuck_{t.split("[")[0]}' + ('_wet' if '[' in t else ''), f'1 0 1 6 0 6 dirt\n3 1 3 {t}\n0 3 0 7 3 7 glass' + SEEN, picks=8)
+scene('stuck_four', '1 0 1 6 0 6 dirt\n2 1 2 3 1 3 dark_oak_sapling[stage=1]\n0 3 0 7 3 7 glass' + SEEN, picks=8)
 # Under rain and snow. (Scenes that begin with `rain` have it; a biome goes where "biome:" is said.)
 SNOWY = '0 -4 0 7 11 7 biome:snowy_plains\n'
 scene('rain_snow', SNOWY + '1 0 1 6 0 6 stone\n1 1 1 snow[layers=3]\n2 1 2 oak_slab\n3 1 3 torch\n4 1 4 short_grass\n5 1 5 oak_leaves\n6 1 6 glass\n6 2 6 glass\n2 0 5 ice\n5 0 2 packed_ice', picks=20, ticks=200)
@@ -135,6 +140,10 @@ for name, what in {
     'dandelion': '1 0 1 6 0 6 grass_block\n3 1 3 golden_dandelion', 'cactus_flower': '3 0 3 sand\n3 1 3 cactus', 'mangrove': '3 3 3 stone\n3 2 3 mangrove_leaves', 'propagule': '3 2 3 mangrove_leaves\n3 1 3 mangrove_propagule[hanging=true]', 'kelp': '3 0 3 sand\n0 1 0 7 6 7 glass\n1 1 1 6 6 6 water\n3 1 3 kelp',
 }.items():
     scene(f'bone_{name}', what + '\n2 1 3 dispenser[facing=east]{Items:[{Slot:0b,id:bone_meal,count:1}]}', picks=0, ticks=6, setting='1 1 3 redstone_block', high=12)
+scene('bone_stuck_azalea', '1 0 1 6 0 6 dirt\n3 1 3 azalea\n0 3 0 7 3 7 glass' + SEEN + '\n2 1 3 dispenser[facing=east]{Items:[{Slot:0b,id:bone_meal,count:1}]}', picks=0, ticks=20, setting='1 1 3 redstone_block')
+for name, roof in {'red': '', 'brown': '', 'red_low': '\n5 4 5 11 4 11 glass', 'brown_low': '\n5 4 5 11 4 11 glass'}.items():
+    scene(f'bone_{name}_mushroom', f'2 0 2 13 0 13 mycelium\n8 1 8 {name.removesuffix("_low")}_mushroom\n9 1 8 observer[facing=west]\n10 1 8 waxed_copper_bulb{roof}'
+          '\n7 1 8 dispenser[facing=east]{Items:[{Slot:0b,id:bone_meal,count:1}]}', picks=0, ticks=20, setting='6 1 8 redstone_block', size=16, high=16)
 SCENES['bone_hanging_moss'][5][-1][0][1::3] = [2, 2]
 SCENES['bone_cave_vines'][5][-1][0][1::3] = [2, 2]
 SCENES['bone_mangrove'][5][-1][0][1::3] = [2, 2]

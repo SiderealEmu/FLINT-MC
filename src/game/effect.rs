@@ -37,6 +37,7 @@ pub const TRIAL_OMEN: u8 = 33;
 pub const RAID_OMEN: u8 = 34;
 pub const NAUSEA: u8 = 8;
 pub const BLINDNESS: u8 = 14;
+#[cfg(test)]
 pub const NIGHT_VISION: u8 = 15;
 pub const DOLPHINS_GRACE: u8 = 29;
 pub const HERO_OF_THE_VILLAGE: u8 = 31;

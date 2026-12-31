@@ -152,7 +152,7 @@ one of the two is enough: it comes with your items on any block, and on your blo
 | `on_projectile_hit` | an arrow, trident, snowball or other projectile hit a block or an entity (`ProjectileHit`) | it flies on through the entity as if nobody were there; a block does nothing (a target gives no signal, a pot does not break), but still stops it, and a potion, an egg, a pearl or a wind charge breaks without doing anything |
 | `on_portal` | a player, mob or item is about to go through a portal (`to` is where it leads) | yes (it stays) |
 | `on_portal_open` | a portal is about to be made: somebody lit its frame, or needs one at the other end (`blocks` are all that change for it) | yes |
-| `on_sign_change` | a player finished writing on a sign | yes, or other lines (`SignOutcome::Rewrite`) |
+| `on_sign_change` | a player finished writing on a [sign](blocks.md#signs-of-the-game) | yes, or other lines, in colours (`SignOutcome::Rewrite`) |
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_push` | a blast, a wind charge or a mace's smash is about to push somebody or something, hurt or not | yes (it stays where it is) |
@@ -184,7 +184,8 @@ one of the two is enough: it comes with your items on any block, and on your blo
 | `on_offer_taken` | a player took an offer of the trade screen the plugin opened (see [trade screens](screens.md#trade-screens)) | |
 | `on_place_found` | the nearest structure, biome or point of interest a plugin looked for (see [records, borders and finding places](players.md#records-borders-and-finding-places)) | |
 
-Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
+Where the last column is empty the event only tells you something, and its function returns nothing. The others ask:
+return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
 plugins handle the same event, the first `Cancel` wins. Whom of them it asks first is told in
 [plugins that go together](../README.md#plugins-that-go-together).
 
@@ -280,21 +281,24 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   ```
 
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
-  `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
+  `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`, `get_hunger`
+  (hunger, saturation and how tired they are),
   `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`,
   `set_frozen_ticks`, `breath`, `set_breath`, `absorption` (golden hearts), `set_absorption`,
   `rest_after_hurt`, `set_rest_after_hurt`, `attack_strength` ([fights](players.md#fights); all of them for mobs too), `ping`, `language` (see [Several languages](texts.md#several-languages)).
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
-  at, `Player::client` what they play with, `Player::idle` for how long they have done nothing.
+  at (in JavaScript and Python `player.targetBlock(20)`, `player.target_entity(20)`), `Player::client` what they play with, `Player::idle` for how long they have done nothing.
+  A `Player` says how they were when it was made (`get_player` how they are now; in JavaScript and Python it tells that itself). Two of
+  the same player are equal, however they were, so a `HashSet<Player>` finds them again; an `Entity` is the same.
 - **One player at a time:** `set_flight` and `get_flight`, `boost_glide`, `hold_still`, `hide_player`, `show_player`,
-  `can_see` and `set_unnoticed_by`, `set_player_time` and `set_player_weather`, `set_list_name`,
+  `keep_out_of_view`, `can_see` and `set_unnoticed_by`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,
-  `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
+  `open_inventory`, `open_workstation`, `open_disposal`, `has_played_before`, and `known_players` and
   `get_away_player` for those who are not here: see [Looking after players](players.md#looking-after-players).
 - **Who may come in, and the server's settings:** `bans`, `add_ban`, `lift_ban`, `allow_list`,
   `set_allowed`, `operators`, `set_operator`, `player_address`, `server_setting` and
   `set_server_setting`: see [Running the server](server.md#running-the-server).
-- **What the game counts, and where things are:** `statistic` and `set_statistic`,
+- **What the game counts, and where things are:** `statistic` and `set_statistic`, `statistic_of` and `top_statistic`,
   `advancements`, `get_advancement`, `grant_advancement` and `revoke_advancement`,
   `respawn_point`, `player_border` and `set_player_border`; `find_place`, `points_of_interest`, `set_biome`, `light`,
   `roll_loot`, `get_border` and `set_border`: see [Records, borders and finding places](players.md#records-borders-and-finding-places).
@@ -384,14 +388,15 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   water a Java player still swims, slowly. (The gems example's `/gems steer`.)
 - **Effects:** `add_effect`, `remove_effect`, `clear_effects`, `effects`, for players and
   mobs (`Effect::new("minecraft:speed", seconds, amplifier)`).
-- **Blocks:** `get_block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
+- **Blocks:** `block` (air where the land is still to be made; `is_loaded` tells), `set_block`,
   `set_block_property`, `break_block` (with or without drops),
-  `block_data` and `merge_block_data` (signs, spawners and other block entities),
-  `container` and `set_container_slot` (chests, barrels, hoppers, furnaces, jukeboxes,
+  `sign_lines` and `set_sign_lines` ([signs](blocks.md#signs-of-the-game)), `block_data` and `merge_block_data` (spawners and other block entities),
+  `container`, `set_container_slot` and `set_container` (chests, barrels, hoppers, furnaces, jukeboxes,
   campfires, bookshelves, shelves, pots and lecterns, and blocks of your own that hold
   items),
   `insert_item` and `extract_item` (as a hopper does; see [machines](machines.md#machines)),
-  `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
+  `highest_block`, `biome`, `is_loaded`, `is_in_play` (somebody is near, and the mobs there are in the world: where
+  it is only loaded, an entity you spawn is put away at once), `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `hold_chunks` and `release_chunks` (keep them loaded; see
   [worlds](land.md#chunks-that-stay-loaded)), `renew_land` and `structures_at` (land
   [as it was the first time](land.md#land-as-it-was-the-first-time)), `hear_changes` (which changes of blocks to be asked
@@ -428,8 +433,9 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule` (`keepInventory` and the other names from before
-  1.21.11 do as well), `spawn_location` and `set_spawn_location`,
-  `explode`, `strike_lightning`, `make_vibration` (a noise that only sculk and wardens hear), `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
+  1.21.11 do as well), `get_difficulty` and `set_difficulty`, each for the whole server or
+  [for one dimension](land.md#a-world-with-rules-of-its-own), `spawn_location` and `set_spawn_location`,
+  `explode` (`by` whom: they get the credit for whom it kills), `strike_lightning`, `make_vibration` (a noise that only sculk and wardens hear), `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
   [your own](sounds.md#particles-of-your-own)), `set_block_effects` ([blocks that smoke, spark and
   hum](sounds.md#blocks-that-smoke-spark-and-hum)).
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
@@ -474,6 +480,31 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   whoever knows it: see [words that stand for something](texts.md#words-that-stand-for-something).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+## When a call fails
+
+What can fail returns a `Result`, and its `Error` says why. `?` hands it on: a command then tells it in red to whoever typed it.
+Its `message` is for people. Its `kind` is for the plugin:
+
+| `ErrorKind` | What it means |
+| --- | --- |
+| `Gone` | the player has left, the entity died, the world was removed. Mostly nothing to worry about |
+| `NotLoaded` | the place is in land that is not loaded: [`hold_chunks`](land.md#chunks-that-stay-loaded) first |
+| `NotAllowed` | the server's owner does not let this plugin do it ([permissions](../README.md#what-a-plugin-may-do)) |
+| `Other` | everything else: a name there is none of, a number out of its range |
+
+<!-- code: let pos: BlockPos -->
+```rust
+match server::set_block(pos, "stone") {
+    Err(e) if e.is_not_loaded() => player.send_message("Nobody is near enough to that place."),
+    done => done?,
+}
+```
+
+The methods of a `Player` or an `Entity` that return nothing, such as `player.send_message`, do nothing for somebody who has
+just left. `player.teleport` and `entity.damage` say `false` or `None` then. In the other languages it is the same, each in its
+own way: JavaScript, Python, Java and C# throw an error with a `kind`, and only for somebody who is gone the call gives back
+`false` in its place. In Go every such call returns an `error`.
 
 ## Later, and waiting for an answer
 
@@ -688,15 +719,14 @@ fn on_sign_change(&mut self, _player: Player, _pos: BlockPos, _front: bool, line
 
 fn on_piston(&mut self, _pos: BlockPos, _direction: Direction, _extending: bool, blocks: Vec<BlockPos>) -> Outcome {
     // Nothing pushes or pulls an emerald block.
-    if blocks.iter().any(|&b| server::get_block(b) == "minecraft:emerald_block") {
+    if blocks.iter().any(|&b| server::block(b) == "minecraft:emerald_block") {
         return Outcome::Cancel;
     }
     Outcome::Allow
 }
 
-fn on_chunk_load(&mut self, chunk: ChunkPos, new: bool) -> Outcome {
+fn on_chunk_load(&mut self, chunk: ChunkPos, new: bool) {
     info!("chunk {} {} is in play{}", chunk.x, chunk.z, if new { " (just made)" } else { "" });
-    Outcome::Allow
 }
 ```
 
@@ -729,12 +759,11 @@ fn run_job(name: String, input: Vec<u8>) -> Result<Vec<u8>, String> {
     Ok(n.to_string().into_bytes())
 }
 
-fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) {
     match end {
         Ok(found) => info!("{name}: {}", String::from_utf8_lossy(&found)),
         Err(why) => warn!("job {job} failed: {why}"),
     }
-    Outcome::Allow
 }
 ```
 
@@ -761,3 +790,41 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   with it, at a reload too.
 - The example `survey` counts every block of the land around a player with them. Tested with
   scripted clients of both editions.
+
+## Players far apart, on several cores
+
+Players who are far from each other have nothing to do with each other for a while. Flint cuts a world into
+areas then, and several cores work on them at the same time. You need not do anything for that, and what your
+plugin does stays in order, as if there were one core.
+
+**Most calls have to do with one area or none and stop nobody:** nearly all that is about one player, one entity, one
+block or what is up to so far from a place, such as `get_player`, `give_item`, `set_block`, `entities_near`,
+`raycast`, `drop_item`, `play_sound`, `spawn_particle`. `entities` and `select` ask one area after the other: that
+takes longer the more entities there are in the world, but it does not put the areas together.
+
+**Some calls need the whole world in one piece.** All areas are put together for them and cut again in the next
+tick, which takes a busy server tens of milliseconds, whatever the call itself does. Now and then that is no
+matter: when somebody types a command, at the start, every few minutes. In every tick, or every second,
+it is what makes a server with your plugin slow, and Flint leaves the world in one piece for a while
+when it happens too often. So for what a plugin does all the time:
+
+| Needs the whole world | Do this instead |
+| --- | --- |
+| `run_command`, `run_quietly`, `run_command_as` | the call for it: `set_block`, `give_item`, `add_effect`, `teleport`, `play_sound`... These commands stop nobody: `execute if entity @e[...]` that only counts, `summon` of an item, an experience orb, TNT or a falling block, `advancement grant <name> only <id>` when it gives nothing |
+| `place_template`, `place_building` and the other calls that build, `set_biome`, `explode` with somebody behind it | `set_block`, `set_blocks` and `fill_blocks` (no more than a few hundred blocks wide) stop nobody; what is large, once and not again and again. `explode` with nobody behind it stops nobody |
+| `spawn_structure`, `lift_structure`, `land_structure`, and `move_structure` with 0 ticks | `move_structure` with 1 tick or more for one that moves |
+| `spawn_entity` of an item, an experience orb, TNT or a falling block outside the overworld, or with `UUID` or `Passengers` in its data | `drop_item` for items; all other entities stop nobody |
+| `teleport` of a player, or of anything over a long way | `set_velocity` or `walk_to` for what is to go somewhere near |
+| `damage` with an attacker who is far away | an attacker near by stops nobody, nor does `damage` without one |
+| `load_chunk`, `hold_chunks`, `release_chunks`, `follow_blocks` | once for a place, not each time you look at it |
+| `set_score` and the other calls for scores, teams and groups | only when the number is another one than before. A sidebar that each player has of their own (`set_sidebar`) stops nobody |
+| `show_menu`, `show_form`, `close_menu` | open a menu once, and change what is in it with `set_menu_item` and `set_menu_title` |
+| `set_name_tag`, `set_game_mode`, `set_flight`, `hide_player`, `show_player` | only when it changes |
+| `statistic_of`, `get_known_player`, `known_players`, `get_away_player`, `bans` and the like | ask once and keep the answer; `statistic` for somebody who is online |
+| `set_time_of_day`, `set_weather`, `set_game_rule`, `set_border` | once; for one player's eyes `set_player_time`, `set_player_weather` and `set_player_clock` |
+
+**Some things keep the world in one piece for as long as they last:** a [disguise](players.md#disguises) and
+a [scene](screens.md#scenes-the-camera-and-the-dark). Take them away when nobody needs them any more.
+
+An `on_block_change` that hears of every change makes the areas wait for each other too: say [which ones you
+need](#only-the-changes-you-need), with `afterwards()` where you only want to know.

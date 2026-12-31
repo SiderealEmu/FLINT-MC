@@ -55,7 +55,7 @@ impl Sim {
             };
             list.push(((dim, [b.pos.x, b.pos.y, b.pos.z]), state));
         }
-        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let new = list.iter().filter(|(at, state)| state.is_some() && !p.mirages.contains_key(at)).count();
         if p.mirages.len() + new > MOST {
             return Err(format!("one player can be shown {MOST} blocks at most"));
@@ -117,7 +117,7 @@ impl Sim {
             };
             list.push(((dim, ChunkPos { x, z }), sea));
         }
-        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let new = list.iter().filter(|(at, sea)| sea.is_some() && !p.seas.contains_key(at)).count();
         if p.seas.len() + new > MOST_SEAS {
             return Err(format!("one player can be shown another sea in {MOST_SEAS} chunks at most"));
@@ -155,7 +155,7 @@ impl Sim {
         if !chunks.is_empty() && !crate::data::leaves::can_storm() {
             return Err("leaves do not move here: no plugin's content has them do so (`leaves-in-wind`), or the game's pictures of them could not be had".into());
         }
-        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let now = chunks.iter().map(|c| (game_dim(c.dimension), ChunkPos { x: c.x, z: c.z })).collect();
         let was = std::mem::replace(&mut p.storm_leaves, now);
         let now = Self::storm_in(p, p.snap.dim);
@@ -347,7 +347,7 @@ impl Sim {
         if let Some(l) = lights.iter().find(|l| !(1..=15).contains(&l.level)) {
             return Err(format!("a light of {} is not between 1 and 15", l.level));
         }
-        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let Some(p) = self.players.get_mut(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
         let was = Self::lights_in(p, p.snap.dim);
         if lights.is_empty() {
             p.lights.remove(plugin);
@@ -386,7 +386,7 @@ impl Sim {
     /// Let only these players see an entity (None: everybody).
     pub(super) fn plug_set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         if self.players.contains_key(&id) {
-            return Err("that is a player: hide-player is for those".into());
+            return Err("that is a player: hide-player and keep-out-of-view are for those".into());
         }
         let by = match players {
             None => None,
@@ -401,7 +401,7 @@ impl Sim {
             }
         };
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         match (self.mobs.list.get_mut(&id), self.entities.get_mut(&id)) {
             (Some(m), _) => m.seen_by = by,
@@ -417,7 +417,7 @@ impl Sim {
             return Err("that is a player".into());
         }
         if !self.plug_find(id) {
-            return Err("no such entity".into());
+            return Err(pl::fails::NO_ENTITY.into());
         }
         match (self.mobs.list.get_mut(&id), self.entities.get_mut(&id)) {
             (Some(m), _) => m.unsaved = !saved,

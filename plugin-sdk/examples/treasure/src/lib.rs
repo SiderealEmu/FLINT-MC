@@ -80,10 +80,10 @@ impl Plugin for Treasure {
         let Some((pos, table)) = block.and_then(|pos| Some((pos, table(pos)?))) else { return Outcome::Allow };
         let name = own(pos, &player);
         let shown =
-            fill(&name, &table, pos, &player).and_then(|()| player.show_menu(&ItemMenu::new("Treasure", (SLOTS / 9) as u8).open(0..SLOTS).stash(&name)));
+            fill(&name, &table, pos, &player).and_then(|()| Ok(player.show_menu(&ItemMenu::new("Treasure", (SLOTS / 9) as u8).open(0..SLOTS).stash(&name))?));
         match shown {
             Ok(_) => {
-                server::play_sound("minecraft:block.chest.open", pos.center(), 0.5, 1.0, None);
+                _ = server::play_sound("minecraft:block.chest.open", pos.center(), 0.5, 1.0, None);
                 Outcome::Cancel
             }
             Err(why) => {

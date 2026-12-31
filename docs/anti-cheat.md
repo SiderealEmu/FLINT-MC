@@ -1,91 +1,68 @@
-# The built-in anti-cheat
+# Built-In Anti-Cheat
 
-Flint knows exactly how the game moves players, how far their arms reach and how long digging
-takes. The anti-cheat uses that: what no honest game does is undone. Someone who flies or runs
-too fast is put back where they were in order, a hit through a wall does not count, and a block
-that was dug too fast stays until its time has come.
+Flint validates player movement, combat reach, and block interactions directly against vanilla game physics. Impossible actions are silently corrected — flyers/speeders are set back, hits through walls don't register, and fast-broken blocks stay until their real dig time finishes.
 
-It is on by default, and nothing is installed on any client. **Java players** are corrected.
-**Bedrock players** are only watched for now: what would have been undone is written to the log
-and goes through, because no real phone or console has played with it yet. It follows one rule above all: **an honest player must never notice it.** So
+It is **enabled by default** with no client mods required:
+- **Java players:** enforced (`correct` mode).
+- **Bedrock players:** log-only (`watch` mode) by default until validated against a wider range of real phones and consoles.
 
-- everyone is held to the most the game could allow, not to what is likely;
-- whatever the server cannot know (what a slow line has not delivered yet, land the client may
-  still lack, a push that is on its way) counts for the player;
-- a single odd move does nothing. What goes too far is added up and wears off again, and only
-  about a whole block of it (three for Bedrock) has an effect;
-- nobody is kicked or banned, unless you ask for it.
+Flint's primary design rule is **zero false positives for legitimate players**:
+- Checks enforce the maximum legal envelope vanilla allows, not heuristic guesses.
+- Network jitter, unloaded chunks, and pending knockback/teleports are always credited in the player's favor.
+- Violations accumulate with decay so isolated packet hiccups do nothing (~1 block of excess error on Java, ~3 on Bedrock before correcting).
+- Nobody is kicked or banned unless you explicitly configure `kick_after`.
 
-That also means that small cheats can get through. It stops the ones that spoil the game for
-others; it does not catch every trick there is.
+*(Because it prioritizes never disrupting legitimate players, very subtle micro-cheats can still slip past. It stops disruptive hacks rather than acting as an aggressive tournament-grade anti-cheat.)*
 
-## Settings
+## Configuration
 
 ```toml
 [anticheat]
 enabled = true
-movement = "correct"      # "correct" (undo it), "watch" (only write it to the log) or "off"
+movement = "correct"      # "correct" (undo), "watch" (log only), or "off"
 combat = "correct"
 blocks = "correct"
-bedrock = "watch"         # the most that happens to Bedrock players: "watch", "correct" or "off"
-tolerance = 1.0           # higher: players get away with more before anything happens
-tell_operators = true     # a line in operators' chat for what was undone, once a minute per player and kind at most
-kick_after = 0            # kick after this many corrections within a minute; 0: never
+bedrock = "watch"         # max enforcement level for Bedrock: "watch", "correct", or "off"
+tolerance = 1.0           # higher = more lenient
+tell_operators = true     # notify ops in chat (rate-limited to 1/min per player & category)
+kick_after = 0            # kick after N corrections in 60s; 0 = never
 ```
 
-**To turn it off quickly**, set `enabled = false` and type `upgrade` on the console: Flint reads its
-settings again and nobody is disconnected. For movement alone `/gamerule player_movement_check false`
-does it at once.
+To toggle it without restarting, edit `flint.toml` and run `upgrade` in the console (or `/gamerule player_movement_check false` to disable movement checks immediately).
 
-To see what it would do on your server before it does anything, set `movement`, `combat` and
-`blocks` to `"watch"` and read the log. Each line says who, what and by how much:
+**Testing in watch mode:** Set `movement`, `combat`, and `blocks` to `"watch"` to monitor logs without interfering:
 
-```
+```text
 Anti-cheat: Steve moves faster than the game allows (3 times): moved 0.600 0.000 0.000 in 1 tick(s) to ...
 ```
 
-If it ever touches somebody who plays fair, please
-[open an issue](https://github.com/SiderealEmu/FLINT-MC/issues) with that line.
+If an honest player ever triggers a correction, please [open an issue](https://github.com/SiderealEmu/FLINT-MC/issues) with that log line.
 
-Players in creative or spectator mode, players a plugin or a command lets fly, and servers with
-`allow_flight = true` or the game rule `player_movement_check` off are left out of the movement
-checks. So are servers whose tick rate was changed with `/tick`.
-Next to blocks that a plugin shows only to them, how players move is not judged either.
+**Exemptions:** Creative/spectator players, plugin/command-enabled flight, servers with `allow_flight = true`, `player_movement_check = false`, or modified `/tick` rates, and movement adjacent to per-player fake plugin blocks.
 
-Plugins hear of everything it finds, and can let it through or undo it ("What the anti-cheat finds" in
-[the guide](../plugin-sdk/README.md)). The example plugin `staff` tells your moderators in the game, with
-a word to click on that takes them to the player.
+Plugins can subscribe to anti-cheat detections (`on_suspicion`) to log, override, or act on them (see the `staff` example in `plugin-sdk/`).
 
-## What is checked
+## What Is Checked
 
-**How players move** (`src/game/sim/guard_moves.rs`)
+### Movement (`src/game/sim/guard_moves.rs`)
 
-| What | How |
-|---|---|
-| Speed | The speed after one tick follows from the one before: ground, ice, air, water and wings slow a player down by known amounts, and legs add a known amount. More than that is too much. |
-| Flying, hovering, climbing walls, high jumps | The same for up and down: gravity pulls unless there is ground, a ladder, water, wings, levitation, a bounce or a push. |
-| A faster game | The client's ticks are counted against real time. Time a bad line held up may be made up for. |
-| Falling without harm | Who says that they stand on the ground in the middle of a fall goes on falling. Who lies on the ground, or goes up from it, and says nothing of it has landed. A move up that nothing in the game explains does not end a fall. |
-| Walls | Java players are held to every wall by the game's own rules. Bedrock players cannot go through whole blocks. |
+| Check | Mechanism |
+| --- | --- |
+| **Speed** | Bounds horizontal acceleration and friction tick-by-tick across ground, ice, air, water, and elytra. |
+| **Flight / hover / step / wall-climb** | Enforces gravity unless supported by ground, ladders, water, elytra, levitation, bounce blocks, or knockback. |
+| **Timer / speed-hack** | Compares client tick count against wall-clock time while allowing catch-up after packet stalls. |
+| **No-fall spoofing** | Verifies claimed ground state against actual collision and rejects unexplained upward velocity resets. |
+| **Phase / clip** | Full vanilla collision checks on Java; solid full-block collision checks on Bedrock. |
 
-**Fights** (`guard_blows.rs`): a hit from further away than the arm is long, through a wall, or on
-two targets in the same tick of the client does not count. The target is looked for everywhere
-it has been since the client can have seen it, so that a slow line costs nobody a hit.
+### Combat & Blocks (`src/game/sim/guard_blows.rs`)
 
-**Digging and building** (`guard_blows.rs`): a block that was dug faster than the tool can, time and
-again, breaks when its time has come. A block with whole blocks on every side cannot be dug or
-used, and Java players cannot click a side that is turned away from them.
+- **Combat:** Rejects hits beyond reach, through solid walls, or against multiple targets in a single client tick. Uses lag-compensated target position history so high-latency players don't lose fair hits.
+- **Mining & interaction:** Enforces tool mining duration, blocks digging/interacting with completely enclosed blocks, and rejects impossible backface clicks on Java.
 
-## How it stays out of the way
+## How It Avoids False Positives
 
-- **The client's own clock.** Java clients say when each of their ticks ends and Bedrock clients
-  send one input for each, so Flint knows how many ticks a move took, however late it comes.
-  (Java before 1.21.2 does not say it, so those players are held to a little less.)
-- **What the client has seen.** After a push, a teleport, an effect that ends or a block that
-  changes next to a player, Flint asks the client a small question (a ping) and goes by the old
-  state too until the answer is back.
-- **No grudges.** Each move is taken as it is for the next one. A move that could not be explained
-  does not make those after it wrong.
+- **Client tick accounting:** Uses Java's tick-end packets (1.21.2+) and Bedrock's per-tick input packets to know exactly how many ticks a move spanned even during lag spikes. (Java <1.21.2 gets looser bounds.)
+- **Ping-confirmed state transitions:** After knockback, teleports, expired effects, or nearby block changes, Flint pings the client and accepts both old and new physics states until acknowledged.
+- **Stateless recovery:** Each corrected move resets cleanly rather than cascading into false violations on subsequent ticks.
 
-It costs next to nothing: nearly every move is settled by a dozen multiplications, and blocks are
-only looked at for a move that needs a reason.
+CPU overhead is negligible — typical ticks finish in a handful of arithmetic ops, querying world blocks only when movement requires justification.

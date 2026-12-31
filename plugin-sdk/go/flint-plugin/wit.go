@@ -42,7 +42,9 @@ type named struct {
 }
 
 type function struct {
-	name   string
+	name string
+	// What it was called once ("" if it always had this name).
+	was    string
 	doc    []string
 	params []*member
 	result *typ
@@ -63,6 +65,14 @@ var (
 	tokens = regexp.MustCompile(`//[^\n]*|->|%?[A-Za-z_][\w-]*|\d[\w.]*|\S`)
 	simple = regexp.MustCompile(`^([us](8|16|32|64)|f32|f64|bool|char|string)$`)
 )
+
+// typeName is what a type is called here: `flint.Error` writes into the log.
+func typeName(name string) string {
+	if name == "error" {
+		return "server-error"
+	}
+	return name
+}
 
 type reader struct {
 	text   string
@@ -147,7 +157,7 @@ func (r *reader) typ() *typ {
 		if other, ok := r.others[word]; ok {
 			word = other
 		}
-		return &typ{kind: "named", name: word}
+		return &typ{kind: "named", name: typeName(word)}
 	}
 	t := &typ{kind: word}
 	for !r.given(">") {
@@ -162,6 +172,11 @@ func (r *reader) typ() *typ {
 
 func (r *reader) signature(name string, doc []string) *function {
 	f := &function{name: name, doc: doc}
+	for _, line := range doc {
+		if was, ok := strings.CutPrefix(line, "@was: "); ok {
+			f.was = was
+		}
+	}
 	r.expect("(")
 	for !r.given(")") {
 		p := &member{name: r.name()}
@@ -210,7 +225,7 @@ func (r *reader) inside(functions *[]*function) {
 				last = name
 			}
 		case "record", "variant", "enum", "flags":
-			name := r.name()
+			name := typeName(r.name())
 			n := &named{kind: word, name: name, doc: doc, members: r.members(word)}
 			r.api.types = append(r.api.types, n)
 			r.api.byName[name] = n
@@ -232,7 +247,7 @@ func (r *reader) all() {
 	}
 	r.api.version = name[strings.Index(name, "@")+1:]
 	for r.peek() != "" {
-		word, called := r.next(), r.name()
+		word, name := r.next(), r.name()
 		if word == "world" {
 			return
 		}
@@ -241,7 +256,7 @@ func (r *reader) all() {
 		}
 		r.taken()
 		clear(r.others)
-		if called == "events" {
+		if name == "events" {
 			r.inside(&r.api.events)
 		} else {
 			r.inside(&r.api.functions)

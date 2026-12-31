@@ -7,7 +7,7 @@ real devices, and Flint's own extras. Small differences from vanilla are fixed a
 A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
 always shows where Flint stands.
 
-Last updated: 27 December 2026.
+Last updated: 30 December 2026.
 
 ## Milestones
 
@@ -348,6 +348,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   their places
 - [x] The options of vanilla's server: `--port`, `--world`, `--universe`, `--bonusChest`, `--demo`, `--forceUpgrade`,
   `--eraseCache`, `--recreateRegionFiles`, `--initSettings`, `--pidFile`, `--safeMode` (`tools/parity/start_options.py`)
+- [x] A Bedrock world (`--import` with a folder or a `.mcworld`, or the first start in the folder of Mojang's Bedrock
+  server) becomes a world of Java's form: land, biomes, what chests hold, mobs, players, maps, seed, rules, time;
+  the Bedrock world is only read
+  - [ ] Its scoreboards and the structures saved in it
+  - [x] The other way (`--export-bedrock`): a world of Flint's written as a folder or a `.mcworld`
 - [x] Chunks saved without light (worlds of older versions, Paper's) get it across the borders of chunks as well
 - [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
@@ -613,9 +618,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] The official games join and play: Java (26.4.1, and older ones from 1.20 on) and Bedrock on an
   iPhone and an Xbox
 - [ ] Longer play with the official games, above all on Bedrock, and a first try with Bedrock on
-  other consoles. Most tests still use scripted clients.
-- [ ] A check of online mode with a real Java account (a real Xbox has logged in with Microsoft
-  accounts; for Java the tests use a stand-in for Mojang's service)
+  Windows, Android, PlayStation and Switch. Most tests still use scripted clients.
+- [x] A check of online mode with a real Java account (survival, deaths and restart on a Mac; a
+  real Xbox has also logged in with Microsoft accounts)
 - [x] `flint-bench` joins online mode servers with the 26.4 key exchange (X25519 + HKDF-SHA256)
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
@@ -1108,6 +1113,29 @@ side ([guide](plugin-sdk/README.md), in chapters).
   stand; seen with scripted clients only
 - [x] Plugins find beds, bells, workstations, hives, portals and lodestones near a place, and know which are taken (API 0.146,
   [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
+- [x] A plugin's own things by their short names in all that it asks the server for: `ruby` for `gems:ruby`
+  ([guide](plugin-sdk/guide/items.md#items-of-your-own))
+- [x] Tables of a plugin in JavaScript or Python that keep themselves, with nothing to load or save
+  ([guide](plugin-sdk/js/README.md#keeping-things))
+- [x] The game's own tags of players and mobs (`player.addTag('red')`, `@a[tag=red]`; API 0.151,
+  [guide](plugin-sdk/guide/players.md#scores-and-teams))
+- [x] What an item can have stands beside its name in JavaScript and Python: `{ id: 'leather_boots', color: '#ff0000' }`
+  ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
+- [x] Plugins read and write what stands on signs, in colours (`sign-lines`, `set-sign-lines`, API 0.154, [guide](plugin-sdk/guide/blocks.md#signs-of-the-game)),
+  and their tests can write on one (`Alex writes "[Shop]" "16 bread"`)
+- [x] Plugins draw over the hearts and the hunger bar, know a player's saturation and what each food gives, and put lines under
+  any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](plugin-sdk/guide/screens.md#pictures-and-maps))
+- [x] Plugins draw a form's whole screen for Java themselves, with buttons anywhere and items over it (`button-form.drawn`, `item-board`,
+  API 0.156, [guide](plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
+- [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
+  names that nobody made and calls without their brackets are told before it runs
+  ([guide](plugin-sdk/js/README.md#keeping-things))
+- [x] A player or mob is one thing in JavaScript and Python, however often the server tells of them, and says how they are now:
+  `killer === player`, a `Map` by player, `player.kills++`; in Java, C# and Rust two of the same one are equal
+  ([guide](plugin-sdk/js/README.md#how-things-are-named-and-written))
+- [x] An error that a plugin tells of again and again is written three times and then counted
+- [x] Leaderboards of everybody who was ever on the server, online or not, with one call (`top-statistic`, API 0.150,
+  [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
   ([guide](plugin-sdk/guide/packs.md#resource-packs-for-java))
   - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players
@@ -1128,7 +1156,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
     ([guide](plugin-sdk/guide/packs.md#menus-in-the-chat)). Checked with scripted clients only
   - [x] Java's screens of advancements and statistics as forms for Bedrock players, and the pop-ups
     ([guide](plugin-sdk/guide/packs.md#advancements-of-data-packs)). Checked with scripted clients only
-  - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
+  - [x] Blocks with a look of their own (`blockstates/note_block.json` and the like), and other shapes for the game's own
+    ([guide](plugin-sdk/guide/packs.md#blocks-with-a-look-of-their-own)). Checked with scripted clients; no real Bedrock game has
+    been looked at yet
 - [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
@@ -1171,6 +1201,11 @@ side ([guide](plugin-sdk/README.md), in chapters).
   parts, settings, `flint --new-plugin <folder> go`, an example and a guide ([page](plugin-sdk/go/README.md)).
 - [x] Plugins in C#: an SDK for the ordinary .NET SDK with the whole API, `async`/`await`, commands with parts, settings,
   `flint --new-plugin <folder> csharp`, an example and a guide ([page](plugin-sdk/csharp/README.md)). .NET's runtime is in each.
+- [x] Dimensions with game rules, a difficulty, a time and a weather of their own (an arena where nobody loses what they carry, a
+  lobby at noon); any colour in texts, and texts that go from one to another; harm of any kind the game or a data pack knows, and
+  explosions with somebody to blame.
+- [x] What a plugin asks for fails in one way in all six languages, with a kind it can go by; events that nobody can call off want
+  no answer; a dimension's number stays its own for good.
 
 ## Performance
 
@@ -1213,15 +1248,17 @@ What has been built since the list began, and the ideas that are left (see
 - [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
   supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
-  players stay connected ([how it works](docs/live-updates.md))
+  players stay connected ([how it works](docs/live-updates.md)), also when plugins bring other
+  enchantments, biomes, items or blocks
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
 - [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
 - [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
 - [x] Multi-core ticking, fifth part: parts of one world where players are far apart run side by side
-- [ ] Multi-core ticking for a crowd in one place: the part of its work that still goes one after
-  another ([the design](docs/multicore-ticking.md))
+- [ ] Multi-core ticking for a crowd in one place: speculative second thoughts were tested and left
+  out as too little gain for the complexity, and eight-wide neighbour checks (`src/game/mob/boxes.rs`)
+  were built instead ([what was tried](docs/multicore-ticking.md#a-crowd-in-one-place))
 - [x] Built-in anti-cheat: movement, fights and digging held to the game's own physics, on both
   editions ([how it works](docs/anti-cheat.md))
 - [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players

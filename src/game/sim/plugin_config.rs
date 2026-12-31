@@ -123,7 +123,7 @@ impl Sim {
                     let buttons = all.iter().map(|p| self.plugin_name(p)).collect();
                     self.config_page(
                         id,
-                        Form::Buttons { title: "Settings of plugins".into(), body: String::new(), buttons, pictures: Vec::new() },
+                        Form::Buttons { title: "Settings of plugins".into(), body: String::new(), buttons, pictures: Vec::new(), drawn: None },
                         Page::Plugins(all),
                     );
                     Ok(Vec::new())
@@ -271,7 +271,7 @@ impl Sim {
         let title = format!("Settings of {}", self.plugin_name(plugin));
         self.config_page(
             id,
-            Form::Buttons { title, body: body.chars().take(2000).collect(), buttons, pictures: Vec::new() },
+            Form::Buttons { title, body: body.chars().take(2000).collect(), buttons, pictures: Vec::new(), drawn: None },
             Page::Parts { plugin: plugin.into(), parts },
         );
         Ok(Vec::new())
@@ -348,7 +348,7 @@ impl Sim {
         let title = format!("{}: {}", self.plugin_name(plugin), pretty(&setting.replace('.', ": ")));
         let body = for_list(&s);
         let page = Page::Entries { plugin: plugin.into(), setting: setting.into(), from, alone };
-        self.config_page(id, Form::Buttons { title, body, buttons, pictures: Vec::new() }, page);
+        self.config_page(id, Form::Buttons { title, body, buttons, pictures: Vec::new(), drawn: None }, page);
     }
 
     /// A form for one entry, or for a new one.

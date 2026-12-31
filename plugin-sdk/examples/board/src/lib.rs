@@ -196,19 +196,16 @@ impl Plugin for Board {
         Outcome::Allow
     }
 
-    fn on_timer(&mut self, _task: u32) -> Outcome {
+    fn on_timer(&mut self, _task: u32) {
         self.show_all();
-        Outcome::Allow
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         self.show(&player);
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         self.shown.remove(&player.id);
-        Outcome::Allow
     }
 
     fn on_chat(&mut self, player: Player, _message: String) -> ChatOutcome {

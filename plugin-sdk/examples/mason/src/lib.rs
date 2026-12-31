@@ -259,7 +259,7 @@ impl Mason {
                     self.renewing.insert(number, (work.who, work.before));
                     return;
                 }
-                Err(why) => failed = Some(why),
+                Err(why) => failed = Some(why.into()),
             }
         }
         if matches!(work.way, Way::Renew(..)) {
@@ -577,11 +577,10 @@ impl Plugin for Mason {
     }
 
     /// What they had marked is still marked: they see it again.
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         if self.benches.contains_key(&player.uuid) {
             self.show(&player);
         }
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
@@ -628,8 +627,8 @@ impl Plugin for Mason {
         Outcome::Allow
     }
 
-    fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) -> Outcome {
-        let Some((who, before)) = self.renewing.remove(&number) else { return Outcome::Allow };
+    fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) {
+        let Some((who, before)) = self.renewing.remove(&number) else { return };
         self.remember(&who, Way::New, before);
         if let Some(p) = server::player_by_uuid(&who) {
             p.send_message(&match changed {
@@ -637,25 +636,22 @@ impl Plugin for Mason {
                 Err(why) => format!("{RED}It stopped there: {why}"),
             });
         }
-        Outcome::Allow
     }
 
-    fn on_timer(&mut self, task: u32) -> Outcome {
+    fn on_timer(&mut self, task: u32) {
         self.go_on();
         if self.work.is_empty() {
             self.busy = false;
             server::cancel_task(task);
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         // What is being worked on is finished, and what was done stays for when they come back; the
         // copy goes.
         if let Some(bench) = self.benches.get_mut(&player.uuid) {
             bench.copied = None;
         }
-        Outcome::Allow
     }
 }
 

@@ -358,7 +358,7 @@ def go():
                 used = sorted(set(re.findall(r"\w+", " ".join(re.findall(r"^(\w+(?:, \w+)*) :=", text, re.M)))) - {"_"})
                 steps_end = f"; {' '.join(f'_ = {n};' for n in used)} return nil }}; "
                 text = put_together(block, re.compile(r"func |var |type "), f"func shown() error {{ {lets}", steps_end)
-                before = f'package main; import "{module}/flint"; ' + ('import "fmt"; ' if "fmt." in text else "") + "func main() {}; " + " ".join(rest)
+                before = f'package main; import "{module}/flint"; ' + "".join(f'import "{used}"; ' for used in ("fmt", "errors") if f"{used}." in text) + "func main() {}; " + " ".join(rest)
             (folder / "shown.go").write_text("\n" * (block.line - 2) + before + "\n" + text + "\n")
             count += 1
     run(["go", "vet", "-unreachable=false", "./..."], out)

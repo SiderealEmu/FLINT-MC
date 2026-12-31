@@ -15,6 +15,7 @@ server in offline mode and print PASS/FAIL lines.
     node bsign.js 19132       # signs: the editor, text, dye, glow ink, wax, hanging signs (creative)
     node bcake.js 19132       # cake and candle cake, a composter filling and ripening, plants in flower pots (creative)
     node bjukebox.js 19132    # a disc playing and popping out, the "Now playing" popup, a chest on top as a playlist (creative)
+    node blooks.js 19132 <console file>   # blocks a resource pack gives a look of their own; `node blooks.js make <plugins folder>` writes the pack first (creative, flat)
     node bshelf.js 19132      # decorated pots (block actor, wobble, sounds), chiseled bookshelves, shelves (creative)
     node bbook.js 19132 <console file>   # a book and quill edited and signed, the Lectern block actor, page turns, a punch taking the book (creative; the server reads console commands from that file)
     node bredstone.js 19132   # lever, wire and lamp, Bedrock power/note sounds, note particles (creative)
@@ -26,5 +27,6 @@ server in offline mode and print PASS/FAIL lines.
     node bhead.js 19132 <rcon port> <skin port>   # heads with a skin of their own: their stand-ins on the floor and on walls, other profiles, far away, the Nether, a hall full of them (creative; serves the skins itself, see its first lines)
     node bwatch.js 19132 45   # watcher for a mixed run while tools/survival_bot.py drives Java players
     node bupgrade.js 19132 <server log> [enc]   # two bots stay connected through two live updates (see docs/live-updates.md)
+    node brejoin.js <flint> <cache folder> <new folder> 19132   # live updates that change the list of blocks: the players join again by themselves (starts Flint itself)
 
 Run the server with `online_mode = false`.

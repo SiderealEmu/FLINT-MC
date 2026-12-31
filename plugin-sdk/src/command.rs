@@ -2,7 +2,7 @@
 
 use crate::tasks::{self, Ending, mine};
 use crate::{
-    BlockPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandValue, Dimension, Entity, ItemStack, Location, Outcome, Player, Plugin, server,
+    BlockPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandValue, Dimension, Entity, Error, ItemStack, Location, Outcome, Player, Plugin, server,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -74,7 +74,7 @@ impl Command {
         self
     }
     /// Add it. Whoever types it is heard in [`Plugin::on_command`](crate::Plugin::on_command).
-    pub fn register(self) -> Result<(), String> {
+    pub fn register(self) -> Result<(), Error> {
         server::register_command(&self.0)
     }
 
@@ -342,7 +342,8 @@ impl Given {
     }
     /// What a part was given, whatever it is.
     pub fn value(&self, part: &str) -> Option<&CommandValue> {
-        self.0.iter().find(|g| g.name == part).map(|g| &g.value)
+        // (Of `flag <flag>` what was typed for the second.)
+        self.0.iter().rfind(|g| g.name == part).map(|g| &g.value)
     }
     /// A word, a choice, a name, a text or the rest of the line.
     pub fn text(&self, part: &str) -> Option<&str> {

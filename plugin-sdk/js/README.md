@@ -29,12 +29,14 @@ export default {
 ```
 
 That is a whole plugin: `/plugins` lists it, and it can do all that others can. Its id is the file's name, so that is
-lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. While you
+lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. Its parts can
+be exported one by one as well: `export const commands = { ... }`, `export function onJoin(player) { ... }`. While you
 work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
 in the log, with its file, its line and the code there, and until it is mended the plugin does not run. A call that there
 is not is told as soon as the script is read: `welcome.js:4: there is no server.players: did you mean server.onlinePlayers?`
 So is what events and commands are told and is nowhere (`player.hp`) or never so (`block === 'stone'`: a block is its whole
-id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`).
+id, `minecraft:stone`, and its state, `minecraft:oak_log[axis=y]`), a name that nobody made (`playr`, or `Material` and `World`
+from other servers, with what does it here), and a call without its brackets: `for (const player of server.onlinePlayers)`.
 
 - Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
   without an `import`, and with one too: the same file can become a plugin that is built.
@@ -59,6 +61,7 @@ all plugins: `/plugins get https://example.org/welcome.js`. It runs on servers w
 [`examples/museum.js`](examples/museum.js) shows everything that the plugins of your server bring, in a world of its own, and
 [`examples/dragon.js`](examples/dragon.js) brings the dragon of the End back an hour after it was beaten.
 [`examples/lamps.js`](examples/lamps.js) has blocks of its own in a single file: their pictures are the game's.
+[`examples/signs.js`](examples/signs.js) has shops on signs.
 [`examples/quests.ts`](examples/quests.ts), in TypeScript, gives everybody three quests a day and rewards for them.
 
 ## A first plugin
@@ -95,6 +98,9 @@ This is what `plugin.js` can look like:
 import { ask, plugin, server, sleep, storage } from 'flint-plugin'
 import ruby from './ruby.png'
 
+// What is in a table is still there after a restart.
+const visits = storage.table('visits', 0)
+
 export default plugin({
   content: {
     items: [{ name: 'ruby', displayName: 'Ruby', texture: ruby, traits: { rarity: 'rare' } }],
@@ -111,9 +117,8 @@ export default plugin({
     },
   },
   onJoin(player) {
-    const visits = storage.get(player.uuid, 0) + 1
-    storage.set(player.uuid, visits)
-    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits}.`)
+    visits[player.uuid]++
+    player.sendMessage(`§eWelcome, ${player.name}! Visit number ${visits[player.uuid]}.`)
   },
   onBlockBreak: (player, pos, block) => block !== 'minecraft:gold_block',
 })
@@ -142,22 +147,27 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 | `Option<String>`: `None` | `undefined`, or left out |
 | `Vec<u8>`, `include_bytes!` | a `Uint8Array`, `import ruby from './ruby.png'`, a text, or an object, which becomes JSON |
 | a list of pairs, `&[("a", 1)]` | an object, `{ a: 1 }`, a `Map` or a list of pairs |
-| `Result<T, String>` | the `T`; what cannot be done throws an `Error` that says why |
+| `Result<T, Error>` | the `T`; what cannot be done throws a `ServerError` that says why, with a [`kind`](../guide/events.md#when-a-call-fails): `error.kind === 'not-loaded'`. For somebody who has left, calls that answer nothing else answer `false` and throw nothing |
 | `i64`, `u64` | told to you as a `bigint` (`20n`); you may give a plain number |
 
 - Where a player or an entity is asked for, give the object or its `id`.
 - What the server does with a player or an entity, they can be asked themselves: `player.sendMessage('Hi')` is
   `server.sendMessage(player, 'Hi')`, and `mob.setHealth(5)` is `server.setHealth(mob, 5)`. Whom it is about need not be said again:
   `mob.remove()` is `server.removeEntity(mob)`, `player.runCommand('spawn')` is `server.runCommandAs(player, 'spawn')`.
-  `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand; those of a mob
-  for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, and `player.clearInventory()` takes everything they have. What stands without brackets, such as `player.health`, is what the server said when it gave you the
-  player, and stays as it was.
+  `player.playSound('block.bell.use')` and `player.spawnParticle('heart', { count: 5 })` are for them alone, where they stand or at the place
+  that comes second (`player.playSound('block.chest.open', pos)`); those of a mob for everybody near. `await player.ask(form)` and `player.openMenu(menu)` are `ask` and `openMenu`, `player.clearInventory()` takes everything they have,
+  and `player.targetBlock(20)?.pos` and `player.targetEntity(20)` are what they look at. What stands without brackets, such as `player.health`, is what they are like:
+  whom you keep for later, or have when an `await` is over, is asked for again as soon as you look. `{ ...player }` is how they were.
+- A player is one object as long as your plugin runs, and a mob as long as you keep it: `player === last`, `playing.has(player)` in a
+  `Set` and `wins.get(player)` in a `Map` say what you expect, also of a player who left and came back. What you write on them,
+  `player.streak = 3`, is there the next time, until the server stops (`storage` keeps things for longer). Who is gone stays as they were last.
 - What is spawned is given back as a number, its `id`, and so is the `killer` or the `attacker` of an event. Those can be asked the same:
-  `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are like
-  the server knows: `server.getEntity(boss)?.health`.
+  `const boss = server.spawnEntity('zombie', at)`, `boss.addEffect('strength', '5m')`, `killer?.giveItem('diamond')`. What they are
+  like is asked for each time, `boss.health`, `killer?.name`, `boss.location`, and is `undefined` once they are gone.
+  A number is never the player or the mob itself: `killer === player.id`, `mobs.has(mob.id)`. A script that forgets it is told.
 - Where somebody's name or UUID is asked for, the player will do: `server.setOperator(player, 4)`, `player.addScore('kills')`.
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
-- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })`,
+- Where ticks are asked for, a time will do: `server.addEffect(player, { id: 'speed', duration: '10s' })` (or `'infinite'`),
   `server.sendTitle(player, 'Go!', '', '0.5s', '1m')`.
 - What a call takes last can be named, and in any order: `server.sendTitle(player, 'Go!', { stay: '1m' })`,
   `server.spawnParticle('crit', player, { count: 50, spread: 1 })`.
@@ -166,7 +176,13 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `'overworld'`.)
 - What can only be one thing need not be named: `{ title: 'Shop', buttons: ['Buy', 'Sell'] }` is a form with buttons, as
   `{ buttons: { title: 'Shop', buttons: ['Buy', 'Sell'] } }` is. A button can have its picture beside it:
-  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`.
+  `buttons: ['Bread', { text: 'Sword', picture: 'iron_sword' }]`, and with `ask` what it does: `{ text: 'Home', onClick: ({ player }) => goHome(player) }`. With no more than a title it is shorter still: `await player.ask('Sure?')`,
+  `await player.ask('Where to?', ['Home', 'Spawn'])`, `player.openMenu('Shop', ['bread', 'apple'], ({ slot }) => sell(slot))`.
+- Words can be as the game's `/tellraw` has them, wherever players read them: `player.sendMessage({ text: 'Hi ', color: 'gold', extra: ['there'] })`, the name
+  of an item, a title, what a command answers. In a message a click can do something, too: `[yes, ' or ', no]` with
+  `{ text: '[yes]', color: 'green', click: '/yes', hover: 'Off we go' }`, or with the game's own `click_event`. A list of plain texts is so many lines.
+- A colour is a name of the chat's or a dye's, `'#ff8800'` or `0xff8800`: `player.fadeScreen('black', 10, 20, 10)`, `{ id: 'leather_boots', color: 'red' }`.
+  In a text `§#ff8800` stands before what has it, and `gradient('Welcome', '#ff0000', '#ffff00')` goes from one to the other.
 - What an item does, what a recipe takes and what lies in the land can stand beside the name:
   `{ name: 'bun', texture, food: { nutrition: 2, saturation: 0.4 } }`, `{ name: 'bun', shapeless: ['wheat', 'egg'], output: 'bun' }`.
   So can its traits, `{ name: 'bun', texture, lore: 'Still warm', rarity: 'rare' }`, and a recipe can look as in the game's files:
@@ -177,27 +193,29 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
   `needs: 'bank'`, `enchantments: ['power', 'flame']`, `cooking: 'beef'`.
 - What a plugin adds can stand under its name, as commands do: `items: { ruby: { texture: ruby } }`,
   `recipes: { bun: { shapeless: ['wheat', 'egg'], output: 'bun' } }`. A `name` in it is what players see then, as it is
-  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`.
+  beside an `id`: `{ id: 'ruby', name: 'Big Ruby', texture: ruby }`. The plugin calls it by that name wherever it asks
+  for something, `player.giveItem('ruby', 3)`, and is told its whole id: `item.id === 'gems:ruby'`.
 - What has a name or a number and one thing more can be an object: `enchantments: { sharpness: 5 }`,
   `openMenu(player, { title: 'Shop', rows: 1, items: { 0: 'diamond', 8: 'bread' } })`,
   `server.setInventory(player, { 0: 'iron_sword', 39: 'iron_helmet' })`.
-- The game's data ([what else an item has](../guide/items.md#what-else-an-item-has), a mob's or a chest's) is an object when
-  you say it, `components: { unbreakable: {} }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
+- [What else an item has](../guide/items.md#what-else-an-item-has) stands beside its name:
+  `{ id: 'leather_boots', color: '#ff0000', unbreakable: true, customData: { door: 3 } }`.
+- The game's data (an item's `components`, a mob's or a chest's) is an object when
+  you say it, `components: { tool: { ... } }`, `server.spawnEntity('pig', at, { NoAI: true })`, and a text when you are told it:
   `snbt(server.entityData(mob)).Health` reads one, and `itemData(item).door` what you keep on an item.
 - An entity's data can be said in [plain words](../guide/mobs.md#an-entitys-data-in-plain-words), too: `server.spawnEntity('zombie', at, { name: '§cBoss', health: 200, scale: 2, baby: false,
   equipment: { hand: 'iron_sword' } })`, or `{ block_state: 'stone' }` for a `block_display`.
 - What a block drops, or a chest holds, can be just named: `drops: 'ruby'`, `drops: ['ruby', { item: 'stick', chance: 0.5 }]`.
-- Where a place is asked for, any place will do: `server.getBlock(player.location)`, `server.getBlock([1, 64, 3])` or
+- Where a place is asked for, any place will do: `server.block(player.location)`, `server.block([1, 64, 3])` or
   `[1, 64, 3, 'nether']`, and whoever is there: `server.spawnEntity('minecraft:pig', player)`. Without a `dimension` it is
   the overworld.
 - The places you are told can be asked themselves: `player.location.distance(spawn)` is how many blocks it is to there (`Infinity` in
   another dimension), `pos.offset(0, 1, 0)` and `pos.next('up')` the block above, `location.block()` the block it is in, `pos.center()`
   its middle, `location.direction()` the way somebody looks, and `location.facing(place)` the same place, turned to look there.
-  (A place that comes out of `storage` has only its numbers: ask the other one, `player.location.distance(home)`.)
 - What is as usual can be left out at the end of a call: `server.sendTitle(player, 'Go!')`, `server.playSound('minecraft:block.bell.use', player)`.
   The types say what it is then.
 - Where a dimension is asked for, its id will do: `{ dimension: 'mypack:moon', x: 1, y: 64, z: 3 }`. To write one down
-  or to compare it, `dimensionId(player.location.dimension)` gives the id back.
+  or to compare it, `dimensionId(player.location.dimension)` gives the id back, and so does a text it is put into, `${pos.dimension}:${pos.x}`.
 - Write the names of calls out, as in `server.addBan(...)`: the plugin's file then asks for these calls only, and
   [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `server[name]` it asks for all.
 - A name the API does not have, or a value it cannot take, is an error in the log that says
@@ -213,6 +231,7 @@ Give the object a function with the event's name. What it returns decides:
 - for those that take more, what they take: `onChat: (player, text) => ({ rewrite: text.toUpperCase() })`,
   `onLogin: () => ({ deny: 'Closed today' })`, `onDamage: (player, amount) => ({ change: amount / 2 })`. The value alone will do
   where it can mean only that: `onDamage: (player, amount) => amount / 2`, `onChat: (player, text) => text.trim()`.
+  A text for `onChat` that names the player is the whole line: ``onChat: (player, text) => `[VIP] ${player.name}: ${text}` ``.
 
 If the function throws, the error is logged and the event goes on.
 
@@ -240,7 +259,7 @@ export default plugin({
 ```
 
 - An item has `onUse`, `onHit`, `onEat`, `onDrink`, `onDrop`, `onPickup`, `onRelease` and `onBreak`; a block `onUse`, `onHit`,
-  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn`, `onDamage` and `onDeath`.
+  `onBreak` and `onPlace`; a mob `onUse`, `onSpawn` (also when the plugin spawns it), `onDamage` and `onDeath`.
 - Every other event that names an item, a block or a mob can stand there by its own name (`onCraft`, `onRedstone`,
   `onTarget`), and so can what is done with the item in the hand: `onBlockBreak`, `onInteractEntity`.
 - It is asked before the plugin's own function for that event, which is not asked if this one returns something.
@@ -256,17 +275,18 @@ after an `await` that had to wait comes too late (the log says so): decide befor
 | --- | --- |
 | `await sleep(20)`, `await sleep('10m')` | goes on a second later (20 ticks), or ten minutes |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds (`{ title: 'Report', fields: [{ type: 'text', label: 'Who?' }, { type: 'dropdown', label: 'Why?', options: ['Cheating', 'Spam'] }] }`; `toggle`, `slider` and `label` are the others); `undefined` when they closed it or left |
-| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed. `shop.setItem(4, 'bread')` puts something else there, `shop.setItem(4, stack, { lore: 'Sold', onClick })` with more that is said of it, `shop.setTitle('Page 2')` and `shop.close()` do what they say. All of them: `for await (const { slot } of shop)`; one item's: `items: { 4: { id: 'bread', onClick: () => sell(player) } }`. `onClick: ({ player, slot, item }) => ...` beside the menu's `title` hears all others, and `onClose` the end |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome, structure or point of interest](../guide/players.md#records-borders-and-finding-places) |
 | `await whenLoaded(from, to)` | brings the land from one corner to the other where nobody is near, so that something can be built there, also in `enable`. It [stays loaded](../guide/land.md#chunks-that-stay-loaded) until the plugin stops |
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
-After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
-how they are now, or `undefined`. It finds them by their `uuid` and by their name as well.
+After a wait the world has moved on: a player may have left, and `server.getPlayer(player.id)` is `undefined` then.
+It finds players by their `uuid` and by their name as well.
 
-`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` ends it.
+`after(20, f)` and `every('10m', f)` run something later or again and again, and `cancel(task)` or `task.cancel()` ends it. A script can be no more
+than that: `every('10m', () => server.broadcast('Vote for us!'))` is a whole one.
 `setTimeout` and `setInterval` are there too, in milliseconds or as `'5m'`, but nothing runs between two ticks.
 
 ## Lines that stay open
@@ -409,8 +429,10 @@ for (const { at, what } of buildingParts(corner, castle, { turn: 'right' })) {
 
 ## Commands
 
-Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`
-and `complete`:
+Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`,
+`cooldown` and `complete`. `cooldown: '1d'` is how long each player waits until they can use it again: they are told how long that
+still is. It outlasts a restart, and does not begin when `run` returns `false`, says `refuse('No room')` or fails.
+`op: true` is the same as `opLevel: 2`: for operators.
 
 <!-- code: function homesOf(who: Player): string[] { return [] } function known(name: string): boolean { return true }
   function goHome(who: Player, name: string) {} -->
@@ -429,9 +451,14 @@ commands: {
 }
 ```
 
-`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`,
-and a command that always says the same can be just that: `rules: '§eBe nice.'`.
+With `args` (below), each part can say what could stand there by itself: `args: { name: { type: 'text', complete: ({ player }) => homesOf(player) } }`.
+
+`reply` answers whoever ran it, also after an `await`. A text that `run` returns is an answer as well: `ping: () => 'pong'`
+(a list of texts are its lines), and a command that always says the same can be just that: `rules: '§eBe nice.'`.
 `refuse('Not enough coins')` beside `reply` says it in red, and the command has failed.
+
+A command that is only for players can be given the player instead of the call: `heal(player) { player.setHealth(20) }`, with what
+was typed behind it, `give(player, item)`. The name says it: it has to be `player`. All others are told then that only players can run it.
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 gets to `run`, and what was typed comes behind the call, worked out: `to` is a player here, `amount` a number.
@@ -451,10 +478,13 @@ commands: {
 What stands in `[ ]` may be left out, and words without any brackets are typed as they are. Behind the colon stands one of [the
 kinds of parts](../guide/texts.md#commands-with-parts) (`player`, `players`, `whole`, `number`, `time`, `item`, `block`,
 `position`, `yes-no`...), the least and the most (`1..64`), or words to choose from (`<mode:on|off>`). A name alone is a word, or
-one of a kind that is called so (`<player>`), and `<reason...>` is the rest of the line. The same by names:
+one of a kind that is called so (`<player>`), and `<reason...>`, `<reason:text>` or `<reason>` at the end is the rest of the line. The same by names:
 `args: { to: 'player', amount: '1..1000', reason: 'text?' }`, where a `?` says what may be left out and a text at the end takes all that is
-typed there. In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
+typed there. A `duration` is typed as `30s`, `10m`, `1h30m` or `7d`, and is in ticks here: `Date.now() + duration * 50` is when it is over. (A `<time>`
+with nothing behind it is one, too; `<when:time>` is the game's, whose `d` is a day of the game, 20 minutes.) In more words it is `args: { amount: { type: 'whole', min: 1, max: 1000, default: 1 } }`. What was typed has these names in the call
 as well: `run({ player, to, amount })`.
+
+Shorter still, all of that is the command's name: `'trust <friend:player>': (player, friend) => { ... }`, `'home set [name]': ...`.
 
 Several ways to write it are a list. Each can be a list of parts, too, and `given` has them all by name:
 
@@ -497,6 +527,47 @@ commands: {
 
 Each is a command of its own, with all that one can have, and words behind it again. `args` begins after its words. Who may not
 use the whole command gets to none of them, and `opLevel` and `permission` of one say who may use that one.
+
+## People and floating texts
+
+A shopkeeper and a sign in the air need no more than to be said. They are there as long as the plugin runs:
+
+```js
+import { plugin } from 'flint-plugin'
+
+let best = ['Steve 12', 'Alex 9']
+
+export default plugin({
+  name: 'Market',
+  version: '1.0.0',
+  npcs: {
+    keeper: {
+      at: { x: 10, y: 64, z: 3, yaw: 90 }, // or [10, 64, 3], or [10, 64, 3, 'nether']
+      name: '§6Otto',
+      skin: 'Notch',
+      watches: 8, // looks at the nearest player in 8 blocks
+      holds: 'diamond_sword',
+      onClick(player, npc) {
+        npc.swingArm()
+        player.sendMessage('Welcome!')
+      },
+    },
+  },
+  holograms: {
+    welcome: { at: [0, 66, 0], text: ['§6Welcome', 'to my server'] },
+    best: { at: [5, 66, 0], text: () => ['§eBest players', ...best], every: '10s' }, // asked again and again
+  },
+})
+```
+
+- Whole numbers for `x` and `z` are the middle of that block.
+- A person can have all that [`Npc`](../guide/mobs.md#people-who-are-no-players) has, `equipment: { head: 'golden_helmet' }`, and
+  `onHit` and `onSpawn` beside `onClick`. A text can have all that is said of a `text_display`: `scale: 2`, `see_through: true`,
+  `background: 0`.
+- The world does not keep them. If somebody does away with one, or its chunk goes and comes back, the plugin puts it there
+  again within a few seconds. So none stands there twice, and none is left behind when the plugin is gone.
+- For those whose places are found out only while the plugin runs, there are `server.spawnNpc` and
+  `server.spawnEntity('text_display', at, { text: 'Hi', billboard: 'center' })`.
 
 ## Settings for the server's owner
 
@@ -559,9 +630,47 @@ export default plugin({
 
 ## Keeping things
 
-`storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say (`storage.has`, `delete` and
-`keys(beginning)` are there, too). For more,
-there is the [database](../guide/data.md#a-database):
+A table keeps itself: what you change in it is still there after a restart, and nothing has to be loaded or saved.
+
+```js
+const coins = storage.table('coins', 0)
+const homes = storage.table('homes', {})
+
+export default plugin({
+  commands: {
+    sethome: {
+      args: '[name]',
+      run({ player, name = 'home' }) {
+        homes[player.uuid][name] = player.location
+        coins[player.uuid] -= 5
+      },
+    },
+    home: {
+      args: '[name]',
+      run({ player, name = 'home' }) {
+        const mine = homes[player.uuid]
+        if (!mine[name]) return `You have ${Object.keys(mine).join(', ') || 'no homes'}`
+        player.teleport(mine[name])
+      },
+    },
+  },
+})
+```
+
+It is used like any object (`delete homes[uuid]`, `uuid in homes`, `Object.entries(homes)`), and its rows go by any name you like. For
+players take `player.uuid`: names change. What stands behind the table's own name is what a row is that is not there yet: `0`,
+`{ coins: 0, friends: [] }`, or a function that makes it of its key; without it that is `undefined`. What you can put in:
+numbers, texts, `true` and `false`, lists, objects, places and items. An object that you still have is the one in the table,
+as with any object: after `homes[uuid] = mine`, `mine.cave = player.location` is kept as well.
+
+A single thing is kept by its name, `storage.round = (storage.round ?? 0) + 1`, and what is changed in it is kept as in a table:
+`storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. That can stand at the top of the file as well,
+`const wins = (storage.wins ??= {})`. (A script can look at all that it kept there, and set up its database. The file of a plugin that is
+built is read as it is built, where nobody knows yet what was kept: what looks at it belongs in `enable`. `db.run` and `db.batch` can stand
+at its top, too: they are done each time it starts.) `storage: { wins: {} }`
+beside the plugin's name says once for all what is there to begin with. There are `storage.get(name, otherwise)`,
+`storage.set(name, value)`, `has`, `delete` and `keys(beginning)` as well; `get` gives a copy, which has to be set again to be kept, once you changed it. All of it
+together can be 8 MiB. For more, and to look for things, there is the [database](../guide/data.md#a-database):
 
 <!-- code: function reply(line: string) {} -->
 ```js
@@ -573,11 +682,41 @@ const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.u
 
 The values can be one list as well (`[player.uuid, 'home']`), or have names: `WHERE owner = :owner`, `{ owner: player.uuid }`.
 
+What the game counts itself needs no keeping: `player.statistic('deaths')`, `player.statistic('mined')` for all blocks, and
+`server.topStatistic(10, 'play_time')` for a list of who has the most, online or not (`name`, `uuid`, `value`; a time is in ticks).
+
 ## What the plugin adds
 
 `content` holds lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`,
 `loot`, `sounds`, `mobs`, `land`, `worldFiles` and so on. `tags` is there for ease:
-`tags: [{ kind: 'block', tag: 'logs', members: ['ruby_log'] }]`. [Short names](../guide/items.md#items-of-your-own) will do.
+`tags: { block: { logs: ['ruby_log'] } }`. [Short names](../guide/items.md#items-of-your-own) will do.
+
+All that is to be said of a thing can stand beside its name, and need not be in the part of it where the server looks for it:
+
+```js
+import { plugin } from 'flint-plugin'
+import ruby from './ruby.png'
+import crate from './crate.png'
+import crateTop from './crate_top.png'
+
+export default plugin({
+  content: {
+    items: {
+      ruby,
+      ruby_sword: { texture: ruby, attackDamage: 8, durability: 900, lore: 'Very sharp' },
+      ruby_pickaxe: { texture: ruby, tool: 'pickaxe', tier: 'diamond', durability: 1800 },
+      ruby_helmet: { texture: ruby, armor: 3 },
+      pie: { texture: ruby, nutrition: 8, eatTicks: '1s' },
+    },
+    blocks: { crate: { textures: { top: crateTop, side: crate }, hardness: 2, inventory: 27, drops: { item: 'ruby', count: [1, 3] } } },
+    mobs: { knight: { madeLike: 'zombie', health: 100, damage: 12, equipment: { hand: 'iron_sword' } } },
+    loot: { 'chests/simple_dungeon': [{ item: 'ruby', chance: 0.1, count: [1, 2] }] },
+    recipes: { ruby_sword: { shape: ['R', 'R', 'S'], ingredients: { R: 'ruby', S: 'stick' }, output: 'ruby_sword' } },
+  },
+})
+```
+
+Whatever of it cannot be meant is told all at once when the plugin is read, with what is meant most likely.
 
 Pictures, sounds, texts and JSON files can be imported (`.png`, `.ogg`, `.nbt`, `.bin` as bytes; `.txt`, `.sql`, `.html`,
 `.css`, `.svg`, `.mcfunction` as text; `.json` as what it holds).
@@ -598,7 +737,7 @@ Packages from npm work as long as they need neither Node.js nor a browser.
 ## What it costs
 
 JavaScript is interpreted here, so it is a good deal slower than Rust. On the machine this was
-written on, a call such as `server.getBlock` takes about 10 microseconds and a loop of a million
+written on, a call such as `server.block` takes about 10 microseconds and a loop of a million
 steps some 80 milliseconds. That is plenty for commands, menus, shops, claims and most games. For work on
 every block of a chunk, use the calls that do many at once (`Area`, `server.fillBlocks`, `server.readChunk`), or Rust.
 

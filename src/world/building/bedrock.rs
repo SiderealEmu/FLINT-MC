@@ -1,10 +1,10 @@
 //! Bedrock's own structures (`.mcstructure`), as its structure blocks and `/structure` save them.
 
-use super::{Building, NONE, empty, old, settle, whole};
-use crate::bedrock::{item_disk_nbt, item_from_disk, le};
+use super::{Building, NONE, being, empty, old, settle, whole};
+use crate::bedrock::{item_from_disk, item_saved_nbt as item_disk_nbt, le};
 use crate::data::blocks::registry;
 use crate::data::generated::DATA_VERSION;
-use crate::data::{bedrock_states, java_to_bedrock};
+use crate::data::{bedrock_states, bedrock_blocks};
 use crate::game::banner::{self, DYES};
 use crate::game::mob::{own, types};
 use crate::nbt::{Compound, Tag};
@@ -28,7 +28,7 @@ fn plain() -> &'static HashMap<u32, u16> {
     T.get_or_init(|| {
         let r = registry();
         let mut t: HashMap<u32, (usize, u16)> = HashMap::new();
-        for (s, &id) in java_to_bedrock().iter().enumerate() {
+        for (s, &id) in bedrock_blocks().iter().enumerate() {
             let s = s as u16;
             let usual = r.props(s).zip(r.props(r.block_of(s).default)).filter(|(a, b)| a == b).count();
             let other = r.props(s).count() - usual;
@@ -42,7 +42,21 @@ fn plain() -> &'static HashMap<u32, u16> {
     })
 }
 
-pub(super) fn state(c: &Compound) -> Result<u16, String> {
+/// Where the skin of a big mushroom's cap is, by `huge_mushroom_bits`.
+const CAPS: [&[&str]; 10] = [
+    &[],
+    &["up", "north", "west"],
+    &["up", "north"],
+    &["up", "north", "east"],
+    &["up", "west"],
+    &["up"],
+    &["up", "east"],
+    &["up", "south", "west"],
+    &["up", "south"],
+    &["up", "south", "east"],
+];
+
+pub fn state(c: &Compound) -> Result<u16, String> {
     let full = c.str("name").unwrap_or("?");
     let name = full.strip_prefix("minecraft:").unwrap_or(full);
     let mut props: Vec<(String, String)> = Vec::new();
@@ -56,18 +70,44 @@ pub(super) fn state(c: &Compound) -> Result<u16, String> {
     if let Some(own) = r.block(name).filter(|b| b.name.contains(':')) {
         return Ok(own.state(|k| props.iter().find(|p| p.0.strip_prefix("flint:") == Some(k)).map(|p| p.1)));
     }
+    // Sixteen looks of a mushroom's cap there, sixty-four here: those whose skin is where it is there.
+    let bits = props.iter().find(|p| p.0 == "huge_mushroom_bits").and_then(|p| p.1.parse::<usize>().ok());
+    if let Some(sides) = bits.filter(|_| name.ends_with("_mushroom_block")).and_then(|n| CAPS.get(n))
+        && let Some(s) = r.state(name, |k| Some(if sides.contains(&k) { "true" } else { "false" }))
+    {
+        return Ok(s);
+    }
     let java = |id: u32| plain().get(&id).copied();
     let now = bedrock_states::closest(&format!("minecraft:{name}"), &props);
     if let Some(s) = now.filter(|n| n.1).and_then(|n| java(n.0)) {
-        return Ok(s);
+        // (A vine that hangs on no side hangs from above.)
+        let hangs = name == "vine" && props.iter().any(|p| p == &("vine_direction_bits", "0"));
+        return Ok(if hangs { with_prop(s, "up", "true") } else { s });
     }
     if let Some(was) = old::bedrock(name, &props) {
         let (name, props) = old::split(was);
         if let Some(s) = r.state(name, |k| props.iter().find(|p| p.0 == k).map(|p| p.1)) {
-            return Ok(java(java_to_bedrock()[s as usize]).unwrap_or(s));
+            return Ok(java(bedrock_blocks()[s as usize]).unwrap_or(s));
         }
     }
-    now.and_then(|n| java(n.0)).ok_or_else(|| full.to_string())
+    if let Some(s) = now.and_then(|n| java(n.0)) {
+        return Ok(s);
+    }
+    // Education Edition's glass that nobody breaks and its coloured torches, and what is left of the first
+    // versions: the nearest there is.
+    let near = match name {
+        _ if name.starts_with("hard_") => &name[5..],
+        _ if name.starts_with("colored_torch_") => "torch",
+        "underwater_torch" => "torch",
+        "underwater_tnt" => "tnt",
+        "glowingobsidian" => "crying_obsidian",
+        "invisible_bedrock" => "barrier",
+        "stonecutter" => "stonecutter_block",
+        "deprecated_anvil" => "anvil",
+        "deprecated_purpur_block_1" | "deprecated_purpur_block_2" => "purpur_block",
+        _ => return Err(full.to_string()),
+    };
+    bedrock_states::closest(&format!("minecraft:{near}"), &props).and_then(|n| java(n.0)).ok_or_else(|| full.to_string())
 }
 
 /// The numbers of a layer: an array, or a list in older files.
@@ -136,9 +176,9 @@ pub fn read(c: &Compound) -> Result<Building, String> {
 }
 
 /// One of the game's mobs or a plugin's by its name there, and how it is saved here.
-fn mob(id: &str) -> Option<(&'static types::MobType, Compound)> {
+pub(super) fn mob(id: &str) -> Option<(&'static types::MobType, Compound)> {
     let own = own::find(id);
-    let ty = own.map_or_else(|| types::by_bedrock(id), |own| Some(types::get(own.ty)))?;
+    let ty = own.map_or_else(|| types::by_bedrock(id).or_else(|| types::by_name(id).map(types::get)), |own| Some(types::get(own.ty)))?;
     let mut c = Compound::new();
     c.insert("id", Tag::String(format!("minecraft:{}", ty.name)));
     if let Some(own) = own {
@@ -148,7 +188,7 @@ fn mob(id: &str) -> Option<(&'static types::MobType, Compound)> {
 }
 
 /// A frame, and what is in it.
-fn frame(b: &mut Building, at: [usize; 3], facing: i8, glows: bool, actor: Option<&Compound>) {
+pub fn frame(b: &mut Building, at: [usize; 3], facing: i8, glows: bool, actor: Option<&Compound>) {
     let mut c = Compound::new();
     c.insert("id", Tag::String(if glows { "minecraft:glow_item_frame" } else { "minecraft:item_frame" }.into()));
     c.insert("Facing", Tag::Byte(facing));
@@ -185,7 +225,7 @@ fn side(c: &Compound, max_width: u32) -> Compound {
 }
 
 /// Bedrock's list of the items in a block.
-fn items(list: &[Tag], slot: impl Fn(usize) -> usize) -> Tag {
+pub(super) fn items(list: &[Tag], slot: impl Fn(usize) -> usize) -> Tag {
     let one = |(n, t): (usize, &Tag)| {
         let c = t.as_compound()?;
         let s = item_from_disk(c);
@@ -242,7 +282,7 @@ fn becomes(text: &str) -> String {
 }
 
 /// What Bedrock keeps beside a block, as Java has it: some of it is the block itself there.
-fn tell(b: &mut Building, cell: usize, a: &Compound) {
+pub fn tell(b: &mut Building, cell: usize, a: &Compound) {
     let s = b.cells[cell];
     let r = registry();
     let name = r.block_of(s).name;
@@ -256,12 +296,7 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
             if name.ends_with(kind) {
                 b.cells[cell] = dyed(15 - a.int("Base").unwrap_or(15), kind);
             }
-            let layer = |p: &Tag| {
-                let p = p.as_compound()?;
-                Some((banner::by_bedrock_code(p.str("Pattern")?)?, (15 - p.int("Color")?).clamp(0, 15) as u8))
-            };
-            let layers: Vec<(u16, u8)> = a.list("Patterns").unwrap_or(&[]).iter().filter_map(layer).collect();
-            if !layers.is_empty() {
+            if let Some(layers) = banner::from_bedrock(a) {
                 c.insert("patterns", banner::layers_tag(&layers));
             }
         }
@@ -315,7 +350,9 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
         }
         "CommandBlock" => {
             c.insert("Command", Tag::String(a.str("Command").unwrap_or("").into()));
-            c.insert("auto", Tag::Byte(a.flag("auto") as i8));
+            for (key, usual) in [("auto", false), ("powered", false), ("conditionMet", false), ("TrackOutput", true)] {
+                c.insert(key, Tag::Byte(a.bool(key).unwrap_or(usual) as i8));
+            }
         }
         "MobSpawner" => {
             if let Some((_, entity)) = a.str("EntityIdentifier").and_then(mob) {
@@ -323,11 +360,19 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
                 data.insert("entity", Tag::Compound(entity));
                 c.insert("SpawnData", Tag::Compound(data));
             }
+            for key in ["Delay", "MinSpawnDelay", "MaxSpawnDelay", "SpawnCount", "MaxNearbyEntities", "RequiredPlayerRange", "SpawnRange"] {
+                if let Some(n) = a.short(key) {
+                    c.insert(key, Tag::Short(n));
+                }
+            }
         }
         "DecoratedPot" => {
-            let sherds = a.list("sherds").unwrap_or(&[]).iter().filter_map(Tag::as_str);
-            let sides = ["back", "left", "right", "front"].into_iter().zip(sherds).map(|(k, v)| (k.to_string(), Tag::String(v.into())));
-            c.insert("sherds", Tag::Compound(Compound::of(sides.collect())));
+            if let Some(sides) = crate::bedrock::item_sherds(a) {
+                c.insert("sherds", Tag::Compound(sides));
+            }
+            if let Some(item) = a.compound("item").map(item_from_disk).filter(|s| !s.is_empty()) {
+                c.insert("item", Tag::Compound(item.to_nbt()));
+            }
         }
         "JigsawBlock" => {
             // (It names the pool otherwise, and the block that it becomes as Java does: `minecraft:oak_stairs[facing=east]`.)
@@ -341,6 +386,88 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
             c.insert("final_state", Tag::String(becomes(a.str("final_state").unwrap_or("minecraft:air"))));
         }
         "Chest" => pair(b, cell, a),
+        "Furnace" | "BlastFurnace" | "Smoker" => {
+            let of = |k: &str| Tag::Int(a.int(k).unwrap_or(0).clamp(0, 32_767) as i32);
+            c.insert("lit_time_remaining", of("BurnTime"));
+            c.insert("lit_total_time", of("BurnDuration"));
+            c.insert("cooking_time_spent", of("CookTime"));
+            c.insert("cooking_total_time", Tag::Int(if name == "furnace" { 200 } else { 100 }));
+        }
+        "BrewingStand" => {
+            c.insert("BrewTime", Tag::Int(a.int("CookTime").unwrap_or(0) as i32));
+            c.insert("Fuel", Tag::Int(a.int("FuelAmount").unwrap_or(0) as i32));
+        }
+        "Beacon" => {
+            for (theirs, ours) in [("primary", "primary_effect"), ("secondary", "secondary_effect")] {
+                if let Some(effect) = a.int(theirs).and_then(being::effect) {
+                    c.insert(ours, Tag::String(format!("minecraft:{effect}")));
+                }
+            }
+        }
+        "Hopper" => c.insert("TransferCooldown", Tag::Int(a.int("TransferCooldown").unwrap_or(0) as i32)),
+        "Comparator" => c.insert("OutputSignal", Tag::Int(a.int("OutputSignal").unwrap_or(0) as i32)),
+        "Crafter" => {
+            let off = a.int("disabled_slots").unwrap_or(0);
+            c.insert("disabled_slots", Tag::IntArray((0..9).filter(|i| off >> i & 1 != 0).collect()));
+        }
+        "EndGateway" => {
+            let to: Vec<i32> = a.list("ExitPortal").unwrap_or(&[]).iter().filter_map(|n| Some(n.as_i64()? as i32)).collect();
+            // (Nothing: it has not been gone through yet.)
+            if to.len() == 3 && to.iter().any(|n| *n != 0) {
+                c.insert("exit_portal", Tag::IntArray(to));
+                c.insert("ExactTeleport", Tag::Byte(0));
+            }
+            c.insert("Age", Tag::Long(a.long("Age").unwrap_or(0)));
+        }
+        "Beehive" => {
+            let one = |t: &Tag| {
+                let bee = t.as_compound()?;
+                let mut saved = bee.compound("SaveData").cloned().unwrap_or_default();
+                saved.insert("identifier", Tag::String("minecraft:bee".into()));
+                let mut c = Compound::new();
+                c.insert("entity_data", Tag::Compound(living(&saved)?));
+                c.insert("ticks_in_hive", Tag::Int(0));
+                c.insert("min_ticks_in_hive", Tag::Int(bee.int("TicksLeftToStay").unwrap_or(600).clamp(0, 2400) as i32));
+                Some(Tag::Compound(c))
+            };
+            c.insert("bees", Tag::List(10, a.list("Occupants").unwrap_or(&[]).iter().filter_map(one).collect()));
+        }
+        "CopperGolemStatue" => {
+            let pose = ["standing", "sitting", "running", "star"][a.int("Pose").unwrap_or(0).clamp(0, 3) as usize];
+            b.cells[cell] = with_prop(s, "copper_golem_pose", pose);
+        }
+        // Something that a piston pushed as the world was saved is where it was going to.
+        "MovingBlock" => {
+            if let Some(s) = a.compound("movingBlock").and_then(|m| state(m).ok()) {
+                b.cells[cell] = s;
+                if let Some(inner) = a.compound("movingEntity").filter(|m| m.str("id") != Some("MovingBlock")) {
+                    return tell(b, cell, inner);
+                }
+            }
+        }
+        "BrushableBlock" => {
+            if let Some(item) = a.compound("item").map(item_from_disk).filter(|s| !s.is_empty()) {
+                c.insert("item", Tag::Compound(item.to_nbt()));
+            }
+        }
+        "TrialSpawner" => {
+            if let Some(named) = a.str("normal_config").zip(a.str("ominous_config")) {
+                c.insert("normal_config", Tag::String(named.0.into()));
+                c.insert("ominous_config", Tag::String(named.1.into()));
+            } else if let Some(kind) = trial(a) {
+                c.insert("normal_config", Tag::String(format!("minecraft:trial_chamber/{kind}/normal")));
+                c.insert("ominous_config", Tag::String(format!("minecraft:trial_chamber/{kind}/ominous")));
+            }
+        }
+        "Vault" if prop_value(s, "ominous") == Some("true") => {
+            let mut key = Compound::new();
+            key.insert("id", Tag::String("minecraft:ominous_trial_key".into()));
+            key.insert("count", Tag::Int(1));
+            let mut config = Compound::new();
+            config.insert("key_item", Tag::Compound(key));
+            config.insert("loot_table", Tag::String("minecraft:chests/trial_chambers/reward_ominous".into()));
+            c.insert("config", Tag::Compound(config));
+        }
         _ => {}
     }
     match a.list("Items") {
@@ -349,16 +476,95 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
         Some(l) if !l.is_empty() => c.insert("Items", items(l, |i| i)),
         _ => {}
     }
-    // What a chest gives when it is first opened: `loot_tables/chests/desert_pyramid.json`, or by Java's name for it.
-    if let Some(table) = a.str("LootTable").filter(|t| !t.is_empty()) {
-        let table = table.strip_prefix("loot_tables/").and_then(|t| t.strip_suffix(".json")).unwrap_or(table).to_ascii_lowercase();
-        c.insert("LootTable", Tag::String(if table.contains(':') { table } else { format!("minecraft:{table}") }));
-        c.insert("LootTableSeed", Tag::Long(a.int("LootTableSeed").unwrap_or(0)));
-    }
+    treasure(a, &mut c);
     if let Some(n) = a.str("CustomName").filter(|n| !n.is_empty()) {
         c.insert("CustomName", Tag::String(n.into()));
     }
     b.hold(cell, c, DATA_VERSION);
+}
+
+/// The loot tables that are not called the same: Java's names and Bedrock's. (Who looks for one takes the first.)
+const LOOT: [(&str, &str); 15] = [
+    ("chests/buried_treasure", "chests/buriedtreasure"),
+    ("chests/jungle_temple_dispenser", "chests/dispenser_trap"),
+    ("chests/shipwreck_map", "chests/shipwreck"),
+    ("chests/shipwreck_supply", "chests/shipwrecksupply"),
+    ("chests/shipwreck_treasure", "chests/shipwrecktreasure"),
+    ("chests/village/village_fisher", "chests/village/village_plains_house"),
+    ("chests/village/village_weaponsmith", "chests/village_blacksmith"),
+    ("chests/village/village_plains_house", "chests/village_two_room_house"),
+    ("chests/simple_dungeon", "chests/monster_room"),
+    ("archaeology/desert_pyramid", "entities/desert_pyramid_brushable_block"),
+    ("archaeology/desert_well", "entities/desert_well_brushable_block"),
+    ("archaeology/ocean_ruin_cold", "entities/cold_ocean_ruins_brushable_block"),
+    ("archaeology/ocean_ruin_warm", "entities/warm_ocean_ruins_brushable_block"),
+    ("archaeology/trail_ruins_common", "entities/trail_ruins_brushable_block_common"),
+    ("archaeology/trail_ruins_rare", "entities/trail_ruins_brushable_block_rare"),
+];
+
+/// A loot table by its name here.
+fn loot_table(theirs: &str) -> String {
+    let table = theirs.strip_prefix("loot_tables/").and_then(|t| t.strip_suffix(".json")).unwrap_or(theirs).to_ascii_lowercase();
+    // (Village houses have their name in both.)
+    match LOOT.iter().find(|l| l.1 == table && table != "chests/village/village_plains_house") {
+        Some(l) => format!("minecraft:{}", l.0),
+        None if table.contains(':') => table,
+        None => format!("minecraft:{table}"),
+    }
+}
+
+/// And by its file there.
+pub fn loot_table_there(ours: &str) -> String {
+    let table = ours.trim_start_matches("minecraft:");
+    // (Those that are called the same are the newer ones of two.)
+    let of = LOOT.iter().find(|l| l.0 == table && !matches!(table, "chests/village/village_weaponsmith" | "chests/village/village_plains_house" | "chests/simple_dungeon"));
+    format!("loot_tables/{}.json", of.map_or(table, |l| l.1))
+}
+
+/// What something gives when it is first opened (`loot_tables/chests/desert_pyramid.json`, or by Java's name for it), into `c`.
+pub fn treasure(a: &Compound, c: &mut Compound) {
+    if let Some(table) = a.str("LootTable").filter(|t| !t.is_empty()) {
+        c.insert("LootTable", Tag::String(loot_table(table)));
+        c.insert("LootTableSeed", Tag::Long(a.int("LootTableSeed").unwrap_or(0)));
+    }
+}
+
+/// The other way.
+pub fn treasure_there(be: &Compound, c: &mut Compound) {
+    if let Some(table) = be.str("LootTable").filter(|t| !t.is_empty()) {
+        c.insert("LootTable", Tag::String(loot_table_there(table)));
+        c.insert("LootTableSeed", Tag::Int(be.int("LootTableSeed").unwrap_or(0) as i32));
+    }
+}
+
+/// What a trial spawner makes, by the mob that is named in its data: Java has a name for each kind.
+fn trial(a: &Compound) -> Option<&'static str> {
+    const KINDS: [(&str, &str); 11] = [
+        ("breeze", "breeze"),
+        ("husk", "melee/husk"),
+        ("cave_spider", "small_melee/cave_spider"),
+        ("spider", "melee/spider"),
+        ("silverfish", "small_melee/silverfish"),
+        ("slime", "small_melee/slime"),
+        ("bogged", "ranged/poison_skeleton"),
+        ("stray", "ranged/stray"),
+        ("skeleton", "ranged/skeleton"),
+        ("zombie", "melee/zombie"),
+        ("baby_zombie", "small_melee/baby_zombie"),
+    ];
+    fn named(c: &Compound) -> Option<&str> {
+        let id = c.0.iter().find_map(|(k, v)| if matches!(k.as_str(), "TypeId" | "type") { v.as_str() } else { None });
+        id.or_else(|| {
+            c.0.iter().find_map(|(_, v)| match v {
+                Tag::Compound(c) => named(c),
+                Tag::List(_, l) => l.iter().filter_map(Tag::as_compound).find_map(named),
+                _ => None,
+            })
+        })
+    }
+    let mob = named(a)?.trim_start_matches("minecraft:");
+    let mob = mob.split_once('<').map_or(mob, |m| m.0);
+    KINDS.iter().find(|k| k.0 == mob).map(|k| k.1)
 }
 
 /// A chest that is one with the chest beside it says where that is.
@@ -376,8 +582,11 @@ fn pair(b: &mut Building, cell: usize, a: &Compound) {
 }
 
 /// An entity as Java saves it: its kind, how it stands, its name and the looks both keep alike.
-fn living(e: &Compound) -> Option<Compound> {
-    let (ty, mut c) = mob(e.str("identifier")?)?;
+pub fn living(e: &Compound) -> Option<Compound> {
+    let id = e.str("identifier").filter(|i| !i.is_empty())?;
+    // (`minecraft:zombie<minecraft:as_baby>` names how it came to be as well.)
+    let id = id.split_once('<').map_or(id, |i| i.0);
+    let (ty, mut c) = being::boat(id, e).or_else(|| mob(id))?;
     if let Some(l @ Tag::List(..)) = e.get("Rotation") {
         c.insert("Rotation", l.clone());
     }
@@ -389,19 +598,7 @@ fn living(e: &Compound) -> Option<Compound> {
         c.insert("Age", Tag::Int(e.int("Age").filter(|&a| a < 0).unwrap_or(-24_000) as i32));
         c.insert("IsBaby", Tag::Byte(1));
     }
-    match ty.name {
-        "item" => {
-            let item = e.compound("Item").map(item_from_disk).filter(|s| !s.is_empty())?;
-            c.insert("Item", Tag::Compound(item.to_nbt()));
-        }
-        "sheep" => {
-            c.insert("Color", Tag::Byte(e.int("Color").unwrap_or(0) as i8));
-            c.insert("Sheared", Tag::Byte(e.flag("Sheared") as i8));
-        }
-        "chest_minecart" | "hopper_minecart" => c.insert("Items", items(e.list("ChestItems").unwrap_or(&[]), |i| i)),
-        _ => {}
-    }
-    Some(c)
+    being::tell(ty, e, &mut c).then_some(c)
 }
 
 /// The other way: a building as Bedrock saves it, with the frames that are things on Java.
@@ -413,6 +610,31 @@ pub fn write(b: &Building) -> Vec<u8> {
     out
 }
 
+/// A frame as the block it is on Bedrock, and what is kept beside that.
+pub fn frame_there(e: &Compound, at: [i32; 3]) -> (Compound, Compound) {
+    let glows = e.str("id") == Some("minecraft:glow_item_frame");
+    let item = e.compound("Item").map(crate::game::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
+    let mut states = Compound::new();
+    states.insert("facing_direction", Tag::Int(e.int("Facing").unwrap_or(2) as i32));
+    states.insert("item_frame_map_bit", Tag::Byte(item.as_ref().is_some_and(|s| s.info().name == "filled_map") as i8));
+    states.insert("item_frame_photo_bit", Tag::Byte(0));
+    let mut block = Compound::new();
+    block.insert("name", Tag::String(if glows { "minecraft:glow_frame" } else { "minecraft:frame" }.into()));
+    block.insert("states", Tag::Compound(states));
+    block.insert("version", Tag::Int(bedrock_states::VERSION));
+    let mut actor = Compound::new();
+    actor.insert("id", Tag::String(if glows { "GlowItemFrame" } else { "ItemFrame" }.into()));
+    for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
+        actor.insert(k, Tag::Int(v));
+    }
+    if let Some(item) = item.as_ref().and_then(item_disk_nbt) {
+        actor.insert("Item", Tag::Compound(item));
+        actor.insert("ItemRotation", Tag::Float(e.int("ItemRotation").unwrap_or(0) as f32 * 45.0));
+        actor.insert("ItemDropChance", Tag::Float(1.0));
+    }
+    (block, actor)
+}
+
 /// Puts frames into a structure as the blocks they are there, where nothing else stands.
 fn frames(b: &Building, c: &mut Compound) {
     let Some(inner) = c.get_mut("structure").and_then(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) else { return };
@@ -420,22 +642,12 @@ fn frames(b: &Building, c: &mut Compound) {
     let [_, h, d] = b.size.map(|v| v as usize);
     let mut put: Vec<(usize, usize)> = Vec::new();
     for e in b.living() {
-        let glows = match e.nbt.str("id") {
-            Some("minecraft:item_frame") => false,
-            Some("minecraft:glow_item_frame") => true,
-            _ => continue,
-        };
+        if !matches!(e.nbt.str("id"), Some("minecraft:item_frame" | "minecraft:glow_item_frame")) {
+            continue;
+        }
         let at = [e.block_pos.x, e.block_pos.y, e.block_pos.z];
         let Some(cell) = b.place(at).filter(|&i| b.cells[i] == NONE || b.cells[i] == 0) else { continue };
-        let item = e.nbt.compound("Item").map(crate::game::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
-        let mut states = Compound::new();
-        states.insert("facing_direction", Tag::Int(e.nbt.int("Facing").unwrap_or(2) as i32));
-        states.insert("item_frame_map_bit", Tag::Byte(item.as_ref().is_some_and(|s| s.info().name == "filled_map") as i8));
-        states.insert("item_frame_photo_bit", Tag::Byte(0));
-        let mut block = Compound::new();
-        block.insert("name", Tag::String(if glows { "minecraft:glow_frame" } else { "minecraft:frame" }.into()));
-        block.insert("states", Tag::Compound(states));
-        block.insert("version", Tag::Int(bedrock_states::VERSION));
+        let (block, actor) = frame_there(&e.nbt, at);
         let block = Tag::Compound(block);
         let n = list.iter().position(|b| *b == block).unwrap_or_else(|| {
             list.push(block);
@@ -443,16 +655,6 @@ fn frames(b: &Building, c: &mut Compound) {
         });
         let i = ((at[0] as usize) * h + at[1] as usize) * d + at[2] as usize;
         put.push((i, n));
-        let mut actor = Compound::new();
-        actor.insert("id", Tag::String(if glows { "GlowItemFrame" } else { "ItemFrame" }.into()));
-        for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
-            actor.insert(k, Tag::Int(v));
-        }
-        if let Some(item) = item.as_ref().and_then(item_disk_nbt) {
-            actor.insert("Item", Tag::Compound(item));
-            actor.insert("ItemRotation", Tag::Float(e.nbt.int("ItemRotation").unwrap_or(0) as f32 * 45.0));
-            actor.insert("ItemDropChance", Tag::Float(1.0));
-        }
         let mut one = Compound::new();
         one.insert("block_entity_data", Tag::Compound(actor));
         data.push((i.to_string(), Tag::Compound(one)));

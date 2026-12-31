@@ -118,7 +118,7 @@ impl Sim {
     pub(super) fn plug_set_task(&mut self, id: i32, task: Option<&pl::MobTask>) -> Result<(), String> {
         self.plug_walker(id)?;
         let task = task.map(read_task).transpose()?;
-        self.with_mob(id, |m, _| duty::set_task(m, task)).unwrap_or_else(|| Err("no such entity".into()))
+        self.with_mob(id, |m, _| duty::set_task(m, task)).unwrap_or_else(|| Err(pl::fails::NO_ENTITY.into()))
     }
 
     pub(super) fn plug_task(&mut self, id: i32) -> Option<pl::MobTask> {
@@ -128,7 +128,7 @@ impl Sim {
     pub(super) fn plug_set_fighter(&mut self, id: i32, fighter: Option<&pl::Fighter>) -> Result<(), String> {
         self.plug_walker(id)?;
         let fighter = fighter.map(read_fighter).transpose()?;
-        self.with_mob(id, |m, cx| duty::set_fighter(m, cx, fighter)).unwrap_or_else(|| Err("no such entity".into()))
+        self.with_mob(id, |m, cx| duty::set_fighter(m, cx, fighter)).unwrap_or_else(|| Err(pl::fails::NO_ENTITY.into()))
     }
 
     pub(super) fn plug_fighter(&mut self, id: i32) -> Option<pl::Fighter> {

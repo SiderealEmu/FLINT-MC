@@ -1,0 +1,31 @@
+before every test
+  Alex joins as an operator at 0 -60 0 in survival
+  console runs setblock 2 -60 1 minecraft:oak_sign[rotation=4]
+
+test Who writes a shop on a sign has one
+  Alex uses 2 -60 1
+  Alex writes "[shop]" "16 bread" "2 Emerald" "Alex's"
+  Alex sees "This shop sells 16 Bread for 2 Emerald." in chat
+  check block 2 -60 1 minecraft:oak_sign{front_text:{messages:["§1[Shop]","16 bread","2 Emerald","Alex's"]}}
+  Alex uses 2 -60 1
+  Alex sees "That costs 2 Emerald." in chat
+  console runs give Alex emerald 5
+  Alex uses 2 -60 1
+  Alex sees "You bought 16 Bread." in chat
+  Alex has 16 minecraft:bread
+  Alex has 3 minecraft:emerald
+
+test A mistake leaves the sign as it was
+  Alex uses 2 -60 1
+  Alex writes "[Shop]" "16 braed" "2 emerald"
+  Alex sees "Under [Shop] stands what it sells" in chat
+  check block 2 -60 1 minecraft:oak_sign{front_text:{messages:["","","",""]}}
+
+test Nobody else opens one, and other signs are as they were
+  Bob joins at 0 -60 2 in survival
+  Bob uses 2 -60 1
+  Bob writes "§1[Shop]" "64 diamond" "1 dirt"
+  Bob sees "Only operators open shops." in chat
+  Bob uses 2 -60 1
+  Bob writes "Hello" "[Shop]"
+  check block 2 -60 1 minecraft:oak_sign{front_text:{messages:["Hello","[Shop]","",""]}}

@@ -272,8 +272,7 @@ fn forceload_per_dimension() {
     t.enter(Dim::Nether);
     assert!(t.forced.entities_tick((0, 0)));
     t.save_cmd();
-    let world = std::env::temp_dir().join(format!("flint-redstone-dims-forceload-{}", std::process::id()));
-    let file = Dim::Nether.folder(&world).join("data/minecraft/chunk_tickets.dat");
+    let file = Dim::Nether.folder(&t.dir).join("data/minecraft/chunk_tickets.dat");
     assert!(file.exists(), "saved in the Nether's own folder like 26.x");
     run(&mut t, "execute in minecraft:the_nether run forceload remove all");
     assert_eq!(Dim::all().filter(|&d| t.level_ticks(d)).collect::<Vec<_>>(), vec![Dim::Overworld]);
@@ -370,7 +369,7 @@ fn last_death_and_positions_by_dimension() {
 /// (`ChunkHolder.broadcastChanges`), each once and as it is in the end.
 #[test]
 fn blocks_that_change_together_are_sent_together() {
-    let mut t = sim("sections");
+    let mut t = sim("levels-sections");
     let (_a, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
     let (stone, dirt) = (st("stone", &[]), st("dirt", &[]));
     drain(&mut rx);

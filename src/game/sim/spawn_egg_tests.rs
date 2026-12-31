@@ -49,6 +49,7 @@ fn an_eggs_name_and_variants_go_to_its_mob() {
     }
     let m = hatch(&mut s, id, "horse_spawn_egg", r#"{"horse/variant":"black"}"#).unwrap();
     assert_eq!(m.data.int(meta::HORSE_ID_TYPE_VARIANT) & 255, 4);
+    assert_eq!((m.health, m.health <= 30.0), (m.max_health(), true), "a horse out of an egg is as healthy as it can be, not more");
     let m = hatch(&mut s, id, "villager_spawn_egg", r#"{"villager/variant":"minecraft:snow"}"#).unwrap();
     assert_eq!(mob::save::save(&m).compound("VillagerData").and_then(|d| d.str("type").map(String::from)).as_deref(), Some("minecraft:snow"));
 }
@@ -94,6 +95,7 @@ fn an_egg_of_its_own_kind_gives_a_mob_a_baby() {
         ("parrot", false),
         ("slime", false),
         ("frog", false),
+        ("wandering_trader", false),
     ] {
         s.mobs.list.clear();
         let parent = s.summon_nbt(kind, [2.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();

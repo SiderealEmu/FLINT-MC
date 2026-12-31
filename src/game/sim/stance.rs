@@ -145,7 +145,7 @@ mod tests {
         let from = s.players[&id].snap.pos;
         let to = crate::game::Pos { z: from.z + 0.2, ..from };
         s.moved(id, to);
-        let mut moving = |s: &mut crate::game::sim::Sim, ticks: u64| {
+        let moving = |s: &mut crate::game::sim::Sim, ticks: u64| {
             s.tick += ticks;
             s.stance_tick(id);
             s.players[&id].stance.moving

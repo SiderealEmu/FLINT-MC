@@ -314,9 +314,10 @@ impl Host for Mock {
     fn kick(&mut self, id: i32, reason: &str) {
         self.log.push(format!("kick {id} {reason}"));
     }
-    fn teleport(&mut self, id: i32, to: Location) {
+    fn teleport(&mut self, id: i32, to: Location) -> Result<i32, String> {
         let other = if let Dimension::Other(_) = to.dimension { format!(" in {:?}", to.dimension) } else { String::new() };
         self.log.push(format!("tp {id} {} {} {}{other}", to.x, to.y, to.z));
+        Ok(id)
     }
     fn set_game_mode(&mut self, id: i32, mode: GameMode) {
         self.log.push(format!("mode {id} {mode:?}"));
@@ -331,7 +332,7 @@ impl Host for Mock {
     fn hold_still(&mut self, _: &str, id: i32, still: bool) {
         self.log.push(format!("still {id} {still}"));
     }
-    fn hide_player(&mut self, id: i32, seen_by: Option<String>) {
+    fn hide_player(&mut self, id: i32, seen_by: Option<Viewers>) {
         self.log.push(format!("hide {id} {seen_by:?}"));
     }
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {
@@ -669,25 +670,33 @@ impl Host for Mock {
         self.log.push(format!("drop {} {} at {} {} {}", item.id, item.name.as_deref().unwrap_or("-"), at.x, at.y, at.z));
         Ok(900)
     }
-    fn damage(&mut self, id: i32, amount: f32, _attacker: Option<i32>) -> bool {
-        self.log.push(format!("hurt {id} by {amount}"));
-        true
+    fn damage(&mut self, id: i32, amount: f32, _attacker: Option<i32>, kind: Option<&str>) -> Result<bool, String> {
+        self.log.push(format!("hurt {id} by {amount}{}", kind.map(|k| format!(" ({k})")).unwrap_or_default()));
+        Ok(true)
     }
     fn add_effect(&mut self, id: i32, effect: &Effect) -> bool {
         self.log.push(format!("effect {id} {} {}", effect.id, effect.amplifier));
         true
     }
-    fn play_sound(&mut self, _category: Option<SoundCategory>, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
+    fn play_sound(&mut self, _category: Option<SoundCategory>, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<&[i32]>) {
         self.log.push(format!("sound {sound} {only:?}"));
     }
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {
         self.log.push(format!("quiet {player} {sound:?}"));
     }
-    fn spawn_particle(&mut self, shown: Particles, _only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle(&mut self, shown: Particles, _only: Option<&[i32]>) -> Result<(), String> {
         self.log.push(format!("particle {} x{}{}", shown.particle, shown.count, if shown.far { " from afar" } else { "" }));
         Ok(())
     }
-    fn game_rule(&self, name: &str) -> Option<String> {
+    fn set_game_rule(&mut self, name: &str, value: Option<&str>, of: Option<Dimension>) -> Result<(), String> {
+        self.log.push(format!("rule {name} {value:?} {of:?}"));
+        Ok(())
+    }
+    fn set_time_of_day(&mut self, ticks: Option<u32>, of: Option<Dimension>) -> Result<(), String> {
+        self.log.push(format!("time {ticks:?} {of:?}"));
+        Ok(())
+    }
+    fn game_rule(&self, name: &str, _of: Option<Dimension>) -> Option<String> {
         (name == "keep_inventory").then(|| "false".into())
     }
     /// Grass at y 64 under glass at 65, all of one chunk; no other chunk was ever made.
@@ -1666,9 +1675,17 @@ fn a_plugin_has_worlds_of_its_own() {
         assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(steve.clone()), &args(a)));
         g.take()
     };
-    let made = "world arena:arena WorldGround::Empty None";
+    // Nobody loses anything there, and it is noon.
+    let made = [
+        "world arena:arena WorldGround::Empty None",
+        "rule advance_time Some(\"false\") Some(Dimension::Other(50))",
+        "rule keep_inventory Some(\"true\") Some(Dimension::Other(50))",
+        "rule spawn_mobs Some(\"false\") Some(Dimension::Other(50))",
+        "time Some(6000) Some(Dimension::Other(50))",
+        "arena holds 16",
+    ];
     // Nothing is built, and nobody sent there, before the chunks are ready.
-    assert_eq!(run(&mut rt, &mut g, "arena", &[]), [made, "arena holds 16"]);
+    assert_eq!(run(&mut rt, &mut g, "arena", &[]), made);
     let chunk = ChunkPos { dimension: Dimension::Other(50), x: 0, z: 0 };
     rt.on_chunks_ready(&mut g, "warden", &[chunk]);
     assert!(g.take().is_empty(), "only the plugin that asked hears");
@@ -1678,14 +1695,14 @@ fn a_plugin_has_worlds_of_its_own() {
     assert_eq!(there.len(), 3, "{there:?}");
     // The next time there is a floor.
     g.blocks.insert((0, 64, 0), "minecraft:glass".into());
-    assert_eq!(run(&mut rt, &mut g, "arena", &[]), [made, "arena holds 16"]);
+    assert_eq!(run(&mut rt, &mut g, "arena", &[]), made);
     rt.on_chunks_ready(&mut g, "arena", &[chunk]);
     assert_eq!(g.take(), ["arena releases 1", &there[2]]);
     // A fresh one, once the old one is gone.
     assert_eq!(run(&mut rt, &mut g, "arena", &["new"]), ["arena removes arena:arena", "msg 1 The arena is swept clean."]);
     std::thread::sleep(Duration::from_millis(60));
     rt.tick(&mut g);
-    assert_eq!(g.take(), [made, "arena holds 16"]);
+    assert_eq!(g.take(), made);
     let wild = run(&mut rt, &mut g, "wild", &["7"]);
     assert!(wild.iter().any(|l| l == "world arena:wild WorldGround::Like(Dimension::Overworld) Some(7)"), "{wild:?}");
     assert!(run(&mut rt, &mut g, "wild", &["end"])[0] == "arena removes arena:wild");
@@ -1740,7 +1757,7 @@ fn plugins_look_after_single_players() {
     let mut rt = start(&dir, &mut g);
     let cmds = rt.take_commands().expect("commands");
     let steve = g.get(1).unwrap();
-    let mut run = |rt: &mut Runtime, g: &mut Mock, name: &str, a: &[&str]| {
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str, a: &[&str]| {
         assert!(rt.on_command(g, command(&cmds, name), CommandSender::Player(steve.clone()), &args(a)));
         g.take()
     };
@@ -1795,7 +1812,7 @@ fn plugins_look_after_single_players() {
     assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Death, "Steve drowned"), say("§4Steve drowned"));
     assert!(g.take().is_empty());
     let gone = run(&mut rt, &mut g, "vanish", &[]);
-    let away = [format!("unnoticed 1 {:?}", Onlookers::all()), "hide 1 Some(\"staff.vanish\")".into()];
+    let away = [format!("unnoticed 1 {:?}", Onlookers::all()), "hide 1 Some(Viewers::WithPermission(\"staff.vanish\"))".into()];
     assert_eq!(gone[..2], away);
     assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Quit, "Steve left the game"), Announce::Silent);
     assert_eq!(rt.on_announce(&mut g, &steve, Announcement::Join, "Steve joined the game"), Announce::Silent);
@@ -1974,7 +1991,7 @@ fn storage_survives_restarts_and_plugins_talk() {
     let away = Player { location: at(100.5, 70.0, -30.5), ..steve.clone() };
     assert_eq!(run(&mut rt, &mut g, "sethome", &away), ["msg 1 Home set"]);
     assert!(rt.has_timers(), "a changed store keeps the plugin clock running until it is saved");
-    assert_eq!(run(&mut rt, &mut g, "home", &steve), ["tp 1 100.5 70 -30.5", "sound minecraft:entity.enderman.teleport Some(1)", "msg 1 Welcome home"]);
+    assert_eq!(run(&mut rt, &mut g, "home", &steve), ["tp 1 100.5 70 -30.5", "sound minecraft:entity.enderman.teleport Some([1])", "msg 1 Welcome home"]);
     // One in a data pack's dimension is kept by the dimension's id: its number may be another
     // the next time, and the dimension may be gone.
     let moon = Player { location: Location { dimension: Dimension::Other(3), ..at(8.5, 40.0, 8.5) }, ..steve.clone() };
@@ -2161,7 +2178,7 @@ fn a_plugin_listens_for_whoever_calls() {
         (list.join().unwrap(), g.take())
     };
     let ok = "{\"status\":\"ok\"}\r\n";
-    let reward = |uuid: &str, id: i32| [format!("run execute as {uuid} at @s run give @s diamond"), format!("sound minecraft:entity.player.levelup Some({id})")];
+    let reward = |uuid: &str, id: i32| [format!("run execute as {uuid} at @s run give @s diamond"), format!("sound minecraft:entity.player.levelup Some([{id}])")];
     let steve = g.get(1).unwrap();
     let (answer, log) = vote(&mut rt, &mut g, "steve", &token);
     assert_eq!((answer.as_str(), &log[0][..], &log[1..]), (ok, "broadcast steve, a list, 1", &reward(&steve.uuid, 1)[..]));
@@ -2415,7 +2432,7 @@ fn plugins_answer_each_other() {
     assert_eq!(ask("nobody balance"), all("nobody has no answer to that"));
     // Not itself, and not one that waits.
     assert_eq!(ask("showcase joins"), all("showcase has no answer to that"));
-    assert_eq!(ask("misbehave back"), all("misbehave: Err(\"showcase waits for an answer itself\")"));
+    assert_eq!(ask("misbehave back"), all("misbehave: showcase waits for an answer itself"));
     // The time an answer takes is not that of the one who asks: these are 750 ms in one call
     // that may take 400.
     assert_eq!(ask("misbehave,misbehave,misbehave slow 250"), all("misbehave: at last, misbehave: at last, misbehave: at last"));
@@ -2687,7 +2704,7 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     let mut rt = Runtime::load(&Settings { timeout_ms: 300, ..settings(&dir) }).unwrap();
     rt.enable_all(&mut g);
     let cmds = rt.take_commands().unwrap();
-    let mut run = |rt: &mut Runtime, g: &mut Mock, name: &str| {
+    let run = |rt: &mut Runtime, g: &mut Mock, name: &str| {
         let t = Instant::now();
         rt.on_command(g, command(&cmds, name), CommandSender::Console, &[]);
         (g.take(), t.elapsed())
@@ -2908,6 +2925,12 @@ fn a_plugin_of_an_older_api_runs() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What plugins may not do is still called what it was when that was written (`no_links`).
+#[test]
+fn the_sandbox_is_put_together() {
+    linker(&engine().unwrap()).map(|_| ()).unwrap();
+}
+
 #[test]
 fn bad_plugin_files_are_refused() {
     let Some(dir) = folder("refused", &["hello"]) else { return };
@@ -2966,7 +2989,7 @@ fn graves_keep_what_the_dead_had() {
     let sword = stack("minecraft:diamond_sword", 1);
 
     // A bond takes something in the hand, and three levels.
-    let mut bind = |rt: &mut Runtime, g: &mut Mock, held_item: Option<ItemStack>, level: i32| {
+    let bind = |rt: &mut Runtime, g: &mut Mock, held_item: Option<ItemStack>, level: i32| {
         let who = Player { held_item, level, ..steve.clone() };
         assert!(rt.on_command(g, command(&cmds, "soulbound"), CommandSender::Player(who), &[]));
         (g.take().join("|"), g.inv.get(&1).and_then(|inv| inv[0].clone()))
@@ -3200,6 +3223,75 @@ fn a_plugin_in_javascript_runs_as_any_other() {
     let steve = Player { location: Location { x: 3.0, z: -20.0, ..steve.location.clone() }, ..steve };
     assert!(run(&mut rt, &mut g, &steve, &["wheat"]).is_empty());
     assert_eq!(wait_for(&mut rt, &mut g, 1), ["msg 1 §6The ripe wheat around is good for 600 cookies."]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `storage.homes ??= {}` at the top of a script's file, where nothing runs yet: each copy of the script does that,
+/// and only what the one that is enabled does stays.
+#[test]
+fn a_script_keeps_things_at_the_top_of_its_file() {
+    if !super::scripts::tests::can_run() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("flint-plugins-keeps-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let code = "storage.homes ??= { first: 1 }
+const homes = storage.homes, before = storage.starts ?? 0
+storage.starts = before + 1
+storage.list ??= []
+storage.list.push(storage.starts)
+const visits = storage.table('visits', 0)
+visits.all++
+db.run('CREATE TABLE IF NOT EXISTS seen (n INTEGER)')
+db.run('INSERT INTO seen VALUES (?)', storage.starts)
+if (homes.broken) homes.broken.gone.away
+const says = () => JSON.stringify([homes, storage.starts, storage.list, visits.all, db.all('SELECT n FROM seen').map(row => row.n)])
+export default {
+  jobs: { count: given => given + 1 },
+  commands: {
+    async keeps({ reply, args }) {
+      if (args[0]) homes[args[0]] = await job('count', 6)
+      reply(says())
+    },
+  },
+}";
+    std::fs::write(dir.join("keeps.js"), code).unwrap();
+    let load = || {
+        let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+        rt.content();
+        rt
+    };
+    let says = |rt: &mut Runtime, g: &mut Mock, words: &[&str]| {
+        let cmds = rt.take_commands().unwrap_or_else(|| panic!("no commands"));
+        let steve = g.get(1).unwrap();
+        assert!(rt.on_command(g, command(&cmds, "keeps"), CommandSender::Player(steve), &args(words)));
+        wait_for(rt, g, 1)
+    };
+    let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
+    let mut first = load();
+    first.enable_all(&mut g);
+    g.take();
+    assert_eq!(says(&mut first, &mut g, &["cave"]), [r#"msg 1 [{"first":1,"cave":7},1,[1],1,[1]]"#]);
+    // (As in a live update: the next server's plugins are ready while those of the old one still run and keep things.)
+    let mut second = load();
+    first.disable_all(&mut g);
+    drop(first);
+    second.enable_all(&mut g);
+    g.take();
+    assert_eq!(says(&mut second, &mut g, &[]), [r#"msg 1 [{"first":1,"cave":7},2,[1,2],2,[1,2]]"#]);
+    second.disable_all(&mut g);
+    drop(second);
+    // What is wrong with it only now, with what is there, is told as anything else.
+    let kept = dir.join("keeps").join("storage.json");
+    let text = std::fs::read_to_string(&kept).unwrap();
+    std::fs::write(&kept, text.replace("cave", "broken")).unwrap();
+    let mut third = load();
+    third.enable_all(&mut g);
+    assert!(!third.list()[0].2);
+    let why = third.standings()[0].why.clone();
+    assert!(why.as_ref().is_some_and(|why| why.contains("away")), "{why:?}");
+    assert!(std::fs::read_to_string(&kept).unwrap().contains(r#""starts":"2""#));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -198,13 +198,12 @@ impl Plugin for Quests {
         Ok(quests)
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         self.begins(&player);
-        Outcome::Allow
     }
 
-    fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) -> Outcome {
-        let Some(log) = self.logs.get_mut(&player.id) else { return Outcome::Allow };
+    fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) {
+        let Some(log) = self.logs.get_mut(&player.id) else { return };
         let of_it = |c: &&Counted| match log.now.map(|n| &QUESTS[n].goal) {
             Some(Goal::Count(kind, end)) => c.kind == *kind && c.what.ends_with(end),
             Some(Goal::Way) => c.kind == "custom",
@@ -215,10 +214,9 @@ impl Plugin for Quests {
             log.done += more as u32;
             self.look(&player);
         }
-        Outcome::Allow
     }
 
-    fn on_inventory_change(&mut self, player: Player, changes: Vec<InventoryChange>) -> Outcome {
+    fn on_inventory_change(&mut self, player: Player, changes: Vec<InventoryChange>) {
         let now = self.logs.get(&player.id).and_then(|log| log.now);
         if let Some(Goal::Bring(item)) = now.map(|n| &QUESTS[n].goal) {
             let is = |i: &Option<ItemStack>| i.as_ref().is_some_and(|i| i.id == *item);
@@ -226,14 +224,12 @@ impl Plugin for Quests {
                 self.look(&player);
             }
         }
-        Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         if let Some(log) = self.logs.remove(&player.id) {
             log.keep(&player.uuid);
         }
-        Outcome::Allow
     }
 
     fn disable(&mut self) {

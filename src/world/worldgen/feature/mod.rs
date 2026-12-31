@@ -43,7 +43,7 @@ pub trait Place: Send + Sync {
 pub type Feature = dyn Place;
 
 /// Feature types not ported yet: they place nothing (listed once in the log).
-struct Unported(String);
+struct Unported;
 
 impl Place for Unported {
     fn place(&self, _: &Features, _: &mut Region, _: &mut Random, _: P) -> bool {
@@ -93,7 +93,7 @@ fn parse_type(v: &Value) -> R<Arc<Feature>> {
     if unported().lock().unwrap().insert(t.to_string()) {
         log::debug!("feature type {t} is not ported yet");
     }
-    Ok(Arc::new(Unported(t.to_string())))
+    Ok(Arc::new(Unported))
 }
 
 /// Feature types met that are not ported (they place nothing).
@@ -173,6 +173,7 @@ pub fn placed_id(name: &str) -> u32 {
     i
 }
 
+#[cfg(test)]
 pub fn placed_name(id: u32) -> String {
     placed_names().lock().unwrap().0.get(id as usize).cloned().unwrap_or_default()
 }
@@ -293,7 +294,7 @@ impl Features {
         let g = Features::get();
         let (mut steps, mut placed) = (g.steps.clone(), g.placed.clone());
         let mut list: Vec<Vec<u32>> = vec![Vec::new(); TOP_LAYER_MODIFICATION + 1];
-        let mut add = |list: &mut Vec<Vec<u32>>, step: usize, id: u32| {
+        let add = |list: &mut Vec<Vec<u32>>, step: usize, id: u32| {
             if !list[step].contains(&id) {
                 list[step].push(id);
             }
@@ -479,12 +480,6 @@ impl Decorator {
         let Some(c) = &self.cycle else { return Ok(()) };
         let names: Vec<String> = c.iter().map(|&b| crate::data::start_files::full(crate::data::blocks::registry().biomes[b as usize].0)).collect();
         Err(format!("Feature order cycle found, involved sources: [{}]", names.join(", ")))
-    }
-
-    /// `applyBiomeDecoration` for the region's centre chunk. `structures` (when structures
-    /// are on): the generator and the chunk's references (`structure::chunk_references`).
-    pub fn decorate(&self, l: &mut Region, structures: Option<(&super::terrain::Generator, &[(usize, Vec<super::structure::Shared>)])>) {
-        self.decorate_steps(l, structures, u32::MAX, &[])
     }
 
     /// `decorate` for the generation steps whose bit is set in `steps` only. Each feature's

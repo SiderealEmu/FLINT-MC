@@ -26,7 +26,9 @@ mod turn;
 mod tests;
 
 pub use said::PICK_SLOT;
-pub use tables::{Phase, Tables, of, protocols};
+#[cfg(test)]
+pub use tables::protocols;
+pub use tables::{Phase, Tables, of};
 
 use crate::java::packets::cb;
 use crate::nbt::Tag;
@@ -218,6 +220,14 @@ impl Older {
         o.clocks = k.clocks.iter().filter_map(|(n, t, on)| Some((*names.iter().find(|&&c| c == n)?, (*t, *on)))).collect();
         (o.time, o.keys, o.turned, o.spectates, o.book) = (k.time, k.keys, k.turned, k.spectates, k.book);
         Some(o)
+    }
+
+    /// The client goes back to where it is told of the registries, and forgets the world. It says
+    /// things of play until it answers.
+    fn start_over(&mut self) {
+        let Some(fresh) = Self::new(self.v) else { return };
+        let waiting = std::mem::take(&mut self.waiting);
+        *self = Older { out: Phase::Configuration, inn: self.inn, seed: self.seed, pack: self.pack, waiting, ..*fresh };
     }
 
     /// A packet of play that only they have, by its name.

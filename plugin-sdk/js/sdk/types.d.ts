@@ -6,7 +6,28 @@ export type Bytes = Uint8Array | ArrayBuffer | string | object
 export type HasId = number | { id: number }
 /** A stack of items, or the id of one: `'minecraft:diamond'`. */
 export type ItemLike = string | ItemStackLike
-/** A place in the world is asked these. (`{ ...place }` and what comes out of `storage` have only the numbers.) */
+/** Words with colours: a text with `§` codes, or as the game's `/tellraw` has them. What a click does and what the mouse shows are there in messages. */
+export type Words = string | ColoredWords | (string | ColoredWords)[]
+export interface ColoredWords {
+  text: string
+  /** Bedrock players see the nearest colour that they have. */
+  color?: ColorName | `#${string}`
+  bold?: boolean
+  italic?: boolean
+  underlined?: boolean
+  strikethrough?: boolean
+  obfuscated?: boolean
+  /** What follows, like this one unless it says otherwise. */
+  extra?: (string | ColoredWords)[]
+  /** `'/trade accept'`, an address, or `{ suggestCommand: '/msg Ada ' }`. */
+  click?: string | Click
+  click_event?: { action: 'run_command' | 'suggest_command' | 'open_url' | 'copy_to_clipboard'; command?: string; value?: string; url?: string }
+  clickEvent?: ColoredWords['click_event']
+  hover?: Words
+  hover_event?: { action: 'show_text'; value?: Words; contents?: Words }
+  hoverEvent?: ColoredWords['hover_event']
+}
+/** A place in the world is asked these. (`{ ...place }` has only the numbers.) */
 interface Place {
   /** How many blocks it is to there. `Infinity` if that is another dimension. */
   distance(to: LocationLike | BlockPosLike | Vec3 | Somewhere): number
@@ -33,11 +54,26 @@ export interface BlockPos extends Place {
 }
 /** A place in the world as a list, or whoever is there: a player or an entity is where it was seen. */
 export type Somewhere = [x: number, y: number, z: number, dimension?: DimensionLike] | { location: Location }
+/** A colour by its name: those of the chat, and the dyes' for what the chat does not have. Leather is as red as red dye. */
+export type ColorName =
+  | 'black' | 'dark_blue' | 'dark_green' | 'dark_aqua' | 'dark_red' | 'dark_purple' | 'gold' | 'gray' | 'dark_gray' | 'blue' | 'green' | 'aqua' | 'red' | 'light_purple' | 'yellow' | 'white'
+  | 'orange' | 'magenta' | 'light_blue' | 'lime' | 'pink' | 'light_gray' | 'cyan' | 'purple' | 'brown'
 /** The same where no world belongs to it. */
 export type Point = [x: number, y: number, z: number] | { location: Location }
 
-/** Everything the server can be asked. Calls that cannot be done throw an `Error` that says why. */
+/** Everything the server can be asked. A call that cannot be done throws a `ServerError` that says why. */
 export const server: Server
+/** Why the server did not do something. */
+export class ServerError extends Error {
+  /** `gone`: whom or what it was about is not there (any more); `not-loaded`: the land there is not; `not-allowed`: the owner lets no plugin, or not this one, do that. */
+  readonly kind: 'gone' | 'not-loaded' | 'not-allowed' | 'other'
+}
+
+/**
+ * A text whose letters go from one colour to the next: `gradient('Welcome', '#ff0000', '#ffff00')`. (A single colour is a code: `§#ff8800Hello`.
+ * Bedrock players see the nearest of the colours they have.)
+ */
+export function gradient(text: string, ...through: `#${string}`[]): string
 
 export interface CommandCall {
   /** Who runs it. `undefined`: the console, or a command block. */
@@ -57,19 +93,40 @@ export type Recipe = (Omit<CustomRecipe, 'name'> & { name?: string }) | GameReci
  */
 export interface GameRecipe {
   name?: string
-  type?: 'shaped' | 'shapeless' | 'smelting' | 'blasting' | 'smoking' | 'campfire_cooking' | 'stonecutting' | 'smithing' | `minecraft:${string}`
+  type?: 'shaped' | 'shapeless' | 'smelting' | 'blasting' | 'smoking' | 'campfire_cooking' | 'stonecutting' | 'smithing' | 'brewing' | `minecraft:${string}`
   pattern?: string[]
+  /** The same as `pattern`. */
+  shape?: string[]
   key?: Record<string, string>
-  ingredients?: string[]
+  /** What goes into it; for a `pattern` the same as `key`. */
+  ingredients?: string[] | Record<string, string>
   /** What is cooked or cut. */
   ingredient?: string
+  /** The same as `ingredient`. */
+  input?: string
+  smelting?: string
+  blasting?: string
+  smoking?: string
+  campfire_cooking?: string
+  /** A template, what it is put on, and what goes with it. */
+  smithing?: string[]
+  /** The bottle that is brewed, `'awkward_potion'`, with a `reagent`. */
+  brewing?: string
+  reagent?: string
   template?: string
   base?: string
   addition?: string
-  result: string | { id: string; count?: number }
+  result?: string | { id: string; count?: number }
+  /** The same as `result`. */
+  output?: string
+  count?: number
   /** How long it takes there: 200 ticks in a furnace, half as long in a blast furnace or smoker, three times on a campfire. */
   cookingtime?: Time
+  /** The same as `cookingtime`. */
+  time?: Time
   experience?: number
+  /** The same as `experience`. */
+  xp?: number
 }
 /**
  * A part of a command: a word of it (`'give'`), or a name with what is to be typed there:
@@ -87,6 +144,8 @@ export interface CommandArg {
   max?: number
   /** One of these words. */
   choices?: string[]
+  /** What could stand there, for a `text`: words that players are shown while they type (Java only), others may be typed as well. */
+  complete?: string[] | ((call: CommandCall) => Iterable<string | number>)
 }
 /** A command: what it does (`run`), and what else belongs to it. Functions beside `run` are words behind it (`CommandWords`). */
 export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
@@ -95,15 +154,21 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * `run`, and `given` has what was typed. Without them it takes any words, in `args`.
    *
    * As a text: `'give <to:player> [count:1..64]'`. What stands in `[ ]` may be left out. Behind the colon is
-   * what is to be typed there: a kind (`player`, `whole`, `block`, `yes-no`, `rest`...), the least and the most, or words to choose
+   * what is to be typed there: a kind (`player`, `whole`, `block`, `yes-no`, `duration`, `rest`...), the least and the most, or words to choose
    * from (`on|off`).
    */
   forms?: string | Array<string | Part[]>
   /**
    * The same by the names of the parts, one behind the other: `{ to: 'player', amount: '1..1000', reason: 'text?' }`. What ends in a `?` may be
    * left out. `{ amount: { type: 'whole', min: 1, max: 1000, optional: true } }` says it in more words. A `text` at the end takes all that is typed there.
+   * A text is read as `forms` is: `'<to:player> [reason...]'`.
    */
-  args?: Record<string, string | string[] | CommandTakesLike | CommandArg> | Array<string | (CommandArg & { name: string })>
+  args?: string | Record<string, string | string[] | CommandTakesLike | CommandArg> | Array<string | (CommandArg & { name: string })>
+  /**
+   * How long each player waits until they can use it again: `'30s'`, `'1d'`. They are told how long that still is. It outlasts a restart, and
+   * does not begin when `run` returns `false`, says `refuse(...)` or fails. The console never waits.
+   */
+  cooldown?: Time
   /**
    * Runs it. A text it returns is the answer; returning `false` shows how it is used;
    * `refuse` says in red why it cannot be done.
@@ -111,7 +176,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
    * a list of players, a place, an item... A part that was not typed is not there. The call has them by these names as well
    * (`run({ player, to, amount })`), and they follow it, without `forms` the words of `args`: `run({ player }, name = 'home')`.
    */
-  run?(call: CommandCall & { given: Record<string, any>; reply(message: string): void; refuse(why: string): void } & Record<string, any>, ...given: any[]): boolean | string | void | Promise<string | void>
+  run?(call: CommandCall & { given: Record<string, any>; reply(message: Words): void; refuse(why: string): void } & Record<string, any>, ...given: any[]): boolean | Words | void | Promise<boolean | Words | void>
   /** Words that could stand where the last of `args` is; the SDK leaves out those that do not fit. */
   complete?(call: CommandCall): string[] | void
 }
@@ -120,7 +185,7 @@ export interface Command extends Omit<CommandSpecLike, 'name' | 'forms'> {
  * '<name>', run() {} } }` is `/home`, `/home set` and `/home delete <name>`. `args` has what follows these words.
  */
 export interface CommandWords {
-  [word: string]: Command | CommandWords | ((...of: Parameters<NonNullable<Command['run']>>) => boolean | string | string[] | void | Promise<string | void>) | CommandSpecLike[keyof CommandSpecLike] | Command['forms']
+  [word: string]: Command | CommandWords | ((...of: Parameters<NonNullable<Command['run']>>) => boolean | Words | void | Promise<boolean | Words | void>) | CommandSpecLike[keyof CommandSpecLike] | Command['forms']
 }
 
 export interface Word {
@@ -151,6 +216,15 @@ export type PluginSettingTakes =
   | { numbers: Record<string, number> }
   /** Names with a text each: servers and their addresses. */
   | { words: Record<string, string> }
+/** The same as others write it. */
+export type PluginSettingAsOthers = {
+  type?: 'boolean' | 'integer' | 'number' | 'string' | 'password' | 'enum' | 'duration' | 'list'
+  default?: boolean | number | string | string[]
+  min?: number
+  max?: number
+  options?: string[]
+  description?: string
+}
 /** Names with a number each, such as a place, or with a text each say what they are without `numbers` and `words`. */
 export type PluginSettingNames<Of> = Record<string, Of> & {
   [own in 'about' | 'toggle' | 'whole' | 'number' | 'text' | 'secret' | 'choice' | 'time' | 'texts' | 'numbers' | 'words' | 'least' | 'most' | 'initial' | 'default']?: never
@@ -164,7 +238,7 @@ export type TagsKind = 'block' | 'item' | 'entity-type' | 'fluid' | 'biome' | 'd
 /** What the plugin adds to the game. It is put together once, when the plugin is built. */
 export interface Adds extends Partial<Content> {
   /** Puts blocks, items and other things into tags: the game's or your own. */
-  tags?: { kind: TagsKind; tag: string; members: string[] }[]
+  tags?: { kind: TagsKind; tag: string; members: string[] }[] | { [kind in TagsKind]?: Record<string, string[] | string> }
 }
 
 /**
@@ -178,11 +252,27 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
   /** Commands by their names. One that always says the same can be just the text. */
   commands?: Record<string, Command | (Command & CommandWords) | NonNullable<Command['run']> | string>
   /**
+   * Rights that the server's owner can give and take (`/perm`): `{ 'gems.give': { description: 'Give gems away', default: 'op' } }`.
+   * They begin with the plugin's id. One that only stands at a command (`permission`) need not be here.
+   */
+  permissions?: Record<string, string | PermissionLike> | string[]
+  /**
    * Words that anybody's texts can hold in braces, by what stands behind the plugin's id and a dot:
    * in a plugin `bank`, `words: { balance: player => coins(player) }` is what `{bank.balance}`
    * stands for. (`fillIn` puts them into a text.)
    */
   words?: Record<string, Word | Word['say']>
+  /**
+   * People who are no players, and stand somewhere as long as the plugin runs:
+   * `{ keeper: { at: [10, 64, 3], name: 'Otto', skin: 'Notch', watches: 8, onClick(player) { ... } } }`. The world does not
+   * keep them, so none is left behind and none stands there twice.
+   */
+  npcs?: Record<string, StandingNpc>
+  /**
+   * Texts that float somewhere as long as the plugin runs: `{ welcome: { at: [0, 66, 0], text: ['§6Welcome', 'to my server'] } }`.
+   * With a function for a `text` it is asked again and again, `every: '10s'` or what else is said there.
+   */
+  holograms?: Record<string, Hologram>
   /**
    * What the server's owner can set, by its name: `{ welcome: { toggle: true, about: 'Greet players who join.' } }`.
    * `'prices.sword'` is `sword` in the table `[prices]` of the file. Flint writes `plugins/<id>/config.toml`,
@@ -191,7 +281,9 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
    *
    * `true`, `5`, `0.5` and `'Hello'` are short for a toggle, a whole number, a number and a text.
    */
-  settings?: Record<string, PluginSetting | boolean | number | string | string[] | PluginSettingNames<number> | PluginSettingNames<string>>
+  settings?: Record<string, PluginSetting | PluginSettingAsOthers | boolean | number | string | string[] | PluginSettingNames<number> | PluginSettingNames<string>>
+  /** What is in the `storage` at first, as long as nothing else is there: `storage: { wins: {} }`. */
+  storage?: Record<string, unknown>
   /** Work for other cores, by its name: `job` has it done, in a copy of the plugin that knows nothing of what this one keeps. */
   jobs?: Record<string, Job>
   /**
@@ -203,8 +295,17 @@ export interface Plugin extends Partial<Omit<PluginInfoLike, 'authors' | 'settin
   land?: Record<string, (chunk: LandChunk) => void> | ((chunk: LandChunk) => void)
   /** The server starts, or the plugin is loaded again. If this throws, the plugin does not run. */
   enable?(): void | Promise<void>
+  /** The same as `enable`. */
+  onEnable?(): void | Promise<void>
   /** The server stops, or the plugin is loaded again: the last chance to save something. */
   disable?(): void
+  /** The same as `disable`. */
+  onDisable?(): void
+}
+export interface PermissionLike {
+  description?: string
+  /** Who has it when the owner said nothing about it: `'everyone'`, operators (`'op'`), or an operator level. Without this: operators. */
+  default?: 'everyone' | 'op' | boolean | number
 }
 /** A piece of work. What it is given and gives back is whatever JSON can say, or bytes. */
 export type Job = (input: any, at: { progress(part: unknown): void }) => unknown
@@ -316,10 +417,12 @@ export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 
 /** A number of ticks (twentieths of a second), or `'30s'`, `'10m'`, `'1h 30m'`. */
 export type Time = number | string
-/** Runs something once, this long from now. Returns the task's number. */
-export function after<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
-/** Runs something again and again, every so often. Returns the task's number. */
-export function every<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): number
+/** The number of a task, which can be cancelled. */
+export type Task = number & { cancel(): void }
+/** Runs something once, this long from now. `cancel(task)` or `task.cancel()` ends it. */
+export function after<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): Task
+/** Runs something again and again, every so often. `cancel(task)` or `task.cancel()` ends it. */
+export function every<A extends unknown[]>(time: Time, run: (...args: A) => unknown, ...args: A): Task
 /** Ends a task of `after` or `every`. */
 export function cancel(task: number): void
 /** `await sleep(20)` goes on a second later. The game goes on meanwhile, so look players up again. */
@@ -341,24 +444,71 @@ export function fillIn(text: string, about?: Player | number | null): string
  */
 export const settings: Record<string, any>
 
-/** Asks which button: its number, from 0. `undefined`: they closed the form or left. */
-export function ask(player: HasId, form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
+/** The buttons of a form that `ask` shows: each can say what it does, `{ text: 'Home', onClick: ({ player }) => goHome(player) }`. */
+export type AskedButtons = (NonNullable<ButtonForm['buttons']>[number] | (Exclude<NonNullable<ButtonForm['buttons']>[number], string> & { onClick?: (answer: { player: Player; button: number }) => unknown }))[]
+export type AskedForm = Omit<ButtonForm, 'buttons'> & { buttons: AskedButtons }
+/** Asks which button: its number, from 0, after its `onClick`. `undefined`: they closed the form or left. */
+export function ask(player: HasId, form: { buttons: AskedForm } | AskedForm): Promise<number | undefined>
 /** Asks yes or no. `undefined`: they left. */
 export function ask(player: HasId, form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
+/** The same with no more than a question: `await ask(player, 'Sure?')`. */
+export function ask(player: HasId, title: string, more?: Omit<ConfirmForm, 'title'>): Promise<boolean | undefined>
+/** Which button, with no more than a question: `await ask(player, 'Where to?', ['Home', 'Spawn'])`. */
+export function ask(player: HasId, title: string, buttons: AskedButtons | Omit<AskedForm, 'title'>): Promise<number | undefined>
 /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
 export function ask(player: HasId, form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
 
 export interface Player {
-  /** Asks them which button: its number, from 0. `undefined`: they closed the form or left. */
-  ask(form: { buttons: ButtonForm } | ButtonForm): Promise<number | undefined>
+  /** Asks them which button: its number, from 0, after its `onClick`. `undefined`: they closed the form or left. */
+  ask(form: { buttons: AskedForm } | AskedForm): Promise<number | undefined>
   /** Asks yes or no. `undefined`: they left. */
   ask(form: { confirm: ConfirmForm } | ConfirmForm): Promise<boolean | undefined>
+  /** The same with no more than a question: `await player.ask('Sure?')`. */
+  ask(title: string, more?: Omit<ConfirmForm, 'title'>): Promise<boolean | undefined>
+  /** Which button, with no more than a question: `await player.ask('Where to?', ['Home', 'Spawn'])`. */
+  ask(title: string, buttons: AskedButtons | Omit<AskedForm, 'title'>): Promise<number | undefined>
   /** Asks for texts, numbers and choices: one value for each field. `undefined`: they closed the form or left. */
   ask(form: { input: InputForm } | InputForm): Promise<(string | number | boolean | undefined)[] | undefined>
   /** Shows them an item menu: see `openMenu`. */
-  openMenu(menu: Parameters<typeof openMenu>[1]): OpenMenu
+  openMenu(menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: MenuItems }): OpenMenu
+  openMenu(title: string, items: MenuItems, onClick?: OnClick): OpenMenu
   /** Takes everything they have, what they wear too. */
   clearInventory(): void
+  /**
+   * What they look at, up to `range` blocks away: a block or an entity, whichever is nearer.
+   *
+   * @default range 5 (a player reaches 4.5)
+   */
+  lookingAt(range?: number): RayHit | undefined
+  /** The block they look at, through whoever stands in between: `player.targetBlock(20)?.pos`. */
+  targetBlock(range?: number): RayBlock | undefined
+  /** The player, mob or whatever else they look at, unless a block is in the way. */
+  targetEntity(range?: number): Entity | undefined
+}
+
+/** One of a plugin's `npcs`. */
+export type StandingNpc = NpcLike & {
+  /** Where they stand, and the way they look: `{ x: 10, y: 64, z: 3, yaw: 90 }`. */
+  at: LocationLike | Somewhere
+  /** What is in their hand: `'diamond_sword'`. */
+  holds?: ItemStackLike | string
+  /** What they wear and hold: `{ head: 'golden_helmet' }`. */
+  equipment?: Partial<Record<EquipmentSlot | 'hand' | 'offHand', ItemStackLike | string>>
+  /** Somebody clicks them. */
+  onClick?: (player: Player, npc: Entity) => unknown
+  /** Somebody hits them. */
+  onHit?: (player: Player, npc: Entity) => unknown
+  /** They are there: when the plugin starts, and whenever their place comes into play again. */
+  onSpawn?: (npc: Entity) => unknown
+}
+/** One of a plugin's `holograms`. What else a `text_display` can be said to be can stand there as well: `{ scale: 2, see_through: true }`. */
+export interface Hologram {
+  at: LocationLike | Somewhere
+  text: string | string[] | (() => string | string[])
+  /** How often a function is asked for the text: `'10s'`. @default 5s */
+  every?: Time
+  onSpawn?: (text: Entity) => unknown
+  [more: string]: unknown
 }
 
 /** An item menu on a player's screen, whose clicks somebody waits for: see `openMenu`. */
@@ -374,6 +524,13 @@ export interface OpenMenu {
   click(): Promise<SlotClick | undefined>
   /** Every click until the menu is gone: `for await (const { slot } of shop) ...`. */
   [Symbol.asyncIterator](): AsyncIterator<SlotClick, void>
+  /**
+   * Puts something else into a slot, with what a click on it does, or empties it (`undefined`). The menu stays open. Once it is
+   * gone, nothing happens.
+   */
+  setItem(slot: number, item: Clickable | undefined, more?: (Omit<ItemStackLike, 'id'> & { onClick?: OnClick }) | OnClick | number): void
+  /** Another title, for the next page: `setMenuTitle` has the rest. */
+  setTitle(title: string, pictures?: string[]): void
   /** Takes it from the screen. */
   close(): void
 }
@@ -398,8 +555,12 @@ type OnClick = (click: SlotClick & {
  */
 export function openMenu(
   player: HasId,
-  menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable> },
+  menu: Omit<ItemMenu, 'items'> & { onClick?: OnClick; onClose?: (gone: { player: Player; items: MenuItem[]; menu: OpenMenu }) => unknown; items?: MenuItems },
 ): OpenMenu
+/** The same with no more than a title and what is in it: `openMenu(player, 'Shop', ['bread', 'apple'], ({ slot }) => sell(slot))`. */
+export function openMenu(player: HasId, title: string, items: MenuItems, onClick?: OnClick): OpenMenu
+/** What a menu shows: a list, or by the slots. */
+export type MenuItems = (Clickable | (Exclude<Clickable, string> & { slot?: number }) | { slot?: number; item: Clickable; onClick?: OnClick } | undefined)[] | Record<number, Clickable>
 
 /** A job that is being done. `stop()` ends it: whoever waits for it gets `undefined`. */
 export interface RunningJob<T> extends Promise<T> {
@@ -413,7 +574,7 @@ export function job<T = any>(name: string, input?: unknown, progress?: (part: an
 
 /**
  * The id of a dimension: `minecraft:the_nether`, `mypack:moon`. This is what to write down and to compare. Wherever a
- * dimension belongs, its id does as well: `server.getBlock({ dimension: 'mypack:moon', x: 1, y: 64, z: 3 })`.
+ * dimension belongs, its id does as well: `server.block({ dimension: 'mypack:moon', x: 1, y: 64, z: 3 })`.
  */
 export function dimensionId(dimension: DimensionLike): string
 
@@ -466,6 +627,17 @@ export const storage: {
   has(key: string): boolean
   delete(key: string): void
   keys(prefix?: string): string[]
+  /**
+   * A table that keeps itself, for the top of a file. What you change in it is there after a restart, without saving anything:
+   * `const homes = storage.table('homes', {})`, and then `homes[player.uuid].cave = player.location`. It is used like any object:
+   * `delete homes[uuid]`, `uuid in homes`, `Object.entries(homes)`.
+   *
+   * `fresh` is what a row is that is not there yet (`0`, `{ coins: 0 }`, or a function that makes it of its key); without it such a
+   * row is `undefined`. What you put in is copied: numbers, texts, `true` and `false`, lists, objects and places.
+   */
+  table<T = any>(name: string, fresh?: T | ((key: string) => T)): { [key: string]: T }
+  /** One thing by its name, which keeps itself like the row of a table: `storage.wins ??= {}`, and then `storage.wins[player.uuid] = 1`. */
+  [name: string]: any
 }
 
 export type DbLike = string | number | bigint | boolean | null | undefined | Uint8Array

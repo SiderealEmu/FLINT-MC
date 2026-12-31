@@ -221,7 +221,7 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
 
     // Hidden from everyone without a permission: operators see them (it is not declared).
     let (uuid, name) = (s.players[&b].snap.uuid, s.players[&b].snap.name.clone());
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(seen(&mut s, &mut rb), gone);
     s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
     s.tick = 20;
@@ -231,6 +231,37 @@ fn hidden_players_are_gone_for_who_may_not_see_them() {
     // Plugins stopping undoes it all.
     s.plugin_screens_clear();
     assert_eq!(seen(&mut s, &mut rc), back);
+}
+
+#[test]
+fn a_player_is_kept_out_of_one_others_view() {
+    let mut s = sim("pp_view");
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    let (c, mut rc) = join(&mut s, [4.5, -60.0, 0.5]);
+    seen(&mut s, &mut rb);
+    seen(&mut s, &mut rc);
+    let uuid = |s: &Sim, id: i32| s.players[&id].snap.uuid.to_string();
+    let (ub, uc) = (uuid(&s, b), uuid(&s, c));
+    // Only the body goes, and only for that one.
+    s.keep_out_of_view(a, vec![ub.clone(), ub.clone()]).unwrap();
+    assert_eq!(seen(&mut s, &mut rb), [format!("no body [{a}]")]);
+    assert!(seen(&mut s, &mut rc).is_empty());
+    assert!(!s.can_see(b, a) && s.can_see(c, a) && s.can_see(a, b) && s.out_of_view_of(a) == [ub.clone()]);
+    // Walking about does not bring it back.
+    s.players.get_mut(&a).unwrap().snap.pos.x = 1.5;
+    assert!(seen(&mut s, &mut rb).is_empty());
+    let body = vec![format!("body {a} in mode 0")];
+    s.keep_out_of_view(a, vec![uc]).unwrap();
+    assert_eq!((seen(&mut s, &mut rb), seen(&mut s, &mut rc)), (body.clone(), vec![format!("no body [{a}]")]));
+    // Hidden wholly in between, it stays out of this view.
+    s.hide_player(a, None);
+    s.show_player(a);
+    assert_eq!(seen(&mut s, &mut rc), [format!("-{a}"), format!("+{a}")]);
+    // What is no UUID and who is no player are told, and the plugins' end undoes it.
+    assert!(s.keep_out_of_view(a, vec!["Steve".into()]).is_err() && s.keep_out_of_view(999_999, Vec::new()).is_err());
+    s.plugin_screens_clear();
+    assert_eq!(seen(&mut s, &mut rc), body);
 }
 
 #[test]
@@ -245,7 +276,7 @@ fn the_locator_bar_does_not_give_hidden_players_away() {
     }
     let uuid = s.players[&a].snap.uuid;
     // What a client is told of the hidden one: 0 track, 1 untrack, 2 update. Nobody moves.
-    let mut bar = |s: &mut Sim, rx: &mut Rx| -> Vec<u8> {
+    let bar = |s: &mut Sim, rx: &mut Rx| -> Vec<u8> {
         s.tick_waypoints();
         let mut ops = Vec::new();
         for e in drain(rx) {
@@ -260,7 +291,7 @@ fn the_locator_bar_does_not_give_hidden_players_away() {
     // Hidden from all but the staff, who are told nothing new.
     let (id, name) = (s.players[&c].snap.uuid, s.players[&c].snap.name.clone());
     s.cmd.admin.ops.push(commands::admin::OpEntry { uuid: id, name: name.to_string(), level: 4, bypasses_limit: false });
-    s.hide_player(a, Some("staff.vanish".into()));
+    s.hide_player(a, Some(crate::plugin::Viewers::WithPermission("staff.vanish".into())));
     assert_eq!(bar(&mut s, &mut rb), [1]);
     assert!(bar(&mut s, &mut rc).is_empty());
     // Walking about does not bring the dot back, not even for a spectator.

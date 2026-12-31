@@ -77,7 +77,7 @@ impl Warden {
                 let home = Location::in_dimension(dimension, n(1), n(2), n(3));
                 p.teleport(home);
                 // Heard by this player only, where they arrive.
-                server::play_sound("minecraft:entity.enderman.teleport", home, 1.0, 1.0, Some(p.id));
+                _ = server::play_sound("minecraft:entity.enderman.teleport", home, 1.0, 1.0, Some(&[p.id]));
                 "Welcome home".into()
             }
             "pet" => {
@@ -119,22 +119,22 @@ impl Warden {
                 )
             }
             "heal" => {
-                server::set_health(p.id, p.max_health);
-                server::set_food(p.id, 20);
-                server::clear_effects(p.id);
+                _ = server::set_health(p.id, p.max_health);
+                _ = server::set_food(p.id, 20);
+                _ = server::clear_effects(p.id);
                 p.add_effect("minecraft:regeneration", 5, 0);
-                server::give_experience(p.id, 7);
+                _ = server::give_experience(p.id, 7);
                 let now = server::get_player(p.id).ok_or("gone")?;
                 format!("Healed to {} with {} effect(s), level {}", now.health, server::effects(p.id).len(), now.level)
             }
             "zap" => {
                 let at = p.location.offset(3.0, 0.0, 0.0);
-                server::strike_lightning(at, true);
+                _ = server::strike_lightning(at, true);
                 server::spawn_particle("minecraft:flame", at, 20, Vec3::new(0.5, 0.5, 0.5), 0.02, None)?;
                 "Zap!".into()
             }
             "boom" => {
-                server::explode(p.location.offset(0.0, 0.0, 4.0), 3.0, false, false);
+                server::explode(p.location.offset(0.0, 0.0, 4.0), 3.0, false, false, Some(p.id))?;
                 "Boom (no blocks harmed)".into()
             }
             "fill-chest" => {
@@ -154,9 +154,9 @@ impl Warden {
                     s.version,
                     s.java_version,
                     s.bedrock_version,
-                    server::time_of_day(),
-                    server::get_weather(),
-                    server::game_rule("keep_inventory").unwrap_or_default(),
+                    server::time_of_day(None),
+                    server::get_weather(None),
+                    server::game_rule("keep_inventory", None).unwrap_or_default(),
                     server::biome(here),
                     server::highest_block(here.dimension, here.x, here.z).map_or("?".into(), |y| y.to_string()),
                     plugins.join(","),
@@ -178,7 +178,7 @@ impl Warden {
                 )
             }
             "ping-plugins" => {
-                server::publish("showcase:ping", &p.name);
+                _ = server::publish("showcase:ping", &p.name);
                 "Pinged".into()
             }
             _ => return Err("?".into()),
@@ -240,11 +240,10 @@ impl Plugin for Warden {
         Outcome::Allow
     }
 
-    fn on_quit(&mut self, player: Player) -> Outcome {
+    fn on_quit(&mut self, player: Player) {
         for id in self.pets.remove(&player.id).unwrap_or_default() {
             server::remove_entity(id);
         }
-        Outcome::Allow
     }
 
     // ----- what players do -----
@@ -256,11 +255,10 @@ impl Plugin for Warden {
         Outcome::Allow
     }
 
-    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) -> Outcome {
+    fn on_toggle_sneak(&mut self, player: Player, sneaking: bool) {
         if sneaking {
             player.send_action_bar("Sneaking");
         }
-        Outcome::Allow
     }
 
     fn on_swap_hands(&mut self, player: Player) -> Outcome {
@@ -296,9 +294,8 @@ impl Plugin for Warden {
         Outcome::Allow
     }
 
-    fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
+    fn on_change_dimension(&mut self, player: Player, from: Dimension) {
         player.send_message(&format!("You went from {} to {}", dimension_name(from), dimension_name(player.dimension())));
-        Outcome::Allow
     }
 
     fn on_sign_change(&mut self, _player: Player, _pos: BlockPos, _front: bool, lines: Vec<String>) -> SignOutcome {
@@ -334,7 +331,7 @@ impl Plugin for Warden {
     fn on_entity_damage(&mut self, entity: Entity, amount: f32, _cause: String, attacker: Option<i32>) -> DamageOutcome {
         if is_pet(&entity) {
             if let Some(a) = attacker {
-                server::send_action_bar(a, &format!("{}Pets cannot be hurt", color::RED));
+                _ = server::send_action_bar(a, &format!("{}Pets cannot be hurt", color::RED));
             }
             return DamageOutcome::Cancel;
         }
@@ -345,13 +342,12 @@ impl Plugin for Warden {
         DamageOutcome::Allow
     }
 
-    fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) -> Outcome {
+    fn on_entity_death(&mut self, entity: Entity, killer: Option<i32>) {
         self.deaths += 1;
         if let Some(k) = killer.and_then(server::get_player) {
             k.send_message(&format!("{}Bounty for the {}", color::GOLD, entity.kind.trim_start_matches("minecraft:")));
             let _ = server::drop_item(&ItemStack::new("minecraft:emerald", 1).named("§aBounty"), entity.location);
         }
-        Outcome::Allow
     }
 
     fn on_projectile_hit(&mut self, projectile: Entity, _shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
@@ -376,7 +372,7 @@ impl Plugin for Warden {
     // ----- the world -----
 
     fn on_piston(&mut self, _pos: BlockPos, _direction: Direction, _extending: bool, blocks: Vec<BlockPos>) -> Outcome {
-        if blocks.iter().any(|&b| server::get_block(b) == "minecraft:emerald_block") {
+        if blocks.iter().any(|&b| server::block(b) == "minecraft:emerald_block") {
             return Outcome::Cancel;
         }
         self.pistons += 1;
@@ -387,14 +383,12 @@ impl Plugin for Warden {
         if item.id == "minecraft:tnt" { Outcome::Cancel } else { Outcome::Allow }
     }
 
-    fn on_chunk_load(&mut self, _chunk: ChunkPos, _new: bool) -> Outcome {
+    fn on_chunk_load(&mut self, _chunk: ChunkPos, _new: bool) {
         self.chunks_in += 1;
-        Outcome::Allow
     }
 
-    fn on_chunk_unload(&mut self, _chunk: ChunkPos) -> Outcome {
+    fn on_chunk_unload(&mut self, _chunk: ChunkPos) {
         self.chunks_out += 1;
-        Outcome::Allow
     }
 
     fn on_explode(&mut self, _at: Location, _power: f32, source: Option<Entity>) -> ExplodeOutcome {
@@ -407,16 +401,15 @@ impl Plugin for Warden {
             // Fire neither spreads nor starts by itself (flint and steel is a player's doing).
             BlockCause::RandomTick | BlockCause::BlockTick if new.starts_with("minecraft:fire") => Outcome::Cancel,
             // Liquids do not flow over gold blocks.
-            BlockCause::Fluid if server::get_block(pos.offset(0, -1, 0)) == "minecraft:gold_block" => Outcome::Cancel,
+            BlockCause::Fluid if server::block(pos.offset(0, -1, 0)) == "minecraft:gold_block" => Outcome::Cancel,
             _ => Outcome::Allow,
         }
     }
 
     // ----- other plugins -----
 
-    fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
+    fn on_message(&mut self, from: String, topic: String, payload: String) {
         info!("{from} says {topic}: {payload}");
-        Outcome::Allow
     }
 }
 

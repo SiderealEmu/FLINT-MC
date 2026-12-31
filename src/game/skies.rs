@@ -1,6 +1,7 @@
 //! Weather that is in some places of a dimension and not in others: areas with rain and thunder of
 //! their own, which plugins lay out (`set-weather-areas`). While a dimension has any said for it,
 //! the world's own weather does nothing there: it rains in the areas, and is fine everywhere else.
+//! Or a dimension has a weather of its own, the same everywhere in it (`set-weather` with a dimension).
 
 use crate::world::dim::Dim;
 use std::collections::BTreeMap;
@@ -48,11 +49,35 @@ pub fn thunders((rain, thunder): (f32, f32)) -> bool {
     (rain * thunder) as f64 > 0.9
 }
 
+/// The weather a dimension has for itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Own {
+    pub rain: f32,
+    pub thunder: f32,
+    /// The game time from which on it is the world's again.
+    pub until: Option<u64>,
+}
+
+impl Own {
+    /// All of a dimension is one area.
+    fn area(self) -> Area {
+        Area { x: 0.0, z: 0.0, radius: f64::INFINITY, edge: 0.0, rain: self.rain, thunder: self.thunder }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Sky {
     /// What each plugin said.
     by: BTreeMap<Arc<str>, Vec<Area>>,
+    /// What there is where none says anything.
+    own: Option<Own>,
     all: Arc<[Area]>,
+}
+
+impl Sky {
+    fn settle(&mut self) {
+        self.all = if self.by.is_empty() { self.own.map(Own::area).into_iter().collect() } else { self.by.values().flatten().copied().collect() };
+    }
 }
 
 /// The areas of all dimensions. (Every level that ticks on a core of its own has a copy of it.)
@@ -63,6 +88,34 @@ impl Skies {
     /// The areas of a dimension; None where the world's weather counts.
     pub fn of(&self, dim: Dim) -> Option<&Arc<[Area]>> {
         self.0.as_ref()?.get(&dim).map(|s| &s.all)
+    }
+
+    /// Rain and thunder where they are the same everywhere in a dimension and not the world's.
+    pub fn everywhere(&self, dim: Dim) -> Option<(f32, f32)> {
+        self.0.as_ref()?.get(&dim).filter(|s| s.by.is_empty())?.own.map(|o| (o.rain, o.thunder))
+    }
+
+    /// The weather a dimension has for itself, wherever plugins say more of it.
+    pub fn own(&self, dim: Dim) -> Option<Own> {
+        self.0.as_ref()?.get(&dim)?.own
+    }
+
+    /// The dimension has this weather from now on, or the world's.
+    pub fn set_own(&mut self, dim: Dim, own: Option<Own>) {
+        if own.is_none() && self.own(dim).is_none() {
+            return;
+        }
+        let all = Arc::make_mut(self.0.get_or_insert_default());
+        let sky = all.entry(dim).or_default();
+        sky.own = own;
+        sky.settle();
+        self.tidy();
+    }
+
+    /// The dimensions whose own weather is over at a game time.
+    pub fn over(&self, now: u64) -> Vec<Dim> {
+        let all = self.0.iter().flat_map(|all| all.iter());
+        all.filter(|(_, s)| s.own.is_some_and(|o| o.until.is_some_and(|u| u <= now))).map(|(d, _)| *d).collect()
     }
 
     /// What a plugin says of a dimension from now on. None: nothing any more.
@@ -76,7 +129,7 @@ impl Skies {
             Some(a) => _ = sky.by.insert(plugin.into(), a),
             None => _ = sky.by.remove(plugin),
         }
-        sky.all = sky.by.values().flatten().copied().collect();
+        sky.settle();
         self.tidy();
     }
 
@@ -86,13 +139,15 @@ impl Skies {
         dims.into_iter().for_each(|d| self.set(plugin, d, None));
     }
 
+    /// All plugins are gone. (What dimensions have for themselves stays.)
     pub fn clear(&mut self) {
-        self.0 = None;
+        let by: Vec<Arc<str>> = self.0.iter().flat_map(|all| all.values()).flat_map(|s| s.by.keys().cloned()).collect();
+        by.iter().for_each(|p| self.forget(p));
     }
 
     fn tidy(&mut self) {
         if let Some(all) = &mut self.0 {
-            Arc::make_mut(all).retain(|_, s| !s.by.is_empty());
+            Arc::make_mut(all).retain(|_, s| !s.by.is_empty() || s.own.is_some());
             if all.is_empty() {
                 self.0 = None;
             }
@@ -132,6 +187,24 @@ mod tests {
         s.forget("b");
         assert_eq!((s.of(here).map(|a| a.len()), s.of(there)), (Some(1), None));
         s.set("a", here, None);
+        assert_eq!(s, Skies::default());
+    }
+
+    #[test]
+    fn a_dimension_has_a_weather_of_its_own() {
+        let (here, there) = (Dim::Overworld, Dim::End);
+        let mut s = Skies::default();
+        s.set_own(here, Some(Own { rain: 1.0, thunder: 0.0, until: Some(100) }));
+        s.set_own(there, Some(Own { rain: 0.0, thunder: 0.0, until: None }));
+        let far = |s: &Skies| s.of(here).map(|a| at(a, -3e7, 3e7));
+        assert_eq!((far(&s), s.everywhere(here), s.everywhere(there), s.everywhere(Dim::Nether)), (Some((1.0, 0.0)), Some((1.0, 0.0)), Some((0.0, 0.0)), None));
+        // Areas come before it, and it is back when they are gone.
+        s.set("a", here, Some(Vec::new()));
+        assert_eq!((far(&s), s.everywhere(here), s.own(here).is_some()), (Some((0.0, 0.0)), None, true));
+        s.clear();
+        assert_eq!((far(&s), s.over(99), s.over(100)), (Some((1.0, 0.0)), vec![], vec![here]));
+        s.set_own(here, None);
+        s.set_own(there, None);
         assert_eq!(s, Skies::default());
     }
 }

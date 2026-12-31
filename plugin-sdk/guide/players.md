@@ -34,6 +34,9 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   to the others *after* `on_announce`, so hide them there to have nobody catch a glimpse.
   `online_players` still lists them: ask `can_see` before you tell one player about
   another.
+- **Out of the picture:** `p.keep_out_of_view(&[&other.uuid])` leaves a player's body out of what one other
+  sees, and nothing else: they stay in the player list, in chat and in commands. For whoever looks through a
+  doorway into another place and must not see who really stands behind it.
 - **Unnoticed:** hiding is for the eyes alone: mobs still attack a hidden player, commands
   find them, a pressure plate gives them away. `p.set_unnoticed_by(Onlookers::all())` ends that,
   or name what you mean: `Onlookers::MOBS`, `BLOCKS` (plates, tripwires, sculk), `ITEMS` (nothing is
@@ -170,6 +173,9 @@ player.join_team("arena.red")?;
 - Bedrock knows no teams of its own: its players see the colours and the words around the
   names, and the rules hold for them too, but for who sees which name: there, a name is
   hidden from everybody or from nobody.
+- **A tag** (`/tag`) is a word that a player or a mob has, for commands and data packs to find them by:
+  `player.add_tag("arena.red")?` and then `@a[tag=arena.red]`, also in `server::select`. `has_tag`, `remove_tag` and `tags` go with it, in
+  JavaScript `player.addTag('arena.red')`. The world keeps them, so take away what is over.
 
 ## Records, borders and finding places
 
@@ -180,7 +186,8 @@ kinds are `mined` (blocks), `crafted`, `used`, `broken`, `picked_up` and `droppe
 
 ```rust
 let stone = p.statistic("mined", "minecraft:stone");
-let hours = p.statistic("custom", "play_time") / 72_000;
+let blocks = p.statistic("mined", "");                    // all of a kind together
+let hours = p.statistic("play_time", "") / 72_000;       // those of `custom` go by their names alone, too
 p.set_statistic("custom", "jump", 0)?;
 for (kind, what, count) in server::statistics(p.id) { /* all that are not 0 */ }
 
@@ -189,6 +196,21 @@ p.grant_advancement("mypack:welcome")?;                  // with its toast and i
 p.grant_step("minecraft:adventure/adventuring_time", "minecraft:plains")?;
 for a in server::advancements() { /* a.id, a.title, a.parent, a.criteria */ }
 ```
+
+**Who has the most of it**, of everybody who was ever here, online or not, `top_statistic` says, and `statistic_of`
+is how much one of them has, by their UUID. `/top` takes no more than this:
+
+```rust
+for (i, r) in server::top_statistic(10, "play_time", "")?.iter().enumerate() {
+    p.send_message(&format!("§6{}. §f{} §7{} h", i + 1, r.name, r.value / 72_000));
+}
+for known in server::known_players() {
+    let deaths = server::statistic_of(&known.uuid, "deaths", "")?;
+}
+```
+
+`p.has_played_before()` is false for who comes for the first time, for as long as they stay: a starter kit, a word to
+everybody who is here.
 
 ### As it is counted
 
@@ -203,11 +225,10 @@ fn enable() -> Result<Self, String> {
     Ok(Self::default())
 }
 
-fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) -> Outcome {
+fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) {
     for c in counted.iter().filter(|c| c.kind == "mined" && c.what.ends_with("_ore")) {
         self.pays(&player, 5 * c.by);                       // `by`: so many more; `now`: all of them
     }
-    Outcome::Allow
 }
 ```
 
@@ -238,6 +259,9 @@ p.set_border(Some(ring))?;                                                      
 p.set_border(None)?;
 ```
 
+In JavaScript and Python the middle may be a place or whoever is there: `server.setBorder('overworld', { center: [0, 0], size: 2000 })`,
+`player.set_border({"center": player, "size": 200})`.
+
 Bedrock's own game has no world border: Flint shows its players a wall that they cannot walk
 through either. A player's own border holds in the dimension they were in when they got it, is
 what they see, are stopped and harmed by, and cannot build past, and ends when they leave or
@@ -250,9 +274,8 @@ seconds, so it goes on in the background, and the answer comes later:
 ```rust
 self.search = p.block_pos().find_structure("#minecraft:village")?;
 
-fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome {
+fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) {
     // found.id: "minecraft:village_plains"; found.pos (a structure's y says nothing)
-    Outcome::Allow
 }
 ```
 
@@ -352,6 +375,9 @@ player.set_breath(300)?;                                    // and `breath()` sa
 - `push` is all that belongs to one blow, whichever way the server's rules of combat work it out:
   sprinting, Knockback, Punch, the resistance of armour. It is asked about once, and the same on both
   editions. What a player does themselves (jump, run) is not in it.
+- `player.damage_with(6.0, "magic", None)?` hurts somebody in a way of its own: the kind of damage, one of the game's or a
+  [data pack's](land.md#world-generation-and-other-data-pack-files) (`"arena:laser"`), says whether armour and shields help, how
+  it sounds and what the message says when they die of it. With `Some(id)` at the end it is that player's or mob's doing.
 - After a blow the game lets nobody be hurt for half a second, except by something stronger, and then
   only by as much as it is stronger. That time is what `set_rest_after_hurt` changes: 0 for fights with
   fast blows, longer for calmer ones. A mob keeps it, a player has it until they leave.

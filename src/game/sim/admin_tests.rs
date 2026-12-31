@@ -50,10 +50,10 @@ fn distances_change_while_players_are_there() {
     let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
     s.change_dimension(a, Dim::End, Pos { x: 100.5, y: 60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: true }, false);
     let told = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
-        std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Distances { view, sim, own: None } = *e { Some((view, sim)) } else { None }).collect::<Vec<_>>()
+        std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Distances { view, sim, own: None, .. } = *e { Some((view, sim)) } else { None }).collect::<Vec<_>>()
     };
     assert_eq!(told(&mut ra), []);
-    let mut set = |s: &mut Sim, name: &str, v: i32| s.management(&format!("serversettings/{name}_distance/set"), Some(serde_json::json!(v)), 1).unwrap();
+    let set = |s: &mut Sim, name: &str, v: i32| s.management(&format!("serversettings/{name}_distance/set"), Some(serde_json::json!(v)), 1).unwrap();
     assert_eq!(set(&mut s, "view", 12), "12");
     assert_eq!(set(&mut s, "simulation", 40), "40");
     // What was asked for is what is told back; the game keeps within its limits.

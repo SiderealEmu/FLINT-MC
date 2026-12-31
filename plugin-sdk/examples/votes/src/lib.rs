@@ -98,7 +98,7 @@ fn count(name: &str) -> u32 {
 impl Votes {
     fn listen(&mut self) {
         self.port = settings::whole("port") as u16;
-        self.closed = tcp::listen(self.port).err();
+        self.closed = tcp::listen(self.port).err().map(String::from);
         if let Some(why) = &self.closed {
             flint_plugin::warn!("no votes come in: {why}");
         }
@@ -200,15 +200,14 @@ impl Plugin for Votes {
         Ok(votes)
     }
 
-    fn on_settings_change(&mut self, settings: Vec<String>) -> Outcome {
+    fn on_settings_change(&mut self, settings: Vec<String>) {
         if settings.iter().any(|s| s == "port") {
             tcp::stop_listening(self.port);
             self.listen();
         }
-        Outcome::Allow
     }
 
-    fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {
+    fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) {
         match event {
             TcpEvent::Caller(who) => match secret(24) {
                 Ok(challenge) => {
@@ -219,7 +218,7 @@ impl Plugin for Votes {
             },
             // Two bytes that say what it is, two with the length, and the message.
             TcpEvent::Data(data) => {
-                let Some(caller) = self.callers.get_mut(&line) else { return Outcome::Allow };
+                let Some(caller) = self.callers.get_mut(&line) else { return };
                 caller.inbox.push(&data);
                 let start = caller.inbox.bytes();
                 if start.iter().zip(MAGIC).any(|(a, b)| *a != b) {
@@ -238,18 +237,15 @@ impl Plugin for Votes {
             }
             TcpEvent::Open => {}
         }
-        Outcome::Allow
     }
 
-    fn on_join(&mut self, player: Player) -> Outcome {
+    fn on_join(&mut self, player: Player) {
         self.pay(&player);
-        Outcome::Allow
     }
 
     /// (The dead lose what they are given.)
-    fn on_respawn(&mut self, player: Player) -> Outcome {
+    fn on_respawn(&mut self, player: Player) {
         self.pay(&player);
-        Outcome::Allow
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {

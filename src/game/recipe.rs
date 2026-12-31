@@ -750,6 +750,7 @@ fn remainders(root: &Compound) -> HashMap<u16, ItemStack> {
 /// read again. Vanilla recipes keep their numbers; new ones come after them. Lookups and
 /// the book follow vanilla's order (by path, then namespace).
 /// `None` goes back to vanilla's own set.
+#[cfg(test)]
 pub fn install(pack: Option<BTreeMap<String, Compound>>) {
     set_current(pack.map_or(std::ptr::null_mut(), |pack| Box::into_raw(Box::new(made_of(pack)))));
 }

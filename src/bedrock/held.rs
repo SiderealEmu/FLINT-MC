@@ -228,10 +228,23 @@ fn stands(prop: impl Fn(&str) -> Option<&'static str>) -> M3 {
     a
 }
 
+/// How far a plugin's block that faces north is turned in the fox's mouth: its front is to the east.
+/// (Seen on an Xbox: the drills in front of a machine that drove south were on its right, in the
+/// west. A block of the game's own with a front has not been looked at.)
+const OWN_HELD: f64 = -90.0;
+
+/// Whether an item is a plugin's block.
+fn is_plugins(item: &ItemStack) -> bool {
+    crate::plugin::content::get().and_then(|c| c.of(item)).is_some_and(|own| own.block.is_some())
+}
+
 /// How the block of an item stands in a Bedrock player's hand: the state Mojang's server
 /// gives the item. `None` for items that are flat there.
 fn stands_in_hand(item: &ItemStack) -> Option<M3> {
     let id = super::item::ids(item).2;
+    if id != 0 && is_plugins(item) {
+        return Some(rot_y(OWN_HELD));
+    }
     let block = ITEMS.get(item.id as usize).map(|i| i.block).filter(|b| *b != items::NONE);
     if id == 0 {
         return None;
@@ -239,7 +252,7 @@ fn stands_in_hand(item: &ItemStack) -> Option<M3> {
     let reg = blocks::registry();
     let Some(block) = block else { return Some(ONE) };
     let def = reg.block_of(block);
-    let state = (def.base..def.base + def.state_count()).find(|s| crate::data::java_to_bedrock()[*s as usize] == id);
+    let state = (def.base..def.base + def.state_count()).find(|s| crate::data::bedrock_blocks()[*s as usize] == id);
     Some(state.map_or(ONE, |s| stands(|p| reg.prop(s, p))))
 }
 
@@ -313,7 +326,7 @@ pub fn drawn(d: &Synced) -> Option<Drawn> {
                 return Some(Drawn { thing: own.thing, ..drawn });
             }
             let held = stands_in_hand(item).filter(|_| look.solid);
-            if let (Some(held), Some(_)) = (&held, facing) {
+            if let Some(held) = held.as_ref().filter(|_| facing.is_some() || is_plugins(item)) {
                 let round = mul(&stands(|p| if p == "facing" { facing } else { None }), &transpose(held));
                 // (Quarter turns: the sizes only change places.)
                 form = std::array::from_fn(|c| (0..3).map(|r| round[r][c].abs() * form[r]).sum());
@@ -1601,5 +1614,28 @@ pub(super) mod tests {
         let mut d = display(ty::BLOCK_DISPLAY);
         d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(crate::data::blocks::registry().block("flint_test:glow_stone").unwrap().default);
         assert!(drawn(&d).is_some_and(|shown| shown.solid && crate::plugin::content::item_id_of(&shown.item) == Some("flint_test:glow_stone")));
+        // One that faces some way, as a block and aboard something that moves. In the fox's mouth
+        // the front of any of them is to the east.
+        let front = |shown: &Drawn, d: &Synced| {
+            let mut c = Client::default();
+            c.tell(Told::new(shown, shown.pose(d, 0.0, 0.0, [0.0; 3], None)).set(1));
+            c.frame(0.0);
+            let middle = c.point(true, [0.0; 3]);
+            add(c.point(true, [0.5, 0.0, 0.0]), middle.map(|v| -v))
+        };
+        let reg = crate::data::blocks::registry();
+        let bin = reg.block(crate::data::blocks::TEST_BIN).unwrap().default;
+        for (way, to) in [("north", [0.0, 0.0, -0.5]), ("east", [0.5, 0.0, 0.0]), ("south", [0.0, 0.0, 0.5]), ("west", [-0.5, 0.0, 0.0])] {
+            let state = reg.with_prop(bin, "facing", way);
+            assert_eq!(reg.prop(state, "facing"), Some(way));
+            let mut d = display(ty::BLOCK_DISPLAY);
+            d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(state);
+            near(front(&drawn(&d).unwrap(), &d), to, 2e-3);
+            near(front(&standing(state, [0.0, 0.0, 0.0, 1.0]).unwrap(), &d), to, 2e-3);
+        }
+        // Java turns an item display round: the front of the item is to the south.
+        let mut d = display(ty::ITEM_DISPLAY);
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(c.stack(c.item(crate::data::blocks::TEST_BIN).unwrap(), 1));
+        near(front(&drawn(&d).unwrap(), &d), [0.0, 0.0, 0.5], 2e-3);
     }
 }

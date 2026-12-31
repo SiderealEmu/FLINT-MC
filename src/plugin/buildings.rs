@@ -23,7 +23,7 @@ pub fn write(b: &Building, format: BuildingFormat) -> Result<Vec<u8>, String> {
 
 /// A template of the server's.
 pub fn of_template(id: &str) -> Result<Building, String> {
-    let t = crate::world::worldgen::structure::template::find(id).ok_or_else(|| format!("there is no template {}", crate::data::start_files::full(id)))?;
+    let t = crate::world::worldgen::structure::template::find(&super::own_names::template(id)).ok_or_else(|| format!("there is no template {}", crate::data::start_files::full(id)))?;
     building::Building::from_template(&t).map(told)
 }
 

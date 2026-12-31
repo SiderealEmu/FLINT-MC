@@ -59,6 +59,8 @@ pub(super) struct Tune {
     busy: Instant,
     /// Chunks confirmed so far.
     confirmed: usize,
+    /// How the system sends to it.
+    line: crate::net::line::Line,
     /// How many went out before the client could confirm any, and since when the line had them.
     unasked: usize,
     unasked_since: Instant,
@@ -110,7 +112,7 @@ impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
         tuner.request(view.min(MAX_VIEW), 0);
-        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, unasked: 0, unasked_since: Instant::now(), flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now(), batches: (0, 0), near: None }
+        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, line: Default::default(), unasked: 0, unasked_since: Instant::now(), flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now(), batches: (0, 0), near: None }
     }
 }
 
@@ -251,6 +253,20 @@ impl Play {
         }
         self.tune.last_ack = Some(now);
         self.pump_chunks();
+        if self.tune.flying > 0
+            && let Sock::Tcp(s) = &self.c.sock
+        {
+            self.tune.line.busy(s, &self.name);
+        }
+    }
+
+    /// Called every few seconds.
+    pub(super) fn line_quiet(&mut self) {
+        if self.tune.flying == 0
+            && let Sock::Tcp(s) = &self.c.sock
+        {
+            self.tune.line.quiet(s);
+        }
     }
 
     /// Send chunks that were waiting for room, once there is some for a good part of what the
@@ -316,9 +332,9 @@ impl Play {
 
     /// The server's view and simulation distances are others now (`PlayerList.setViewDistance`,
     /// `setSimulationDistance`), or a plugin has a view distance of this player's own.
-    pub(super) fn new_distances(&mut self, view: i32, sim: i32, own: Option<i32>) {
+    pub(super) fn new_distances(&mut self, view: i32, sim: i32, own: Option<i32>, set: Option<i32>) {
         (self.max_view, self.sim_distance) = (own.unwrap_or(view).min(MAX_VIEW) as u32, sim);
-        self.tune.tuner.server_view(view.min(MAX_VIEW), own);
+        self.tune.tuner.server_view(view.min(MAX_VIEW), own, set);
         self.sim_view = self.tune.tuner.asked().0.clamp(2, self.max_view as i32);
         self.game.send(ToGame::ViewDistance { id: self.id, view: self.sim_view });
         let before = self.view;

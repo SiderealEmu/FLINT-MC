@@ -13,6 +13,7 @@ pub mod bricks;
 pub mod building;
 pub mod chunk;
 pub mod copy;
+pub mod crossing;
 pub mod datafix;
 pub mod dim;
 pub mod dimgen;
@@ -57,6 +58,7 @@ pub mod sites;
 mod slim;
 pub mod ticks;
 mod tight;
+mod veil;
 pub mod view;
 pub mod walks;
 #[cfg(test)]
@@ -81,7 +83,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -148,6 +150,9 @@ const NOBODY_NEAR: i32 = 2;
 
 /// At most so many chunks are packed harder at once (`stow::Keep::harden`).
 const HARDENED: usize = 1000;
+/// And so many that stay open are laid close together (`stow::Keep::veil`, `close_up`): for a moment both copies
+/// take memory, up to 10 KB each.
+const CLOSED_UP: usize = 1000;
 
 /// For so many rounds of `World::stow_idle` (five seconds each) nobody may have looked at a chunk that
 /// is packed harder, if the game goes on elsewhere. (Who walks and sees 16 chunks far leaves none alone
@@ -203,6 +208,8 @@ pub struct LiveChunk {
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
+    /// For how many rounds of `World::stow_idle` it has been so and not stowed away (`CALM`).
+    calm: AtomicU8,
     /// It was only looked into to finish what its generation left to do.
     in_passing: AtomicBool,
     /// It was made ahead and nobody has come to it yet (`ahead`).
@@ -247,6 +254,10 @@ fn only_one_near(views: &[view::View], p: ChunkPos) -> bool {
 /// seen once. Many chunks are only loaded to be sent, and are stowed away the second time.
 const FRESH: u64 = u64::MAX;
 const STAYING: u64 = u64::MAX - 1;
+/// A chunk that stays open and as it is for so many rounds (50 s) has what its rock is made of packed
+/// (`Chunk::veil`), and what was looked up of that is let go of after as many. Whoever only comes through
+/// is gone by then.
+const CALM: u8 = 10;
 
 impl LiveChunk {
     fn is_encoded(&self) -> bool {
@@ -280,6 +291,7 @@ impl LiveChunk {
             edit: AtomicU64::new(0),
             relit: Default::default(),
             settled: AtomicU64::new(FRESH),
+            calm: AtomicU8::new(0),
             unseen: AtomicBool::new(false),
             in_passing: AtomicBool::new(false),
             odds: Default::default(),
@@ -441,7 +453,7 @@ pub fn parse_seed(s: &str) -> i64 {
     s.encode_utf16().fold(0i32, |h, c| h.wrapping_mul(31).wrapping_add(c as i32)) as i64
 }
 
-fn gen_settings_of(dir: &Path) -> Option<Compound> {
+pub(crate) fn gen_settings_of(dir: &Path) -> Option<Compound> {
     read_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"))
         .ok()
         .or_else(|| read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("WorldGenSettings").cloned()))
@@ -799,6 +811,44 @@ pub(crate) fn update_level_dat(dir: &Path, f: impl FnOnce(&mut Compound)) -> io:
     write_gzip_nbt(&path, &level)
 }
 
+/// The files a world begins with. `all_new`: all its land will be made here, by the rules of today.
+pub(crate) fn begin(dir: &Path, opts: &GenOptions, all_new: bool) -> io::Result<()> {
+    std::fs::create_dir_all(dir.join("data/minecraft"))?;
+    let mut level = new_level();
+    if let Some(Tag::Compound(data)) = level.get_mut("Data") {
+        let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
+        data.insert("LevelName", Tag::String(name));
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+        data.insert("LastPlayed", Tag::Long(now));
+        // A new world starts at game time 0 (the template was saved a little later).
+        data.insert("Time", Tag::Long(0));
+        // Until its spawn is found (vanilla looks again when it was stopped before).
+        data.insert("initialized", Tag::Byte(0));
+        if all_new {
+            data.insert(past::ALL_NEW, Tag::Byte(1));
+        }
+    }
+    let mut ws = {
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
+        nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
+    };
+    if let Some(Tag::Compound(data)) = ws.get_mut("data") {
+        let preset = dimgen::preset_id(&opts.level_type);
+        let dims = dimgen::new_dimensions(&preset, opts.generator_settings.as_ref()).map_err(io::Error::other)?;
+        data.insert("dimensions", Tag::Compound(dims));
+        // A superflat world has a seed too (slime chunks, where structures go); an
+        // unset one stays the template's, as nothing random shows in most of them.
+        if preset != "flat" || !opts.seed.trim().is_empty() {
+            data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
+        }
+        data.insert("generate_structures", Tag::Byte(opts.structures as i8));
+    }
+    write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
+    // (Last: with it, there is a world here.)
+    write_gzip_nbt(&dir.join("level.dat"), &level)
+}
+
 impl World {
     /// Open the world in `dir`, creating a new superflat world there if none exists.
     /// `java_threshold`: the Java compression threshold (-1 = compression off).
@@ -821,38 +871,7 @@ impl World {
         find_level_dat(dir)?;
         let mut created = false;
         if !level_path.exists() {
-            std::fs::create_dir_all(dir.join("data/minecraft"))?;
-            let mut level = new_level();
-            if let Some(Tag::Compound(data)) = level.get_mut("Data") {
-                let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
-                data.insert("LevelName", Tag::String(name));
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-                data.insert("LastPlayed", Tag::Long(now));
-                // A new world starts at game time 0 (the template was saved a little later).
-                data.insert("Time", Tag::Long(0));
-                // Until its spawn is found (vanilla looks again when it was stopped before).
-                data.insert("initialized", Tag::Byte(0));
-                data.insert(past::ALL_NEW, Tag::Byte(1));
-            }
-            let mut ws = {
-                let mut out = Vec::new();
-                flate2::read::GzDecoder::new(NEW_WORLD_GEN).read_to_end(&mut out)?;
-                nbt::read_root(&out).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?
-            };
-            if let Some(Tag::Compound(data)) = ws.get_mut("data") {
-                let preset = dimgen::preset_id(&opts.level_type);
-                let dims = dimgen::new_dimensions(&preset, opts.generator_settings.as_ref()).map_err(io::Error::other)?;
-                data.insert("dimensions", Tag::Compound(dims));
-                // A superflat world has a seed too (slime chunks, where structures go); an
-                // unset one stays the template's, as nothing random shows in most of them.
-                if preset != "flat" || !opts.seed.trim().is_empty() {
-                    data.insert("seed", Tag::Long(parse_seed(&opts.seed)));
-                }
-                data.insert("generate_structures", Tag::Byte(opts.structures as i8));
-            }
-            write_gzip_nbt(&dir.join("data/minecraft/world_gen_settings.dat"), &ws)?;
-            // (Last: with it, there is a world here.)
-            write_gzip_nbt(&level_path, &level)?;
+            begin(dir, opts, true)?;
             created = true;
         }
         let prepared = match prepared {
@@ -1977,6 +1996,7 @@ impl World {
             }
             self.light_up_around(pos);
         };
+        let chunk = chunk.unveiled();
         let (out, hiding) = self.buried(pos, &chunk);
         let (out, plain_from) = if self.has_plain_air() { high_air::leave_out(&chunk, out) } else { (out, high_air::NOWHERE) };
         let e = Arc::new(JavaChunk { hiding, plain_from, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.java_uses), self.java_raw_below) });
@@ -2026,7 +2046,7 @@ impl World {
             return e;
         }
         let edits = live.edits.load(Ordering::Acquire);
-        let chunk = live.chunk.glance();
+        let chunk = live.chunk.glance().unveiled();
         let (out, hiding) = self.buried(pos, &chunk);
         let e = Arc::new(BedrockChunk { hiding, ..BedrockChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.bedrock_uses), pos) });
         live.keep_encoded(&live.bedrock, &e, edits);
@@ -2623,7 +2643,7 @@ impl World {
         self.changed(&live);
         tracks.touch(center, &live);
         self.changes.mark(center);
-        self.follow.changed([x, y, z], prev, state);
+        self.follow.changed(|| self.area().unwrap_or(0), [x, y, z], prev, state);
         self.after_set(x, y, z, prev, state);
         Some(prev)
     }
@@ -2989,7 +3009,7 @@ impl World {
         if !l.dirty.swap(false, Ordering::AcqRel) {
             return;
         }
-        let chunk = l.chunk.glance();
+        let chunk = l.chunk.glance().unveiled();
         if chunk.extra.see().get(pipeline::MISSING).is_some() {
             return;
         }
@@ -3157,7 +3177,7 @@ impl World {
         let now = self.look_at_clock();
         let views = self.views.all();
         let alone = |p: ChunkPos| only_one_near(&views, p);
-        let (mut n, mut hard) = (0, 0);
+        let (mut n, mut hard, mut closed_up) = (0, 0, 0);
         for shard in &self.shards {
             let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
             for (pos, l) in all {
@@ -3165,6 +3185,7 @@ impl World {
                 // generation left to do. Nobody will look into it again.)
                 let done = l.in_passing.swap(false, Ordering::Relaxed) && self.only_seen(pos);
                 if l.chunk.stow() || done && l.chunk.put_away() {
+                    l.calm.store(0, Ordering::Relaxed);
                     n += 1;
                 } else {
                     // Near players: it stays as it can be read, but what was built or lit
@@ -3172,8 +3193,26 @@ impl World {
                     let (edit, was) = (l.edit.load(Ordering::Acquire), l.settled.load(Ordering::Relaxed));
                     if was == FRESH {
                         l.settled.store(STAYING, Ordering::Relaxed);
-                    } else if was != edit && l.chunk.settle(self.spot(pos)) {
-                        l.settled.store(edit, Ordering::Relaxed);
+                    } else if was != edit {
+                        l.calm.store(0, Ordering::Relaxed);
+                        if l.chunk.settle(self.spot(pos)) {
+                            l.settled.store(edit, Ordering::Relaxed);
+                        }
+                    } else {
+                        // (From `CALM` on it was done, and is counted on from there.)
+                        let calm = l.calm.load(Ordering::Relaxed) + 1;
+                        let now = if calm < CALM || calm > CALM && closed_up >= CLOSED_UP {
+                            calm.min(CALM * 2)
+                        } else if calm == CALM {
+                            // (Somebody may have it in their hands: the next time, then.)
+                            let done = closed_up < CLOSED_UP && l.chunk.veil(self.spot(pos), false);
+                            closed_up += done as usize;
+                            CALM - !done as u8
+                        } else {
+                            closed_up += l.chunk.close_up() as usize;
+                            if calm >= CALM * 2 && l.chunk.veil(self.spot(pos), true) { CALM } else { calm.min(CALM * 2) }
+                        };
+                        l.calm.store(now, Ordering::Relaxed);
                     }
                 }
                 let quiet = now.saturating_sub(l.sent.load(Ordering::Relaxed));
@@ -3460,10 +3499,10 @@ impl Worlds {
         opening.store(true, Ordering::Release);
         *self.others[d.index() - 1].failed.lock() = None;
         let copies: Vec<usize> = source.iter().flat_map(|s| [s.from, d]).filter(|&d| d != dim::Dim::Overworld).map(|d| d.index() - 1).collect();
-        copies.iter().for_each(|&i| drop(self.others[i].copies.fetch_add(1, Ordering::AcqRel)));
+        copies.iter().for_each(|&i| _ = self.others[i].copies.fetch_add(1, Ordering::AcqRel));
         let copying = source.is_some();
         let undo = copies.clone();
-        let done = |w: &Worlds, copies: &[usize]| copies.iter().for_each(|&i| drop(w.others[i].copies.fetch_sub(1, Ordering::AcqRel)));
+        let done = |w: &Worlds, copies: &[usize]| copies.iter().for_each(|&i| _ = w.others[i].copies.fetch_sub(1, Ordering::AcqRel));
         let (held, begun) = std::sync::mpsc::channel();
         let opens = std::thread::Builder::new().name("open-world".into()).spawn(move || {
             let place = &worlds.others[d.index() - 1];
@@ -3820,7 +3859,7 @@ mod tests {
         let blocks = |w: &World, p| w.read_chunk(p, |c| (0..height()).flat_map(|y| (0..256).map(move |i| (y, i))).map(|(y, i)| c.get(i & 15, y, i >> 4)).collect::<Vec<_>>());
         let was = blocks(&w, broken);
         w.save_all();
-        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        (0..3).for_each(|_| _ = w.unload_idle(0));
         let raw = w.store.lock().read_raw(broken.x, broken.z).unwrap().unwrap();
         let mut c = nbt::read_root(&raw.unpack().unwrap()).unwrap();
         let Some(Tag::List(_, sections)) = c.get_mut("sections") else { panic!("it has sections") };
@@ -3833,7 +3872,7 @@ mod tests {
         assert_eq!(old::how_far(&bytes), Some(old::Done::Full));
         w.store.lock().write(broken.x, broken.z, &bytes).unwrap();
         assert!(blocks(&w, beside).contains(&ids::GRASS_BLOCK));
-        (0..3).for_each(|_| drop(w.unload_idle(0)));
+        (0..3).for_each(|_| _ = w.unload_idle(0));
         assert!(blocks(&w, broken) == was);
         let _ = std::fs::remove_dir_all(&dir);
     }
