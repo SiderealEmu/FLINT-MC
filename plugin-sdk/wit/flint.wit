@@ -56,7 +56,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.157.0;
+package flint:plugin@0.158.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4163,6 +4163,9 @@ interface types {
     /// A time of day only one player sees (`set-player-time`).
     record player-time {
         /// 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
+        /// Below 24000 it is a time of the day the world has. From there on it is one of another day
+        /// (4 * 24000 + 18000: the midnight of day 4, see `day`), and the moon is that day's. For a
+        /// clock (`set-player-clock`) it is what that shows, and there are no days.
         ticks: u32,
         /// It goes on from there as the world's time does; otherwise it stands still.
         moving: bool,
@@ -6911,6 +6914,9 @@ interface server {
     /// has a clock of its own (`set-time-of-day`) it is that one's, and in all others, as without
     /// one, the server's.
     time-of-day: func(dimension: option<dimension>) -> u32;
+    /// How many days have gone by on that clock: 0 on the first day, and one more at each sunrise. The moon
+    /// goes by it, on both editions: with `day % 8` it is full at 0, a half moon at 2, new at 4 and a half moon at 6.
+    day: func(dimension: option<dimension>) -> u64;
     /// Set the clock. With a dimension, that one has a clock of its own from then on, whatever time it is
     /// elsewhere: its sky, its mobs, its beds and its daylight sensors go by it. It stands still
     /// where the game rule `advance_time` is off, which a dimension can have for itself (`set-game-rule`).

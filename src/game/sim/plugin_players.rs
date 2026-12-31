@@ -13,7 +13,7 @@ use crate::text::Text;
 /// A time of day only one player sees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::game) enum OwnTime {
-    /// The sun stands still here.
+    /// The sun stands still here: at a time of the world's day, or from a day's length on, of that day.
     Fixed(i64),
     /// This many ticks ahead of the world's clock.
     Ahead(i64),
@@ -32,9 +32,9 @@ impl OwnTime {
     fn apply(self, mut t: TimeSync) -> TimeSync {
         for (_, c) in t.clocks.iter_mut().filter(|(i, _)| *i == OVERWORLD) {
             match self {
-                // The day stays the world's: the moon goes by it.
+                // The day stays the world's unless one is said: the moon goes by it.
                 OwnTime::Fixed(ticks) => {
-                    c.total = c.total - c.total.rem_euclid(DAY) + ticks;
+                    c.total = if ticks < DAY { c.total - c.total.rem_euclid(DAY) + ticks } else { ticks };
                     (c.partial, c.rate) = (0.0, 0.0);
                 }
                 OwnTime::Ahead(ticks) => c.total += ticks,
@@ -242,8 +242,12 @@ impl Sim {
         let all = self.time_told_in(dim);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.own_time = time.map(|t| {
-            let ticks = t.ticks as i64 % DAY;
-            if t.moving { OwnTime::Ahead((ticks - clock).rem_euclid(DAY)) } else { OwnTime::Fixed(ticks) }
+            let ticks = t.ticks as i64;
+            match t.moving {
+                false => OwnTime::Fixed(ticks),
+                true if ticks < DAY => OwnTime::Ahead((ticks - clock).rem_euclid(DAY)),
+                true => OwnTime::Ahead(ticks - clock),
+            }
         });
         p.send(Event::Time(Self::time_for(p, all)));
     }

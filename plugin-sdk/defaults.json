@@ -185,6 +185,7 @@
     "{show-menu} with a `stash` is a chest that keeps what players put into it": "open-container open-storage open-vault open-backpack create-chest create-storage create-vault virtual-chest open-virtual-chest storage-menu",
     "show-menu": "gui open-gui show-gui create-gui create-inventory open-chest open-chest-menu create-menu menu new-inventory chest-menu",
     "show-form": "form forms open-form send-form create-form dialog show-dialog open-dialog simple-form modal-form custom-form",
+    "day": "get-day day-count get-day-count world-day days-passed moon-phase get-moon-phase moon full-moon is-full-moon",
     "set-time-of-day": "set-time set-world-time set-day set-night",
     "time-of-day": "get-time get-world-time get-time-of-day is-day is-night is-daytime day-time world-time",
     "{current-tick} counts the ticks since the server started, and {time-of-day} says how late it is": "time ticks get-ticks get-tick tick-count get-tick-count get-current-tick server-tick",
