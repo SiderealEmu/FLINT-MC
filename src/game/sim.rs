@@ -4147,6 +4147,7 @@ impl Sim {
     fn light_up_in_time(&mut self) {
         let before = std::mem::take(&mut self.lighting);
         for world in Dim::all().filter_map(|d| self.worlds.opened(d)) {
+            world.light_of_the_next_tick();
             if !world.light_up_in_time() {
                 continue;
             }
@@ -5647,7 +5648,7 @@ impl Sim {
         let pass = pass || face == 1 && NOTE_BLOCK_TOPS.has(stack.id) && kind::of(clicked) == kind::Kind::NoteBlock;
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if (!sneaking || both_empty) && !pass {
-            if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
+            if self.use_on_fire_block(id, slot, [x, y, z], clicked) || self.light_tnt_with_item(id, slot, [x, y, z], clicked) {
                 return self.adv_used_on_block([x, y, z], &stack);
             }
             // `FenceBlock.useWithoutItem`: a click on a fence ties what the player holds on
@@ -5760,9 +5761,6 @@ impl Sim {
                 self.adv_used_on_block([x, y, z], &stack);
             }
             return;
-        }
-        if self.light_tnt_with_item(id, slot, [x, y, z], clicked) {
-            return self.adv_used_on_block([x, y, z], &stack);
         }
         match self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             Some(true) => return self.adv_used_on_block([x, y, z], &stack),
@@ -5934,6 +5932,10 @@ impl Sim {
         let Some(changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
         let Some(changes) = self.fit_in(changes) else { return };
         let main = changes[0];
+        // (`Level.setBlock` says no to what is there already: a vine that finds no further side.)
+        if self.bs([main.0, main.1, main.2]) == main.3 {
+            return;
+        }
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
         }

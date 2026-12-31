@@ -160,7 +160,7 @@ impl View for crate::world::World {
         self.moved_holds([p.x, p.y, p.z]).unwrap_or_else(|| self.get(p))
     }
     fn raw_brightness(&self, p: P) -> i32 {
-        crate::world::World::raw_brightness(self, p.x, p.y, p.z, 0)
+        self.light_before(p.x, p.y, p.z)
     }
     fn biome(&self, p: P) -> BiomeId {
         self.with_loaded_chunk(crate::world::ChunkPos::of_block(p.x, p.z), |c| c.biome(p.x, p.y, p.z)).unwrap_or(0)

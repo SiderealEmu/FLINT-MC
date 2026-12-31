@@ -2615,13 +2615,17 @@ impl World {
         let center = ChunkPos::of_block(x, z);
         let live = self.live(center);
         let ly = y - min_y();
-        {
+        let cur = {
             let c = live.chunk.read();
             let cur = c.get(x & 15, ly, z & 15);
             // Vanilla keeps no cave air where a whole section has nothing in it.
             if cur == state || [state, cur].iter().all(|&s| r.info(s).has(flag::AIR)) && c.sections[ly as usize >> 4].is_empty() {
                 return None;
             }
+            cur
+        };
+        if light_differs(cur, state) {
+            self.keep_light_of_crops([x, y, z]);
         }
         let mut g = live.chunk.write();
         let c = Arc::make_mut(&mut *g);

@@ -524,7 +524,8 @@ fn place_multiface(world: &World, c: &Ctx, block: u16) -> Option<Vec<Change>> {
         let (nx, ny, nz) = step(px, py, pz, d);
         let n = world.get_block(nx, ny, nz);
         let o = wl::Dir::ALL[opposite(d) as usize];
-        if !(facts.sturdy(world.support(nx, ny, nz), o) || facts.collision_face_full(n, o)) {
+        let body = world.moved_holds([nx, ny, nz]).unwrap_or(n);
+        if !(facts.sturdy(world.support(nx, ny, nz), o) || facts.collision_face_full(body, o)) {
             continue;
         }
         let base = if same(old) {

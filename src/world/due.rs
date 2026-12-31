@@ -14,10 +14,10 @@
 
 use super::chunk::Chunk;
 use super::light::{self, LightView, Queues};
-use super::{ChunkPos, LiveChunk, World, chunk, relight};
+use super::{ChunkPos, LiveChunk, World, chunk, registry, relight};
 use crate::data::generated as ids;
 use parking_lot::{MappedRwLockWriteGuard, Mutex};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 /// What nobody asks for is lit after so many ticks,
@@ -41,6 +41,10 @@ pub(super) struct Due {
     list: Mutex<List>,
     /// Held by whoever is lighting; who comes second waits for them.
     working: Mutex<Queues>,
+    /// The light that crops had before something beside them changed in this tick (`light_before`).
+    before: Mutex<rustc_hash::FxHashMap<[i32; 3], u8>>,
+    /// Whether there is anything in it.
+    knows: AtomicBool,
 }
 
 struct Marks([AtomicU64; 64]);
@@ -140,6 +144,16 @@ impl Cells {
     }
 }
 
+/// Whether a block asks for light as soon as something beside it changes: crops, which go without it.
+fn needs_light_to_stay(state: u16) -> bool {
+    static CROPS: OnceLock<Vec<bool>> = OnceLock::new();
+    let crops = CROPS.get_or_init(|| {
+        let of = |b: usize| crate::data::items::block_extra(b as u16).class;
+        (0..registry().blocks.len()).map(|b| matches!(of(b), "CropBlock" | "CarrotBlock" | "PotatoBlock" | "BeetrootBlock" | "TorchflowerCropBlock" | "PitcherCropBlock")).collect()
+    });
+    crops.get(crate::game::kind::block(state) as usize).is_some_and(|&c| c)
+}
+
 /// One of the 3x3 chunks around one, which is number 4.
 #[inline]
 fn beside(pos: ChunkPos, i: usize) -> ChunkPos {
@@ -227,6 +241,41 @@ impl World {
             }
         });
         much
+    }
+
+    /// A block that shines or shades is about to change: vanilla works light out between the ticks, so
+    /// a crop beside it is asked whether it can stay while the light is as it was. (It stays where a torch
+    /// is taken away, until something beside it changes again.)
+    pub(super) fn keep_light_of_crops(&self, [x, y, z]: [i32; 3]) {
+        for [dx, dy, dz] in [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]] {
+            let p = [x + dx, y + dy, z + dz];
+            if !self.loaded_block(p[0], p[1], p[2]).is_some_and(needs_light_to_stay) {
+                continue;
+            }
+            let due = &self.at(ChunkPos::of_block(p[0], p[2])).due;
+            if !due.before.lock().contains_key(&p) {
+                let light = self.raw_brightness(p[0], p[1], p[2], 0) as u8;
+                due.before.lock().insert(p, light);
+                due.knows.store(true, Ordering::Release);
+            }
+        }
+    }
+
+    /// `getRawBrightness(pos, 0)` for a crop that is asked whether it can stay: as it was before what has
+    /// changed beside it in this tick.
+    pub fn light_before(&self, x: i32, y: i32, z: i32) -> i32 {
+        let due = &self.at(ChunkPos::of_block(x, z)).due;
+        let known = if due.knows.load(Ordering::Acquire) { due.before.lock().get(&[x, y, z]).copied() } else { None };
+        known.map_or_else(|| self.raw_brightness(x, y, z, 0), i32::from)
+    }
+
+    /// A tick is over: what light was before it nobody asks any more.
+    pub fn light_of_the_next_tick(&self) {
+        self.each(|t| {
+            if t.due.knows.swap(false, Ordering::AcqRel) {
+                t.due.before.lock().clear();
+            }
+        });
     }
 
     /// Light everything that is due, on a thread that has time between the ticks, as vanilla's light engine has

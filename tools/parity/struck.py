@@ -4,7 +4,7 @@ Flint side by side over RCON.
 
   struck.py VANILLA_RCON FLINT_RCON PASSWORD REPORTS VANILLA_DIR FLINT_DIR [shot,shot.. | shots | beside | ticked]
 
-  A world that is played in twice wants AREA=200 the second time. STATES=48 (of a block with more states only so many, drawn by SEED)  ONLY=tnt,.. (blocks)  STEPS=30 (ticks)  COPIES=12  SHOW=1 (all of it)  WATCH=1 (an observer that switches a lamp stands beside each)  DICE=1 (what differs at first)  EACH=1 (plays all again)
+  A world that is played in twice wants AREA=200 the second time. STATES=48 (of a block with more states only so many, drawn by SEED)  ONLY=tnt,.. (blocks)  STEPS=30 (ticks)  COPIES=12  SHOW=1 (all of it)  LIGHT=1 (waits for vanilla's light)  WATCH=1 (an observer that switches a lamp stands beside each)  DICE=1 (what differs at first)  EACH=1 (plays all again)
 
 Each state stands on a stone in a barrier box of its own, put there without any updates, and is hit from above and from the side,
 or gets a neighbour, or random ticks, in a frozen game. Compared are the blocks, their data, waiting ticks and everything that lies about. What differs is played again
@@ -149,7 +149,7 @@ class Play:
         about = ','.join(v for v in (data, motion) if v)
         if kind: self.both(f'execute positioned {dx:.1f} {dy:.1f} {z0 + dz:.1f} run function struck:{name}_shoot {json.dumps({"kind": kind, "data": about})}')
         # (Vanilla works out light beside the ticks, which are fast here.)
-        if shot in TICKED: time.sleep(2 + len(states) / 2000)
+        if shot in TICKED or os.environ.get('LIGHT'): time.sleep(2 + len(states) / 2000)
         if shot in TICKED: self.both('gamerule random_tick_speed 4099')
         self.step(STEPS)
         self.both('gamerule random_tick_speed 0', *(f'setblock {x * 16} {top} {z * 16} stone strict' for x, z in chunks), 'save-all flush')
@@ -222,13 +222,15 @@ def main():
             some = collections.defaultdict(list)
             for i in again: some[name(states[i])].append(i)
             if again: bad[shot, way] = [i for l in some.values() for i in l[:4 if len(some) < 99 else 1]]
-    files, rows = {}, {}
-    for n, (k, l) in enumerate(bad.items()):
-        rows[k] = [states[i] for i in l for _ in range(COPIES)]
-        files.update({f'again{n}_{what}': v for what, v in p.files_for(rows[k]).items()})
+    files, rows = {}, []
+    # (Not too many at a time: vanilla puts what goes beyond 65,536 scheduled ticks off, and its light comes later.)
+    for k, l in bad.items():
+        for part in range(0, len(l), 4000 // COPIES):
+            rows.append((k, [states[i] for i in l[part:part + 4000 // COPIES] for _ in range(COPIES)]))
+            files.update({f'again{len(rows) - 1}_{what}': v for what, v in p.files_for(rows[-1][1]).items()})
     if files: p.bring(files)
     wrong = 0
-    for n, ((shot, way), row) in enumerate(rows.items()):
+    for n, ((shot, way), row) in enumerate(rows):
         v, f = p.shoot(f'again{n}', row, shot, way)
         for i in range(0, len(row), COPIES):
             key = lambda b: json.dumps(sorted((str(k), x) for k, x in b.items()))

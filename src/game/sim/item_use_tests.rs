@@ -133,6 +133,11 @@ fn honeycomb_waxes_and_is_used_up() {
     let (mut s, id, _rx) = with("honeycomb_waxes_and_is_used_up", "honeycomb", "copper_block");
     click(&mut s, id, AT);
     assert_eq!((block(&s, AT).as_str(), held(&s, id).1), ("waxed_copper_block", 0));
+    // It leaves a block's shape as it is.
+    give(&mut s, id, "honeycomb", 1);
+    s.set_block_flags(AT, st("cut_copper_stairs", &[("shape", "outer_left")]), fl::CLIENTS | fl::KNOWN_SHAPE);
+    click(&mut s, id, AT);
+    assert!(block(&s, AT).starts_with("waxed_cut_copper_stairs[") && block(&s, AT).contains("shape=outer_left"), "{}", block(&s, AT));
 }
 
 #[test]

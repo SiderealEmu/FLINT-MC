@@ -52,6 +52,33 @@ fn wheat_grows_on_farmland_and_needs_light() {
     assert_eq!(s.prop([5, -60, 5], "age"), "0");
 }
 
+/// Light is worked out between the ticks: a crop beside a lamp that goes out or on is asked while it is as it was.
+#[test]
+fn crops_beside_a_torch_go_by_the_light_there_was() {
+    let mut s = sim("wheat-torch");
+    let (crop, lamp, other) = ([0, -60, 0], [1, -60, 0], [-1, -60, 0]);
+    for (from, to, stays) in [("glowstone", "stone", true), ("torch", "air", true), ("stone", "glowstone", false)] {
+        for (x, z) in (-2..4).flat_map(|x| (-2..3).map(move |z| (x, z))) {
+            s.command_setblock([x, -59, z], "stone");
+            s.command_setblock([x, -60, z], "stone");
+        }
+        s.command_setblock(lamp, from);
+        s.run_tick();
+        s.set_block_flags([0, -61, 0], st("farmland", &[]), fl::CLIENTS | fl::KNOWN_SHAPE);
+        s.set_block_flags(crop, st("wheat", &[]), fl::CLIENTS | fl::KNOWN_SHAPE);
+        s.command_setblock(lamp, to);
+        assert_eq!(s.name(crop) == "wheat", stays, "{from} becomes {to}");
+        if stays {
+            s.command_setblock(other, "dirt");
+            assert_eq!(s.name(crop), "wheat", "still the same tick");
+            s.run_tick();
+            assert_eq!(s.name(crop), "wheat", "nobody asks it");
+            s.command_setblock(other, "stone");
+            assert_eq!(s.name(crop), "air", "now it is dark");
+        }
+    }
+}
+
 #[test]
 fn farmland_dries_out_unless_water_is_near() {
     fastrand::seed(2);
