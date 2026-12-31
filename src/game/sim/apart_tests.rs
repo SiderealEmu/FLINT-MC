@@ -1114,6 +1114,12 @@ fn questions_about_a_place_keep_the_areas() {
         assert_eq!((found.len(), s.scattered(Dim::Overworld)), (many, stays), "{selector}");
         s.all_whole();
         assert_eq!(found, ids(&mut s), "{selector}");
+        // How many it is asks the same way.
+        split(&mut s);
+        s.about_to_select(selector, to(x));
+        let counted = Host::count_entities(&mut *s, selector, to(x), None).unwrap() as usize;
+        s.has_looked();
+        assert_eq!((counted, s.scattered(Dim::Overworld)), (many, stays), "{selector}");
     }
     split(&mut s);
     s.about_to_list();
