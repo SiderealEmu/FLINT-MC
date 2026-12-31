@@ -126,6 +126,8 @@ pub struct Record {
     scale: Option<f32>,
     /// A plugin had the camera.
     in_scene: bool,
+    /// It sat on something, and the client was told to show no hearts of a mount.
+    on_seat: bool,
     other_angle: bool,
     /// The client keeps land (`keep.rs`).
     keeps_land: bool,
@@ -501,6 +503,7 @@ impl Conn {
             abed: self.abed,
             scale: (self.own_scale != 1.0).then_some(self.own_scale),
             in_scene: self.in_scene,
+            on_seat: self.on_seat,
             other_angle: self.other_angle,
         }
     }
@@ -575,6 +578,9 @@ impl Conn {
         self.game_mode_event(join.gamemode);
         self.in_scene = rec.in_scene;
         self.scene_over();
+        // (Whoever still sits is seated anew.)
+        self.on_seat = rec.on_seat;
+        self.seat_hearts(false);
         if rec.other_angle {
             // (The plugin that brought nearer what it sees has forgotten that.)
             self.own_command(&ForBedrock::Camera(CameraWord::Angle { degrees: None, seconds: 0.0, ease: 0 }));
