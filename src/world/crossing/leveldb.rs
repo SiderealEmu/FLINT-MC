@@ -317,7 +317,12 @@ impl Cache {
 /// The files that count: the numbers of the tables, and the first log that is not in them yet.
 fn listed(dir: &Path) -> io::Result<(Vec<u64>, u64, u64)> {
     let current = std::fs::read_to_string(dir.join("CURRENT"))?;
-    let manifest = std::fs::read(dir.join(current.trim()))?;
+    // (It names a file beside it, and no other place.)
+    let list = current.trim();
+    if !list.strip_prefix("MANIFEST-").is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())) {
+        return Err(broken("CURRENT names no list of files"));
+    }
+    let manifest = std::fs::read(dir.join(list))?;
     let (mut live, mut log, mut before) = (std::collections::BTreeSet::new(), 0, 0);
     let all = records(&manifest);
     if all.is_empty() {
