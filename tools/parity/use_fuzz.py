@@ -147,7 +147,8 @@ class Click:
         return [f'setblock {" ".join(str(a + b) for a, b in zip(at, p))} {b} strict' for p, b in self.blocks.items()]
 
     def hold(self):
-        return [f'clear {ME}', f'gamemode {self.mode} {ME}', f'item replace entity {ME} weapon.mainhand with {self.item}', f'item replace entity {ME} weapon.offhand with {self.other}']
+        # (Milk may have washed away what keeps the player alive.)
+        return [f'effect give {ME} resistance infinite 4 true', f'clear {ME}', f'gamemode {self.mode} {ME}', f'item replace entity {ME} weapon.mainhand with {self.item}', f'item replace entity {ME} weapon.offhand with {self.other}']
 
     def __str__(self):
         if self.later: return self.told() + ''.join(f'\n   then {c.told().split("; ")[0]}' for c in self.later)
@@ -292,7 +293,8 @@ def play(side, clicks):
     # (A Bedrock player's id is another one.)
     for box in out: box.update({at: re.sub(r'"Owner": \[[^]]*\]', '"Owner"', v if isinstance(v, str) else json.dumps(v)) for at, v in box.items() if 'Owner' in str(v)})
     for k, h in held.items():
-        for i, x in enumerate(h): out[k][f'{"other" if i % 2 else "held"} {i // 2 + 1}'] = x if x != '{}' else ''
+        # (How many maps each world has already does not matter.)
+        for i, x in enumerate(h): out[k][f'{"other" if i % 2 else "held"} {i // 2 + 1}'] = re.sub(r'"map_id": "\d+"', '"map_id"', x) if x != '{}' else ''
     return out
 
 
@@ -341,6 +343,9 @@ def main():
         r('tick rate 20')
         s.player = Hands(*os.environ['BEDROCK'].split(',')) if 'BEDROCK' in os.environ and s is sides[1] else Player(int(p[0]))
         s.player.take(3)
+        if isinstance(s.player, Player) and ': 0.0f' in r(f'data get entity {ME} Health'):
+            s.player.send(12, b'\0')
+            s.player.take(1)
         x, y, z = STAND
         r(f'forceload add 0 0 {boxes.CHUNKS * 16 - 1} 31')
         r(f'setblock {int(x)} {int(y) - 1} {int(z)} barrier')
