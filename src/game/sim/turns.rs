@@ -221,6 +221,7 @@ impl Sim {
         if all {
             let up = self.mobs.list.rest.turns_begin(|(cx, cz)| t.awake.at(&t.region, [(cx << 4) as f64, 0.0, (cz << 4) as f64]));
             up.into_iter().for_each(|id| self.mobs.list.wake(id));
+            self.wake_by_surroundings();
         }
         let outer = self.mobs.updates.replace(Vec::new());
         debug_assert!(outer.is_none());
@@ -232,6 +233,10 @@ impl Sim {
                     self.turn_of(id, &mut t);
                 }
                 break;
+            }
+            if self.mobs.list.rest.any_beside() {
+                // (Something had its turn just now: whoever comes after it has his beside what it did.)
+                self.wake_by_blocks();
             }
             let light = lights.get(next).copied();
             while let Some(&(place, id)) = t.asks.next.front() {

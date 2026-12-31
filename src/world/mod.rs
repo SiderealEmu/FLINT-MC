@@ -2706,9 +2706,9 @@ impl World {
         self.here.recent.built_since(count)
     }
 
-    /// `watched_changes` tells when this block becomes another one.
-    pub fn watch_block(&self, p: [i32; 3]) {
-        self.here.recent.watch(p);
+    /// `watched_changes` tells when this block becomes another one. Whether it did not before.
+    pub fn watch_block(&self, p: [i32; 3]) -> bool {
+        self.here.recent.watch(p)
     }
 
     /// Whether `watched_changes` has something to tell.

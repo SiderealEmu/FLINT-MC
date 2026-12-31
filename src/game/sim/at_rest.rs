@@ -12,11 +12,13 @@
 //! - It wakes by itself when something is due: its look at its wall, or its place told again.
 //! - When its chunk stops ticking, or ticks again, it wakes, and may rest there the other way.
 //!
+//! - What rests by its blocks (armor stands) wakes when one of them changes, and when a cart comes near.
+//!
 //! To wake one too many costs a little time and nothing else.
 
 use super::mobs::Mark;
 use crate::game::mob::at_rest::Missed;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
 /// One at rest.
@@ -51,9 +53,53 @@ pub struct Rest {
     rounds: BTreeMap<u32, Vec<i32>>,
     /// As long as anybody is in the list: all others of the level by their ids. (Some have gone.)
     others: Vec<i32>,
+    /// Those that rest as long as the blocks around them stay what they are, by the chunks these are
+    /// in, in the order of their ids. (Some have been awake since.)
+    beside: FxHashMap<(i32, i32), Vec<Beside>>,
+    /// How many blocks the world has been asked to watch for them since it last forgot all.
+    watched: usize,
+    pub refused: Refused,
     /// Nobody rests (tests compare the two).
     pub never: bool,
 }
+
+/// Who could not lie down for what is around it: that mostly stays so, and asking has its price. Each of
+/// them is asked again in one round of `ASKED_EVERY`.
+#[derive(Default)]
+pub struct Refused([FxHashSet<i32>; ASKED_EVERY as usize]);
+
+const ASKED_EVERY: u32 = 32;
+
+impl Refused {
+    pub fn has(&self, id: i32) -> bool {
+        self.0[id.rem_euclid(ASKED_EVERY as i32) as usize].contains(&id)
+    }
+
+    pub fn add(&mut self, id: i32) {
+        self.0[id.rem_euclid(ASKED_EVERY as i32) as usize].insert(id);
+    }
+}
+
+/// Who rests by the blocks from the first to the last of these.
+struct Beside {
+    id: i32,
+    blocks: [[i32; 3]; 2],
+}
+
+impl Beside {
+    fn chunks(&self) -> impl Iterator<Item = (i32, i32)> + use<> {
+        let [lo, hi] = self.blocks.map(|p| [p[0] >> 4, p[2] >> 4]);
+        (lo[0]..=hi[0]).flat_map(move |x| (lo[1]..=hi[1]).map(move |z| (x, z)))
+    }
+
+    fn meets(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        (0..3).all(|k| self.blocks[0][k] <= hi[k] && lo[k] <= self.blocks[1][k])
+    }
+}
+
+/// After so many blocks watched anew it is time to forget those nobody asks for any more: the world
+/// has a bit for each 65,536th of them.
+const WATCHED: usize = 1 << 14;
 
 /// With more than so many at rest for each of the others, these are fetched one by one instead of
 /// going through all.
@@ -127,6 +173,50 @@ impl Rest {
         self.chunks.keys().copied()
     }
 
+    /// Some may rest by the blocks around them.
+    #[inline]
+    pub fn any_beside(&self) -> bool {
+        !self.beside.is_empty()
+    }
+
+    /// Those that rest by one of the blocks from `lo` to `hi`.
+    pub fn beside(&self, lo: [i32; 3], hi: [i32; 3]) -> Vec<i32> {
+        let mut found = Vec::new();
+        for x in lo[0] >> 4..=hi[0] >> 4 {
+            for z in lo[2] >> 4..=hi[2] >> 4 {
+                let here = self.beside.get(&(x, z)).into_iter().flatten();
+                found.extend(here.filter(|b| b.meets(lo, hi) && self.find(b.id).is_some()).map(|b| b.id));
+            }
+        }
+        found
+    }
+
+    /// All that rest by blocks, which the world is not asked to watch from now on.
+    pub fn all_beside(&mut self) -> Vec<i32> {
+        self.watched = 0;
+        let mut ids: Vec<i32> = std::mem::take(&mut self.beside).into_values().flatten().map(|b| b.id).filter(|id| self.find(*id).is_some()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
+    /// One that lies down rests by these blocks; `new` of them were not watched yet.
+    pub fn rests_beside(&mut self, id: i32, blocks: [[i32; 3]; 2], new: usize) {
+        self.watched += new;
+        for c in (Beside { id, blocks }).chunks() {
+            let here = self.beside.entry(c).or_default();
+            match here.binary_search_by_key(&id, |b| b.id) {
+                Ok(i) => here[i].blocks = blocks,
+                Err(i) => here.insert(i, Beside { id, blocks }),
+            }
+        }
+    }
+
+    /// Far more blocks have been watched for them than they rest by.
+    pub fn watched_too_many(&self) -> bool {
+        self.watched > WATCHED.max(self.beside.values().map(Vec::len).sum::<usize>() * 16)
+    }
+
     /// One is wanted: what it has missed.
     pub fn wake(&mut self, id: i32) -> Option<Missed> {
         let i = self.find(id)?;
@@ -177,6 +267,7 @@ impl Rest {
 
     /// Players are about to be told what is new of the mobs: of whom there is something.
     pub fn round_begins(&mut self) -> Vec<i32> {
+        self.refused.0[(self.now.rounds % ASKED_EVERY) as usize].clear();
         let mut wake: Vec<i32> = due(&mut self.rounds, self.now.rounds).collect();
         wake.retain(|&id| self.find(id).is_some_and(|i| self.list[i].due.rounds <= self.now.rounds));
         wake
@@ -228,6 +319,11 @@ impl Rest {
             if self.list.is_empty() {
                 self.others = Vec::new();
             }
+            let list = &self.list;
+            self.beside.retain(|_, here| {
+                here.retain(|b| list.binary_search_by_key(&b.id, |a| a.mark.id).is_ok());
+                !here.is_empty()
+            });
         }
     }
 }

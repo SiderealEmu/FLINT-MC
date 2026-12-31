@@ -635,15 +635,15 @@ pub fn silent_rounds(m: &Mob) -> Option<u32> {
     let asked = t.force || t.sync_velocity || t.equipment || t.leash || t.steered || t.bounced || m.data.dirty != 0 || m.data.riding_dirty;
     let there = t.base == tracked_pos(m) && t.vel == m.vel && t.was_on_ground == m.on_ground;
     let turned = [t.yaw, t.pitch, t.head] != [m.yaw, m.pitch, m.head_yaw].map(pack_degrees);
-    if !told || asked || !there || turned || m.t.has(MobType::LIVING) {
+    if !told || asked || !there || turned || m.t.has(MobType::LIVING) && m.attrs.changed != 0 || !t.steps.turns.is_empty() {
         return None;
     }
-    let Some(every) = regular(m) else { return Some(u32::MAX) };
+    let Some(every) = regular(m) else { return (!m.t.has(MobType::LIVING)).then_some(u32::MAX) };
     // Its place is told again with each 60th tick, and in full after 400 looks.
     let first = (-t.ticks).rem_euclid(every);
     let sixtieth = (0..60).map(|n| first + n * every).find(|k| (t.ticks + k) % 60 == 0).unwrap_or(first);
     let in_full = first + (400 - t.teleport_delay).max(0) * every;
-    Some(sixtieth.min(in_full) as u32)
+    Some(sixtieth.min(in_full).min(super::far::silent(m)) as u32)
 }
 
 /// Every how many ticks it is looked at for news (`EntityType.updateInterval`), if ever.
@@ -658,12 +658,20 @@ pub fn rounds_missed(m: &mut Mob, rounds: u32) {
         let first = (-m.tracker.ticks).rem_euclid(every);
         m.tracker.teleport_delay += (n - first + every - 1).max(0) / every;
     }
+    if m.t.has(MobType::LIVING) && n > 0 {
+        // The steps of the way to where it is are counted anew after each look for news.
+        let since = regular(m).map_or(n, |every| (m.tracker.ticks + n - 1).rem_euclid(every));
+        let steps = &mut m.tracker.steps;
+        let looked = since < n;
+        steps.since = if looked { since as u16 } else { steps.since.saturating_add(n as u16) };
+        m.tracker.felt.stood(rounds);
+    }
     m.tracker.ticks += n;
-    // (`felt` would have counted, too, but asks for that only of what lives.)
+    // (`felt` would have counted for others, too, but asks for that only of what lives.)
 }
 
 /// `ServerEntity.sendChanges`: the updates for this tick (empty when nothing changed). What it
-/// tells of one that does not live has to be known in `silent_rounds`, too.
+/// tells of one that may be at rest (`at_rest.rs`) has to be known in `silent_rounds`, too.
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {
         m.tracker = Tracker::start(m);

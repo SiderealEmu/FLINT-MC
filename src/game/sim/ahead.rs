@@ -582,7 +582,7 @@ mod tests {
     }
 
     /// A world with a bit of everything that walks, flies, swims, fights, shoves and trades.
-    fn zoo(name: &str, never: bool, patient: bool) -> (Vec<String>, [u64; 4]) {
+    fn zoo(name: &str, never: bool, patient: bool, rest: bool) -> (Vec<String>, [u64; 4]) {
         use super::super::redstone_tests::sim;
         const KINDS: [&str; 24] = [
             "pig", "cow", "sheep", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "iron_golem", "wolf", "cat", "bee", "slime", "llama",
@@ -591,6 +591,7 @@ mod tests {
         fastrand::seed(11);
         let mut s = sim(name);
         (s.mobs.luck.never, s.mobs.luck.patient) = (never, patient);
+        s.mobs.list.rest.never = !rest;
         // (When mobs begin to spawn in a chunk depends on how fast the disk is.)
         s.rules.set("spawn_mobs", 0);
         let mut rng = mob::Rng::seeded(5);
@@ -632,23 +633,28 @@ mod tests {
     /// The same world, ticked by one thread and by many, is the same world.
     #[test]
     fn many_threads_come_to_the_same_world_as_one() {
-        let (one, [made, _, early, _]) = zoo("ahead-one", true, false);
+        let (one, [made, _, early, _]) = zoo("ahead-one", true, false, true);
         let same = |one: &[String], other: &[String]| {
             for (a, b) in one.iter().zip(other) {
                 let odd: Vec<_> = a.lines().zip(b.lines()).filter(|(a, b)| a != b).take(4).collect();
                 assert!(odd.is_empty(), "{}: {odd:#?}", a.lines().next().unwrap());
             }
         };
-        let (again, _) = zoo("ahead-one-again", true, false);
+        let (again, _) = zoo("ahead-one-again", true, false, true);
         same(&one, &again);
         assert_eq!((made, early), (0, 0));
-        let (many, [made, used, ..]) = zoo("ahead-many", false, false);
+        let (many, [made, used, ..]) = zoo("ahead-many", false, false, true);
+        same(&one, &many);
+        eprintln!("{used} of {made} thoughts were of use with armor stands at rest");
+        // (Armor stands at rest think nothing. Their thoughts are nearly always of use, and others that are
+        // less often take their places.)
+        let (many, [made, used, ..]) = zoo("ahead-restless", false, false, false);
         same(&one, &many);
         // Most thoughts were of use.
         eprintln!("{used} of {made} thoughts were of use");
         assert!(made > 10_000 && used * 3 > made, "{used} of {made}");
         // Also if all are thought before the first block has its turn.
-        let (many, [.., early, held]) = zoo("ahead-early", false, true);
+        let (many, [.., early, held]) = zoo("ahead-early", false, true, true);
         same(&one, &many);
         eprintln!("{held} of {early} still held when their turns came");
         assert!(early > 10_000 && held * 2 > early && held < early, "{held} of {early}");
