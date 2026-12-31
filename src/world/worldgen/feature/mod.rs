@@ -22,6 +22,7 @@ pub mod state;
 pub mod survive;
 pub mod templates;
 pub mod tree;
+mod vein;
 
 use super::biome::{BiomeId, Source};
 use super::rand::Random;

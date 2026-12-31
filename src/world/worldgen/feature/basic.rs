@@ -1,14 +1,14 @@
 //! The small feature types: single blocks, columns, selectors, ores, disks and piles.
 
-use crate::game::physics::Whole;
-use super::super::mth;
 use super::super::providers::IntP;
 use super::super::rand::Random;
 use super::level::*;
 use super::placement::Placed;
 use super::predicate::*;
 use super::state::{StateP, provider};
+use super::super::layers::Values;
 use super::survive::can_survive;
+use super::vein::{Balls, Line, Vein};
 use super::{Feature, Features, Place, configured, pick_weighted, placed, placed_list, weighted};
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
@@ -66,7 +66,11 @@ pub fn parse(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
         "random_boolean_selector" => Arc::new(BooleanSelector(placed(field(v, "feature_true")?)?, placed(field(v, "feature_false")?)?)),
         "ore" | "scattered_ore" => {
             let targets = replacements(field(v, "targets")?)?;
-            let ore = Ore { by_state: targets.iter().all(|(t, _)| t.is_of_state()), targets, size: int(v, "size")?, discard: float_or(v, "discard_chance_on_air_exposure", 0.0) };
+            let (by_state, size) = (targets.iter().all(|(t, _)| t.is_of_state()), int(v, "size")?);
+            if !(0..=64).contains(&size) {
+                return Err(format!("an ore of size {size}: it has to be 0 to 64"));
+            }
+            let ore = Ore { by_state, targets, size, balls: Balls::of(size), discard: float_or(v, "discard_chance_on_air_exposure", 0.0) };
             if t == "ore" { Arc::new(ore) } else { Arc::new(ScatteredOre(ore)) }
         }
         "replace_single_block" => Arc::new(ReplaceBlock(replacements(field(v, "targets")?)?)),
@@ -396,12 +400,13 @@ struct Ore {
     /// Which target it is hangs on nothing but the block that is there.
     by_state: bool,
     size: i32,
+    balls: Balls,
     discard: f32,
 }
 
 impl Ore {
     /// `AbstractOreFeature.checkAirExposure`.
-    fn air_ok(&self, get: impl Fn(P) -> u16, r: &mut Random, p: P) -> bool {
+    fn air_ok(&self, air_beside: impl Fn() -> bool, r: &mut Random) -> bool {
         let skip = if self.discard <= 0.0 {
             true
         } else if self.discard >= 1.0 {
@@ -409,7 +414,7 @@ impl Ore {
         } else {
             r.next_float() >= self.discard
         };
-        skip || !Dir::ALL.iter().any(|&d| is_air(get(p.rel(d))))
+        skip || !air_beside()
     }
 }
 
@@ -422,6 +427,21 @@ pub(super) fn raw(l: &Region, p: P) -> u16 {
     ch.blocks[ch.idx(l.col(p.x), p.y, l.col(p.z))]
 }
 
+/// Whether air is on a side of a block of the region, as `raw` has it.
+pub(super) fn air_beside(l: &Region, p: P) -> bool {
+    let up = p.y - l.min_y;
+    // (Mostly it is all in one section, laid out plainly.)
+    let inside = |v: i32| (1..15).contains(&(v & 15));
+    if l.shift == 0 && inside(p.x) && inside(up) && inside(p.z) {
+        let chunk = &l.chunks[l.slot(p.x, p.z)];
+        if let Values::Each(blocks) = chunk.blocks.section((up >> 4) as usize) {
+            let i = ((up & 15) << 8 | (p.z & 15) << 4 | p.x & 15) as usize;
+            return [i - 256, i + 256, i - 16, i + 16, i - 1, i + 1].iter().any(|&i| is_air(blocks[i]));
+        }
+    }
+    Dir::ALL.iter().any(|&d| is_air(raw(l, p.rel(d))))
+}
+
 impl Place for Ore {
     fn place(&self, _: &Features, l: &mut Region, r: &mut Random, o: P) -> bool {
         let size = self.size;
@@ -429,181 +449,107 @@ impl Place for Ore {
         let spread = size as f32 / 8.0;
         let max_radius = ((size as f32 / 16.0 * 2.0 + 1.0) / 2.0).ceil() as i32;
         let (sin, cos) = ((angle as f64).sin(), (angle as f64).cos());
-        let x0 = o.x as f64 + sin * spread as f64;
-        let x1 = o.x as f64 - sin * spread as f64;
-        let z0 = o.z as f64 + cos * spread as f64;
-        let z1 = o.z as f64 - cos * spread as f64;
-        let y0 = (o.y + r.next_int_bound(3) - 2) as f64;
-        let y1 = (o.y + r.next_int_bound(3) - 2) as f64;
+        let line = Line {
+            x: [o.x as f64 + sin * spread as f64, o.x as f64 - sin * spread as f64],
+            z: [o.z as f64 + cos * spread as f64, o.z as f64 - cos * spread as f64],
+            y: [(o.y + r.next_int_bound(3) - 2) as f64, (o.y + r.next_int_bound(3) - 2) as f64],
+        };
         let cs = spread.ceil() as i32;
-        let x_start = o.x - cs - max_radius;
-        let y_start = o.y - 2 - max_radius;
-        let z_start = o.z - cs - max_radius;
+        let [x_start, y_start, z_start] = [o.x - cs - max_radius, o.y - 2 - max_radius, o.z - cs - max_radius];
         let size_xz = 2 * (cs + max_radius);
         // anyHeightMatches(OCEAN_FLOOR_WG, ..., yStart, MAX)
-        // (For the many veins that are up in the sky.)
-        if l.highest_floor([x_start, z_start], [x_start + size_xz - 1, z_start + size_xz - 1]).is_some_and(|y| y < y_start) {
+        if !l.floor_reaches([x_start, z_start], [x_start + size_xz - 1, z_start + size_xz - 1], y_start) {
             return false;
         }
-        let mut any = false;
-        'outer: for z in z_start..z_start + size_xz {
-            for x in x_start..x_start + size_xz {
-                if l.height_at(Hm::OceanFloorWg, x, z) >= y_start {
-                    any = true;
-                    break 'outer;
-                }
+        thread_local!(static VEIN: std::cell::RefCell<Vein> = std::cell::RefCell::default());
+        VEIN.with_borrow_mut(|vein| {
+            vein.roll(&self.balls, || r.next_double());
+            if self.nothing_near(l, r, vein, line) {
+                return false;
             }
-        }
-        if !any {
-            return false;
-        }
-        self.do_place(l, r, x0, x1, z0, z1, y0, y1, x_start, z_start, size_xz)
+            vein.shape(&self.balls, line, l.min_y, l.max_y());
+            self.fill(l, r, vein)
+        })
     }
 }
 
 impl Ore {
-    #[allow(clippy::too_many_arguments)]
-    fn do_place(&self, l: &mut Region, r: &mut Random, x0: f64, x1: f64, z0: f64, z1: f64, y0: f64, y1: f64, x_start: i32, z_start: i32, size_xz: i32) -> bool {
-        let size = self.size as usize;
-        let mut data = vec![0f64; size * 4];
-        let mut max_r = 0f64;
-        for i in 0..size {
-            let step = i as f32 / self.size as f32;
-            let xx = mth::lerp(step as f64, x0, x1);
-            let yy = mth::lerp(step as f64, y0, y1);
-            let zz = mth::lerp(step as f64, z0, z1);
-            let ss = r.next_double() * self.size as f64 / 16.0;
-            let rr = ((mth::sin((std::f32::consts::PI * step) as f64) + 1.0) as f64 * ss + 1.0) / 2.0;
-            data[i * 4] = xx;
-            data[i * 4 + 1] = yy;
-            data[i * 4 + 2] = zz;
-            data[i * 4 + 3] = rr;
-            max_r = max_r.max(rr);
+    /// What it makes of a block, if that hangs on nothing else, and how many blocks more that is not air.
+    fn becomes(&self, s: u16, r: &mut Random) -> Option<(u16, i16)> {
+        debug_assert!(self.by_state);
+        self.targets.iter().find(|(t, _)| t.test(s, P::default(), r)).map(|t| (t.1, is_air(s) as i16 - is_air(t.1) as i16))
+    }
+
+    /// Whether the sections it reaches into have nothing it could take the place of, such as the sky between islands,
+    /// as far as that is told at once.
+    fn nothing_near(&self, l: &Region, r: &mut Random, vein: &Vein, line: Line) -> bool {
+        if !self.by_state || l.shift > 0 {
+            return false;
         }
-        let step_dist = ((x1 - x0).powi(2) + (y1 - y0).powi(2) + (z1 - z0).powi(2)).sqrt() / self.size as f64;
-        for i in 0..size.saturating_sub(1) {
-            if data[i * 4 + 3] > 0.0 {
-                let radius = data[i * 4 + 3];
-                for j in i + 1..size {
-                    let other = data[j * 4 + 3];
-                    if other > 0.0 {
-                        let dist = (j - i) as f64 * step_dist;
-                        let dr = radius - other;
-                        if dr * dr > dist * dist {
-                            if dr <= 0.0 {
-                                data[i * 4 + 3] = -1.0;
-                                break;
-                            }
-                            data[j * 4 + 3] = -1.0;
-                        }
-                        if dist > max_r {
-                            break;
-                        }
+        let [low, high] = vein.reach(line.y).map(|y| y.clamp(l.min_y, l.max_y()) - l.min_y);
+        let (x, z) = (vein.reach(line.x), vein.reach(line.z));
+        for cz in z[0] >> 4..=z[1] >> 4 {
+            for cx in x[0] >> 4..=x[1] >> 4 {
+                let Some(chunk) = l.near(cx << 4, cz << 4) else { continue };
+                for section in low >> 4..=high >> 4 {
+                    let some = match chunk.blocks.section(section as usize) {
+                        Values::All(b) => self.becomes(b, r).is_some(),
+                        Values::Few(few) => few.values().iter().any(|&b| self.becomes(b, r).is_some()),
+                        Values::Each(_) => true,
+                    };
+                    if some {
+                        return false;
                     }
                 }
             }
         }
-        let (lo, hi) = (l.min_y, l.max_y());
-        let gmx = x_start + size_xz - 1;
-        let gmz = z_start + size_xz - 1;
-        let n = (size_xz * size_xz) as usize;
-        // From where to where it goes in each column.
-        let mut spans = vec![(i32::MAX, i32::MIN); n];
-        let (mut tminx, mut tmaxx, mut tminz, mut tmaxz) = (size_xz, -1, size_xz, -1);
-        for i in 0..size {
-            let rr = data[i * 4 + 3];
-            if rr < 0.0 {
-                continue;
-            }
-            let rsq = rr * rr;
-            let (xx, yy, zz) = (data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
-            let xmin = ((xx - rr).floor() as i32).max(x_start);
-            let zmin = ((zz - rr).floor() as i32).max(z_start);
-            let xmax = ((xx + rr).floor() as i32).clamp(xmin, gmx);
-            let zmax = ((zz + rr).floor() as i32).clamp(zmin, gmz);
-            tminx = tminx.min(xmin - x_start);
-            tmaxx = tmaxx.max(xmax - x_start);
-            tminz = tminz.min(zmin - z_start);
-            tmaxz = tmaxz.max(zmax - z_start);
-            for x in xmin..=xmax {
-                let dx = x as f64 + 0.5 - xx;
-                let rem_x = rsq - dx * dx;
-                if rem_x <= 0.0 {
-                    continue;
-                }
-                let row = (x - x_start) * size_xz - z_start;
-                for z in zmin..=zmax {
-                    let dz = z as f64 + 0.5 - zz;
-                    let rem = rem_x - dz * dz;
-                    if rem <= 0.0 {
-                        continue;
-                    }
-                    let half = rem.sqrt();
-                    let ylow = ((yy - 0.5 - half).below() + 1).max(lo);
-                    let yhigh = ((yy - 0.5 + half).above() - 1).min(hi);
-                    if ylow <= yhigh {
-                        let idx = (row + z) as usize;
-                        spans[idx] = (spans[idx].0.min(ylow), spans[idx].1.max(yhigh));
-                    }
-                }
-            }
-        }
+        true
+    }
+
+    fn fill(&self, l: &mut Region, r: &mut Random, vein: &Vein) -> bool {
         let mut placed = 0;
         // The block met last and what it becomes: most of a vein is in one kind of stone.
-        let mut last: Option<(u16, Option<u16>)> = None;
-        // Nothing hangs on chance or on what is beside a block: whole columns at once.
-        if self.by_state && self.discard <= 0.0 {
-            let mut becomes: Option<(u16, Option<(u16, i16)>)> = None;
-            for gx in tminx..=tmaxx {
-                for gz in tminz..=tmaxz {
-                    let (ymin, ymax) = spans[(gx * size_xz + gz) as usize];
-                    let (x, z) = (x_start + gx, z_start + gz);
-                    let column = P::new(x, ymin, z);
-                    if ymin > ymax || !l.can_write(column) || !l.shows(column) {
-                        continue;
+        let mut last: Option<(u16, Option<(u16, i16)>)> = None;
+        // Nothing hangs on chance or on what is beside a block: chunk by chunk, all of it at once.
+        if self.by_state && self.discard <= 0.0 && l.shift == 0 {
+            let mut columns = Vec::with_capacity(64);
+            for slot in 0..l.chunks.len() {
+                let chunk = &mut *l.chunks[slot];
+                columns.clear();
+                vein.columns_within([chunk.cx << 4, chunk.cz << 4], 16, |x, z, low, high| columns.push(((z * 16 + x) as usize, low, high)));
+                placed += chunk.replace_up(&columns, |s| match last {
+                    Some((of, to)) if of == s => to,
+                    _ => {
+                        let to = self.becomes(s, r);
+                        last = Some((s, to));
+                        to
                     }
-                    let (lx, lz, slot) = (l.col(x), l.col(z), l.slot(x, z));
-                    placed += l.chunks[slot].replace_up(lx, lz, ymin, ymax, |s| match becomes {
-                        Some((of, to)) if of == s => to,
-                        _ => {
-                            let to = self.targets.iter().find(|(t, _)| t.test(s, column, r)).map(|t| (t.1, is_air(s) as i16 - is_air(t.1) as i16));
-                            becomes = Some((s, to));
-                            to
-                        }
-                    });
-                }
+                });
             }
             return placed > 0;
         }
-        for gx in tminx..=tmaxx {
-            let x = x_start + gx;
-            let row = gx * size_xz;
-            for gz in tminz..=tmaxz {
-                let idx = (row + gz) as usize;
-                let (ymin, ymax) = spans[idx];
-                let z = z_start + gz;
-                let column = P::new(x, ymin, z);
-                if ymin > ymax || !l.can_write(column) || !l.shows(column) {
+        for (x, row) in vein.columns() {
+            for (z, low, high) in row {
+                let column = P::new(x, low, z);
+                if !l.can_write(column) || !l.shows(column) {
                     continue;
                 }
-                let (lx, lz) = (l.col(x), l.col(z));
-                let slot = l.slot(x, z);
-                for y in ymin..=ymax {
+                let (lx, lz, slot) = (l.col(x), l.col(z), l.slot(x, z));
+                for y in low..=high {
                     let q = P::new(x, y, z);
                     let ch = &*l.chunks[slot];
                     let s = ch.blocks[ch.idx(lx, y, lz)];
                     let target = match last {
                         Some((state, target)) if state == s => target,
-                        _ => {
-                            let target = self.targets.iter().find(|(t, _)| t.test(s, q, r)).map(|t| t.1);
-                            if self.by_state {
-                                last = Some((s, target));
-                            }
-                            target
+                        _ if self.by_state => {
+                            let to = self.becomes(s, r);
+                            last = Some((s, to));
+                            to
                         }
+                        _ => self.targets.iter().find(|(t, _)| t.test(s, q, r)).map(|t| (t.1, 0)),
                     };
-                    let Some(state) = target else { continue };
-                    if self.air_ok(|p| raw(l, p), r, q) {
+                    let Some((state, _)) = target else { continue };
+                    if self.air_ok(|| air_beside(l, q), r) {
                         l.chunks[slot].set_raw(lx, y, lz, state);
                         placed += 1;
                     }
@@ -628,7 +574,7 @@ impl Place for ScatteredOre {
             let s = l.get(q);
             for (target, state) in &ore.targets {
                 if target.test(s, q, r) {
-                    if ore.air_ok(|p| l.get(p), r, q) {
+                    if ore.air_ok(|| Dir::ALL.iter().any(|&d| is_air(l.get(q.rel(d)))), r) {
                         l.set(q, *state, 2);
                     }
                     break;
