@@ -663,11 +663,14 @@ fn culling(name: &str, parts: &[Part], alike: bool) -> Option<Json> {
 }
 
 /// Whether a face of a block is hidden beside another of the same kind: that is so for full blocks that one cannot see
-/// through, and Java's game does it for glass and grates (`HalfTransparentBlock`).
+/// through, and Java's game does it for glass, grates, ice, slime and honey (`HalfTransparentBlock`) and for powder snow.
 fn hides_its_kind(r: &Registry, state: u16) -> bool {
     let (info, name) = (r.info(state), r.block_of(state).name);
     let whole = info.has(flag::SOLID_RENDER) && info.has(flag::CAN_OCCLUDE);
-    whole || name == "glass" || name.ends_with("_stained_glass") || name == "tinted_glass" || name.ends_with("copper_grate")
+    whole
+        || matches!(name, "glass" | "tinted_glass" | "ice" | "frosted_ice" | "slime_block" | "honey_block" | "powder_snow")
+        || name.ends_with("_stained_glass")
+        || name.ends_with("copper_grate")
 }
 
 /// The picture on each side of what is one full cube with whole pictures that are not turned: the game has a shape for that.
@@ -898,6 +901,8 @@ mod tests {
             rule
         };
         assert_eq!(rules(state("stone", &[])), json!([alike(rule("north", 0, "north")), alike(rule("east", 1, "north"))]));
+        let kinds = ["glass", "red_stained_glass", "ice", "honey_block", "powder_snow", "waxed_copper_grate", "oak_leaves", "glass_pane", "oak_fence"];
+        assert_eq!(kinds.map(|name| hides_its_kind(registry(), state(name, &[]))), [true, true, true, true, true, true, false, false, false]);
         // Stairs are not full: only what is behind them hides a face, not others like them.
         let stairs = state("oak_stairs", &[("facing", "east"), ("half", "bottom"), ("shape", "straight")]);
         assert_eq!(rules(stairs), json!([rule("east", 0, "east"), rule("south", 1, "east")]));

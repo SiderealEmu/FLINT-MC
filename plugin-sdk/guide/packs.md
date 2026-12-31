@@ -201,8 +201,8 @@ plays its note, and it is as hard and as loud as one.
 - **Other shapes for the game's own blocks** come over as well, if they are there for its looks only: snow on fence posts, a rounder
   log, flowers with more leaves.
 - **What a neighbour hides** (`cullface`) is hidden there too: a face goes when a full, solid block is on the side it names, and for
-  glass and copper grates also beside the same block. That side need not be the one the face looks to, so an edge between two blocks
-  can be left out.
+  glass, copper grates, ice, slime, honey and powder snow also beside the same block. That side need not be the one the face looks to,
+  so an edge between two blocks can be left out.
 - **Edges round several blocks** (a frame round a whole pane of glass) need two neighbours to be looked at, which Java's game cannot do. A model
   can have them in a list of its own beside `elements`:
   `"flint:edges": [{"beside": "east", "from": [15, 0, 0], "to": [16, 16, 0], "faces": {"north": {"texture": "#all", "cullface": "north"}}}]`.
