@@ -2140,6 +2140,7 @@ impl Play {
                     }
                 }
                 _ = keepalive.tick() => {
+                    self.line_quiet();
                     if let Some(a) = &self.arriving {
                         // It hears nothing before it has answered.
                         if a.since.elapsed() >= ahead::PATIENCE {

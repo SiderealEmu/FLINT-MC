@@ -314,6 +314,19 @@ Flint tailors view distance, chunk pacing, far-mob update frequency, particle de
 
 Held-back mob movements are merged rather than dropped, so positions stay exact. Localhost/LAN connections drop to compression level 1 to save CPU, while congested remote links bump compression up by 2 levels.
 
+### Java Players on Bad Connections <a id="java-on-bad-connections"></a>
+
+Linux's default sender (CUBIC) treats every lost packet as a full line and slows down, so on Wi-Fi and mobile connections land can arrive many times slower than the line allows. When packets get lost while a Java player is being sent land or a resource pack, Flint asks Linux for **BBR** on that one connection (`src/net/line.rs`): it goes by measured speed and round-trip time, like Flint's own sender for Bedrock. Once the land is there the connection goes back to the default, which is better for single small packets. Connections that lose nothing never change, nor does anything where the system default is something other than `cubic` or `reno`.
+
+BBR must be loaded in the kernel. Linux does that by itself when Flint runs as root; as an ordinary user or in a container, load it once on the host:
+
+```bash
+sudo modprobe tcp_bbr
+echo tcp_bbr | sudo tee /etc/modules-load.d/bbr.conf   # keep it after a restart
+```
+
+Flint notices within a minute, without a restart. If BBR is missing and a player's connection loses more than 1 % of its packets, the log says so once. Windows and macOS keep their own senders.
+
 ### Far Terrain <a id="far-terrain"></a>
 
 When `[far_terrain] enabled = true`, chunks within `real_distance` (default 8) are fully loaded and ticking, while chunks out to `view_distance` (up to 96) are streamed as lightweight **surface chunks**: accurate Overworld terrain height (>99 % column match), biomes, water, trees, and surface structures, with plain stone underneath and no caves, ores, ticking, or disk writes. Surface chunks take ~2.5 ms to generate vs. ~10 ms for full chunks and are 50–80 % smaller on the wire.
