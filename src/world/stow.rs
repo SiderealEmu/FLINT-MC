@@ -353,12 +353,8 @@ impl Small {
 
     /// `sections`: how many the chunk has that was written down, or 0 for anything else.
     fn of(raw: &[u8], sections: usize) -> Small {
-        Self::with(Self::quick(raw), sections)
-    }
-
-    fn with(body: Body, sections: usize) -> Small {
         let sections = u8::try_from(sections).unwrap_or(0);
-        Small(Arc::new(Piece { body: RwLock::new(body), sections, rests: AtomicU8::new(0) }))
+        Small(Arc::new(Piece { body: RwLock::new(Self::quick(raw)), sections, rests: AtomicU8::new(0) }))
     }
 
     fn quick(raw: &[u8]) -> Body {
@@ -487,18 +483,9 @@ pub struct Stowed {
 impl Stowed {
     /// None if something in it would not come out as it is.
     pub(super) fn pack(c: &Chunk) -> Option<Stowed> {
-        Self::pack_by(c, Small::of)
-    }
-
-    /// The same for one that will hardly be unpacked again, as `harden` would leave it.
-    pub(super) fn pack_hard(c: &Chunk) -> Option<Stowed> {
-        Self::pack_by(c, |raw, sections| Small::with(Body::Hard(tight::pack(raw, sections, raw.len())), sections))
-    }
-
-    fn pack_by(c: &Chunk, small: impl Fn(&[u8], usize) -> Small) -> Option<Stowed> {
         let mut out = take_buffer();
         Self::write(c, &mut out)?;
-        let body = small(&out, c.sections.len());
+        let body = Small::of(&out, c.sections.len());
         keep_buffer(out);
         Some(Stowed { body, dim: c.dim, filled: filled(c) as u8, missing: c.missing.clone(), fresh: c.fresh.clone() })
     }
@@ -806,8 +793,8 @@ mod tests {
             assert_eq!(whole(&s.unpack()), whole(&c));
             assert_eq!(s.filled as usize, c.highest_non_empty_section().map_or(0, |s| s + 1));
             // Also when it is packed harder, and by the first of several who look into it then.
-            let hard = Stowed::pack_hard(&c).unwrap();
-            assert!(matches!(*hard.body.0.body.read(), Body::Hard(_)) && !hard.body.harden(false));
+            let hard = Stowed::pack(&c).unwrap();
+            assert!(hard.body.harden(false) && matches!(*hard.body.0.body.read(), Body::Hard(_)));
             assert_eq!(whole(&hard.read(&hard.body.unpack_first())), whole(&c));
             assert!(matches!(*hard.body.0.body.read(), Body::Quick(..)));
             assert_eq!(whole(&hard.unpack()), whole(&c));

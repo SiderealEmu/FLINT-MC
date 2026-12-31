@@ -260,10 +260,6 @@ pub trait Host: Send + Sync {
     }
     /// A requested chunk is finished: it becomes part of the world.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk);
-    /// Stow a surface chunk away, as it will be kept.
-    fn stowed(&self, _pos: ChunkPos, chunk: &Chunk) -> Option<Stowed> {
-        Stowed::pack(chunk)
-    }
     /// The same for a surface chunk, stowed away too: the pipeline keeps that same piece.
     fn deliver_stowed(&self, pos: ChunkPos, chunk: Chunk, _small: Option<Stowed>) {
         self.deliver(pos, chunk);
@@ -1217,7 +1213,7 @@ impl Pipeline {
                     }
                     // The chunks beside it hardly need it any more, whoever it is for soon has it
                     // packed: it is stowed away once, for all.
-                    match self.host().map_or_else(|| Stowed::pack(c), |h| h.stowed(p, c)) {
+                    match Stowed::pack(c) {
                         Some(s) => match std::mem::replace(&mut *held, Made::Stowed(s.clone())) {
                             Made::Open(c) => (*c, Some(s)),
                             _ => unreachable!("it was opened"),

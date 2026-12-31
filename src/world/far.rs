@@ -100,12 +100,6 @@ impl pipeline::Host for State {
         self.deliver_stowed(pos, chunk, None);
     }
 
-    /// Hardly anybody looks into what players are shown again, before one comes near.
-    fn stowed(&self, pos: ChunkPos, chunk: &Chunk) -> Option<Stowed> {
-        let near_soon = self.views.get().is_none_or(|v| v.all().iter().any(|v| v.makes_for(pos)));
-        if near_soon { Stowed::pack(chunk) } else { Stowed::pack_hard(chunk) }
-    }
-
     /// It is ready to be sent, and small, when others hear of it. If they made its packet, chunks
     /// would lie open by the thousand until it was their turn.
     fn deliver_stowed(&self, pos: ChunkPos, chunk: Chunk, small: Option<Stowed>) {
@@ -114,7 +108,7 @@ impl pipeline::Host for State {
         let looks = crate::data::biome_looks::changes();
         let f = match self.world.get().and_then(Weak::upgrade).filter(|_| what != 0) {
             Some(w) => {
-                let f = match small.or_else(|| self.stowed(pos, &chunk)) {
+                let f = match small.or_else(|| Stowed::pack(&chunk)) {
                     Some(s) => FarChunk::new(Keep::stowed_away(s), now, false),
                     None => FarChunk::new(Keep::new(Arc::new(chunk.clone())), now, false),
                 };
@@ -298,12 +292,15 @@ impl Far {
         n
     }
 
-    /// Compress the chunks nobody has looked into since the last time, and drop the packets
-    /// nobody was sent for `idle` seconds (they are made again when someone wants them).
+    /// Compress the chunks nobody has looked into since the last time, those that rest and lie in
+    /// nobody's way into less room, and drop the packets nobody was sent for `idle` seconds (they are
+    /// made again when someone wants them).
     pub fn stow(&self, now: u32, idle: u32) -> usize {
         self.state.now.store(now, Ordering::Relaxed);
         let all: Vec<(ChunkPos, Arc<FarChunk>)> = self.state.chunks.lock().iter().map(|(p, f)| (*p, f.clone())).collect();
         let views = self.state.views.get().map(|v| v.all()).unwrap_or_default();
+        // (That takes its time: while players wait for more chunks, theirs are made first.)
+        let most = if self.busy() { super::HARDENED } else { 4 * super::HARDENED };
         let (mut n, mut hard) = (0, 0);
         for (p, f) in all {
             n += f.chunk.stow() as usize;
@@ -311,7 +308,7 @@ impl Far {
             if now.saturating_sub(f.sent.load(Ordering::Relaxed)) >= idle {
                 f.drop_packets();
             }
-            if hard < super::HARDENED && rests >= super::LEFT_ALONE && !views.iter().any(|v| v.makes_for(p)) && f.chunk.harden(rests == super::stow::RESTED) {
+            if hard < most && rests > 0 && !views.iter().any(|v| v.makes_for(p)) && f.chunk.harden(rests == super::stow::RESTED) {
                 hard += 1;
             }
         }
@@ -730,6 +727,9 @@ mod tests {
         let opts = GenOptions { structures: true, level_type: "normal".into(), seed: "12345".into(), threads: 2, far: Some(FarOptions { real_distance: 2, view_distance: 6 }), generator_settings: None };
         let w = World::open_with(&dir, 1, 256, &opts).unwrap();
         let center = ChunkPos { x: 40, z: -30 };
+        // (Where another test gives a biome another look meanwhile, packets go and are made anew.)
+        let looks = crate::data::biome_looks::changes();
+        let calm = || looks == crate::data::biome_looks::changes();
         let mut player = Viewer::default();
         player.look_far(&w, center, 2, 6);
         let list: Vec<ChunkPos> = (-4..=4).flat_map(|z| [4, 5, 6].map(|x| ChunkPos { x: center.x + x, z: center.z + z })).collect();
@@ -751,12 +751,14 @@ mod tests {
             };
             assert!(f.chunk.is_stowed(), "{p:?}");
             // (Both may have been asked for when the maker had looked already: then the second is made as before.)
-            assert!(f.java.read().is_some(), "{p:?}");
+            let sent = f.java.read().clone();
+            assert!(sent.is_some() || !calm(), "{p:?}");
             let c = f.chunk.glance();
             let (out, plain_from) = if w.has_plain_air() { crate::world::high_air::leave_out(&c, None) } else { (None, crate::world::high_air::NOWHERE) };
             let e = JavaChunk::build(out.as_ref().unwrap_or(&c), w.compression_level, true, w.java_raw_below);
-            let sent = f.java.read().clone().unwrap();
-            assert_eq!((sent.plain_from, sent.spliced.len, sent.spliced.adler), (plain_from, e.spliced.len, e.spliced.adler), "{p:?}");
+            if let Some(sent) = sent.filter(|_| calm()) {
+                assert_eq!((sent.plain_from, sent.spliced.len, sent.spliced.adler), (plain_from, e.spliced.len, e.spliced.adler), "{p:?}");
+            }
             if i % 3 == 0 {
                 let sent = loop {
                     match w.bedrock_far_ready(p) {
@@ -765,17 +767,17 @@ mod tests {
                     }
                 };
                 let e = BedrockChunk::build(&c, w.compression_level, true, p);
-                assert_eq!((sent.sub_chunk_count, sent.spliced.len, sent.spliced.adler), (e.sub_chunk_count, e.spliced.len, e.spliced.adler), "{p:?}");
+                assert!((sent.sub_chunk_count, sent.spliced.len, sent.spliced.adler) == (e.sub_chunk_count, e.spliced.len, e.spliced.adler) || !calm(), "{p:?}");
             }
         }
         // Somebody else comes near some of them.
         let packed = || list.iter().filter(|p| there(**p).unwrap().java.read().is_some()).count();
-        assert_eq!(packed(), list.len());
+        assert!(packed() == list.len() || !calm());
         let mut other = Viewer::default();
         other.look_far(&w, ChunkPos { x: center.x + 9, z: center.z + 10 }, 2, 6);
         w.have_gone(list.iter().copied());
         let left = packed();
-        assert!(left > 0 && left < list.len(), "{left}");
+        assert!(left > 0 && left < list.len() || !calm(), "{left}");
         drop(other);
         w.have_gone(list.iter().copied());
         assert_eq!(packed(), 0);
