@@ -143,6 +143,8 @@ pub fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Co
         _ => "",
     };
     let mut c = match shown {
+        // (What players are told of a vault is not what a file has to know.)
+        Some(_) if name == "vault" => vault(be, at),
         Some(c) => c,
         None if id.is_empty() => return None,
         None => {
@@ -234,14 +236,44 @@ pub fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Co
         }
         _ => {}
     }
-    if let Some(table) = be.str("LootTable") {
-        c.insert("LootTable", Tag::String(format!("loot_tables/{}.json", table.trim_start_matches("minecraft:"))));
-        c.insert("LootTableSeed", Tag::Int(number("LootTableSeed") as i32));
+    crate::world::building::bedrock::treasure_there(be, &mut c);
+    // Which mobs come out of it. (Both have the same names for that.)
+    if c.str("id") == Some("TrialSpawner") {
+        for k in ["normal_config", "ominous_config"] {
+            if let Some(named) = be.str(k) {
+                c.insert(k, Tag::String(named.into()));
+            }
+        }
     }
     if let Some(n) = be.get("CustomName") {
         c.insert("CustomName", Tag::String(crate::text::Text(n.clone()).to_bedrock()));
     }
     Some(c)
+}
+
+/// A vault: which key opens it, and what it gives for that.
+fn vault(be: Option<&Compound>, at: [i32; 3]) -> Compound {
+    let v = crate::game::trial::Vault::load(be);
+    let mut config = Compound::new();
+    config.insert("activation_range", Tag::Float(v.activation_range as f32));
+    config.insert("deactivation_range", Tag::Float(v.deactivation_range as f32));
+    if let Some(key) = disk_nbt(&v.key_item) {
+        config.insert("key_item", Tag::Compound(key));
+    }
+    config.insert("loot_table", Tag::String(crate::world::building::bedrock::loot_table_there(&v.loot_table)));
+    config.insert("override_loot_table_to_display", Tag::String(v.display_loot_table.as_deref().map(crate::world::building::bedrock::loot_table_there).unwrap_or_default()));
+    let mut data = Compound::new();
+    data.insert("items_to_eject", Tag::List(10, Vec::new()));
+    data.insert("rewarded_players", Tag::List(4, Vec::new()));
+    data.insert("state_updating_resumes_at", Tag::Long(0));
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("Vault".into()));
+    for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
+        c.insert(k, Tag::Int(v));
+    }
+    c.insert("config", Tag::Compound(config));
+    c.insert("data", Tag::Compound(data));
+    c
 }
 
 /// An entity as Bedrock saves it. None for what is no entity there.

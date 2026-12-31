@@ -1,7 +1,7 @@
 //! The other way of being.rs: what Java saves of a creature or a thing, told as Bedrock saves it.
 //! (Its place, its turns and its name are done before.)
 
-use super::being::{AXOLOTLS, CATS, FROGS, PROFESSIONS, REGIONS, WEATHERED, WOLVES};
+use super::being::{AXOLOTLS, CATS, FROGS, HORSES_OWN, PROFESSIONS, REGIONS, WEATHERED, WOLVES, own_paces};
 use crate::bedrock::item_saved_nbt;
 use crate::data::bedrock_states;
 use crate::game::attribute::MAX_HEALTH;
@@ -40,20 +40,25 @@ pub fn slots(all: &[ItemStack]) -> Tag {
     Tag::List(10, all.iter().enumerate().map(one).collect())
 }
 
-/// One of Bedrock's attributes.
-pub fn attribute(name: &str, now: f32, most: f32) -> Tag {
+/// One of Bedrock's attributes. `base` is what it goes back to: all its health, for one.
+pub fn attribute(name: &str, now: f32, base: f32, most: f32) -> Tag {
     let mut c = Compound::new();
-    for (k, v) in [("Base", now), ("Current", now), ("DefaultMax", most), ("DefaultMin", 0.0), ("Max", most), ("Min", 0.0)] {
+    for (k, v) in [("Base", base), ("Current", now), ("DefaultMax", most), ("DefaultMin", 0.0), ("Max", most), ("Min", 0.0)] {
         c.insert(k, Tag::Float(v));
     }
     c.insert("Name", Tag::String(name.into()));
     Tag::Compound(c)
 }
 
+/// What `e` has of an attribute of Java's, if it is its own.
+fn own_attribute(e: &Compound, name: &str) -> Option<f32> {
+    let a = e.list("attributes")?.iter().filter_map(Tag::as_compound).find(|a| a.str("id").map(short) == Some(name))?;
+    a.float("base").map(|v| v as f32)
+}
+
 /// How much health `e` can have.
 pub fn most_health(e: &Compound, usual: f64) -> f32 {
-    let own = e.list("attributes").unwrap_or(&[]).iter().filter_map(Tag::as_compound).find(|a| a.str("id").map(short) == Some("max_health"));
-    own.and_then(|a| a.float("base")).unwrap_or(usual) as f32
+    own_attribute(e, "max_health").unwrap_or(usual as f32)
 }
 
 pub fn active_effects(e: &Compound) -> Option<Tag> {
@@ -141,19 +146,17 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
     let byte = |on: bool| Tag::Byte(on as i8);
     let named = |k: &str, all: &[&str]| Tag::Int(e.str(k).map(short).and_then(|n| all.iter().position(|v| *v == n)).unwrap_or(0) as i32);
     let number = |k: &str| e.int(k).unwrap_or(0) as i32;
-    // What it is made of, by the names of Bedrock's groups.
-    let own = ty.bedrock.trim_start_matches("minecraft:").trim_end_matches("_v2");
-    let mut made = Vec::new();
+    // What decides about the groups it is made of.
+    let mut is = Vec::new();
     let mut properties = Compound::new();
     let property = |all: &mut Compound, name: &str, v: Tag| all.insert(format!("minecraft:{name}"), v);
     let baby = number("Age") < 0 || e.flag("IsBaby");
+    let mut health = None;
     if ty.has(MobType::LIVING) {
-        if ty.is_a(base::ANIMAL) || matches!(ty.name, "villager" | "zombie" | "zombie_villager" | "husk" | "drowned" | "piglin" | "zombified_piglin") {
-            made.push(format!("{own}_{}", if baby { "baby" } else { "adult" }));
-        }
+        is.push(if baby { "baby" } else { "adult" });
         let most = most_health(e, ty.attr(MAX_HEALTH).unwrap_or(20.0));
         let now = e.float("Health").map_or(most, |h| h as f32);
-        c.insert("Attributes", Tag::List(10, vec![attribute("minecraft:health", now, most.max(now))]));
+        health = Some(attribute("minecraft:health", now, most.max(now), most.max(now)));
         if let Some(all) = active_effects(e) {
             c.insert("ActiveEffects", all);
         }
@@ -162,8 +165,10 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
         let saddle = on("saddle");
         if !saddle.is_empty() {
             c.insert("Saddled", byte(true));
-            made.push(format!("{own}_saddled"));
         }
+        is.push(if saddle.is_empty() { "unsaddled" } else { "saddled" });
+        is.push(if on("body").is_empty() { "unharnessed" } else { "harnessed" });
+        is.push(if e.compound("equipment").and_then(|g| g.compound("mainhand")).and_then(|i| i.str("id")).map(short) == Some("crossbow") { "crossbow" } else { "melee" });
         if ty.is_a(base::ABSTRACTHORSE) {
             // What it is ridden with lies first in its chest there.
             let mut chest = vec![saddle, on("body")];
@@ -171,15 +176,15 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
             if chested {
                 chest.extend(read_items(e.list("Items"), 15));
                 c.insert("Chested", byte(true));
-                made.push(format!("{own}_chested"));
             }
+            is.push(if chested { "chested" } else { "bare" });
             c.insert("ChestItems", slots(&chest));
         }
         let tame = e.flag("Tame") || (ty.is_a(base::TAMABLEANIMAL) && e.get("Owner").is_some());
         if tame {
             c.insert("IsTamed", byte(true));
-            made.push(format!("{own}_{}", if ty.is_a(base::ABSTRACTHORSE) { "tamed" } else { "tame" }));
         }
+        is.push(if tame { "tame" } else { "wild" });
         if e.flag("Sitting") {
             c.insert("Sitting", byte(true));
         }
@@ -240,11 +245,17 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
         "sheep" => {
             c.insert("Color", Tag::Byte(number("Color") as i8));
             c.insert("Sheared", byte(e.flag("Sheared")));
+            is.push(if e.flag("Sheared") { "sheared" } else { "woolly" });
         }
         "wolf" | "cat" => {
             c.insert("Variant", named("variant", if ty.name == "cat" { &CATS } else { &WOLVES }));
             if c.flag("IsTamed") {
                 c.insert("Color", Tag::Byte(e.int("CollarColor").unwrap_or(14) as i8));
+            }
+            if ty.name == "wolf" {
+                for (k, on) in [("has_increased_max_health", c.flag("IsTamed")), ("is_armorable", c.flag("IsTamed")), ("was_upgraded_to_1_21_100", true)] {
+                    property(&mut properties, k, byte(on));
+                }
             }
         }
         "frog" => c.insert("Variant", named("variant", &FROGS)),
@@ -257,6 +268,10 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
             c.insert("Variant", Tag::Int(number("Variant")));
             c.insert("Strength", Tag::Int(number("Strength").clamp(1, 5)));
             c.insert("StrengthMax", Tag::Int(5));
+            // (With what the trader hangs about them.)
+            if ty.name == "trader_llama" {
+                c.insert("MarkVariant", Tag::Int(1));
+            }
         }
         "axolotl" => c.insert("Variant", Tag::Int(AXOLOTLS.iter().position(|v| *v == number("Variant")).unwrap_or(0) as i32)),
         "parrot" => c.insert("Variant", Tag::Int(number("Variant"))),
@@ -269,7 +284,11 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
             c.insert("Color2", Tag::Byte((v >> 24 & 15) as i8));
         }
         "fox" => c.insert("Variant", Tag::Int((e.str("Type") == Some("snow")) as i32)),
-        "mooshroom" => c.insert("Variant", Tag::Int((e.str("Type") == Some("brown")) as i32)),
+        "mooshroom" => {
+            c.insert("Variant", Tag::Int((e.str("Type") == Some("brown")) as i32));
+            // (Which flower it was fed.)
+            c.insert("MarkVariant", Tag::Int(-1));
+        }
         "panda" => {
             // (Two of the genes show only if both have them.)
             let genes = ["normal", "lazy", "worried", "playful", "brown", "weak", "aggressive"];
@@ -288,6 +307,7 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
         }
         "turtle" => {
             c.insert("IsPregnant", byte(e.flag("has_egg")));
+            is.extend(e.flag("has_egg").then_some("pregnant"));
             if let Some(home) = e.ints::<3>("home_pos") {
                 c.insert("HomePos", Tag::List(5, home.map(|v| Tag::Float(v as f32)).to_vec()));
             }
@@ -300,11 +320,15 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
             let size = number("Size").clamp(0, 126) + 1;
             c.insert("Variant", Tag::Int(size));
             c.insert("Size", Tag::Byte(size as i8));
-            made.push(format!("{own}_{}", if size >= 4 { "large" } else if size >= 2 { "medium" } else { "small" }));
+            is.push(if size >= 4 { "large" } else if size >= 2 { "medium" } else { "small" });
         }
-        "creeper" if e.flag("powered") => made.push("charged_creeper".into()),
-        "iron_golem" => made.push(if e.flag("PlayerCreated") { "player_created" } else { "village_created" }.into()),
-        "ocelot" => c.insert("IsTrusting", byte(e.flag("Trusting"))),
+        "creeper" => is.extend(e.flag("powered").then_some("powered")),
+        "iron_golem" => is.push(if e.flag("PlayerCreated") { "built" } else { "born" }),
+        "snow_golem" => is.extend((!e.bool("Pumpkin").unwrap_or(true)).then_some("sheared")),
+        "ocelot" => {
+            c.insert("IsTrusting", byte(e.flag("Trusting")));
+            is.push(if e.flag("Trusting") { "trusting" } else { "shy" });
+        }
         "copper_golem" => {
             let is = ["unaffected", "exposed", "weathered", "oxidized"].iter().position(|w| e.str("weather_state") == Some(w)).unwrap_or(0);
             property(&mut properties, "oxidation_level", Tag::String(WEATHERED[is].into()));
@@ -321,10 +345,20 @@ pub fn tell(ty: &'static MobType, e: &Compound, c: &mut Compound) -> bool {
         _ if ty.is_a(base::PROJECTILE) => return false,
         _ => {}
     }
+    super::bedrock::treasure_there(e, c);
     if !properties.0.is_empty() {
         c.insert("properties", Tag::Compound(properties));
     }
-    let made = std::iter::once(format!("+{}", ty.bedrock)).chain(made.iter().map(|m| format!("+minecraft:{m}")));
-    c.insert("definitions", Tag::List(8, made.map(Tag::String).collect()));
+    if let Some(health) = health {
+        let own = |theirs: &str| HORSES_OWN[1..].iter().find(|o| o.0 == theirs && own_paces(ty)).and_then(|o| own_attribute(e, o.1));
+        let mut all = vec![health];
+        for (name, usual) in super::made_of::paces(ty.bedrock, &is).into_iter().chain(own_paces(ty).then_some(("horse.jump_strength", 0.5))) {
+            let v = own(name).unwrap_or(usual);
+            all.push(attribute(&format!("minecraft:{name}"), v, v, f32::MAX));
+        }
+        c.insert("Attributes", Tag::List(10, all));
+    }
+    let made = super::made_of::definitions(ty.bedrock, &is, c);
+    c.insert("definitions", made);
     true
 }

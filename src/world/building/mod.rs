@@ -3,10 +3,11 @@
 //! 1.13 (`.schematic`), and Bedrock's structure blocks (`.mcstructure`). `read` tells by itself which
 //! it is, and brings what older versions wrote to what it is called today.
 
-pub(in crate::world) mod bedrock;
+pub(crate) mod bedrock;
 mod before;
 pub(in crate::world) mod being;
 pub mod being_there;
+mod made_of;
 mod java;
 mod old;
 pub(in crate::world) mod settle;

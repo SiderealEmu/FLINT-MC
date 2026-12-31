@@ -76,10 +76,7 @@ pub fn java(e: &Compound, who: Option<Uuid>, maps: &HashMap<i32, i32>, usual_mod
         c.insert("UUID", ints(who));
     }
     being::body(e, &mut c);
-    let attribute = |name: &str| {
-        let all = e.list("Attributes")?.iter().filter_map(Tag::as_compound);
-        all.filter(|a| a.str("Name") == Some(name)).find_map(|a| a.float("Current")).map(|v| v as f32)
-    };
+    let attribute = |name: &str| being::attribute(e, name.trim_start_matches("minecraft:")).map(|a| a.0);
     if let Some(v) = attribute("minecraft:player.hunger") {
         c.insert("foodLevel", Tag::Int(v.clamp(0.0, 20.0) as i32));
     }
