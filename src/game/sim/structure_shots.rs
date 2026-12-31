@@ -99,7 +99,7 @@ impl Sim {
             distance: on.far,
         };
         let projectile = self.api_mob(m);
-        self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
+        self.plugins.hitting = Some((m.id, m.custom_data.as_deref().cloned().unwrap_or_default()));
         let stops = self.with_plugins(|rt, h| rt.on_structure_shot(h, &projectile, shooter, &hit)).unwrap_or(true);
         self.plugins.hitting = None;
         if !stops {

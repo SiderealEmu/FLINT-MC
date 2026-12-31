@@ -3668,6 +3668,13 @@ impl State {
         self.around(pos.dimension, [pos.x as f64, pos.z as f64], 48.0)
     }
 
+    /// The same for all blocks between two places (x and z).
+    fn changing_between(&mut self, d: Dimension, [x0, z0]: [f64; 2], [x1, z1]: [f64; 2]) -> &mut dyn Host {
+        let h = self.host.get();
+        h.about_to_look_around(d, [x0 - 48.0, z0 - 48.0], [x1 + 48.0, z1 + 48.0]);
+        h
+    }
+
     /// With what a plugin's data is kept on.
     fn keeping(&mut self, on: DataHolder) -> &mut dyn Host {
         match on {
@@ -5199,7 +5206,10 @@ impl server::Host for State {
     }
 
     fn fill_blocks(&mut self, from: BlockPos, to: BlockPos, block: String) -> Result<u32, Error> {
-        Ok(self.host().fill_blocks(from, to, &block)?)
+        // (Corners in two dimensions are an error, whoever is asked.)
+        let ([ax, az], [bx, bz]) = ([from.x, from.z].map(f64::from), [to.x, to.z].map(f64::from));
+        let host = self.changing_between(from.dimension, [ax.min(bx), az.min(bz)], [ax.max(bx), az.max(bz)]);
+        Ok(host.fill_blocks(from, to, &block)?)
     }
 
     fn read_blocks(&mut self, from: BlockPos, to: BlockPos) -> Result<BlockArea, Error> {
@@ -5207,7 +5217,12 @@ impl server::Host for State {
     }
 
     fn set_blocks(&mut self, at: BlockPos, area: BlockArea, how: AreaPlacing) -> Result<u32, Error> {
-        Ok(self.build(|h| h.set_blocks(at, &area, how))?)
+        let began = Instant::now();
+        // (It may lie turned.)
+        let ([x, z], long) = ([at.x, at.z].map(f64::from), area.width.max(area.depth) as f64);
+        let r = self.changing_between(at.dimension, [x, z], [x + long, z + long]).set_blocks(at, &area, how);
+        self.not_mine(began);
+        Ok(r?)
     }
 
     fn turned_block(&mut self, block: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<String, Error> {
