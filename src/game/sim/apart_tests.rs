@@ -806,8 +806,22 @@ fn what_plugins_show_keeps_the_areas() {
         s.about_to_list();
         let found = Host::entity_by_uuid(&mut *s, &uuid).unwrap();
         s.has_looked();
-        heard.push(format!("{} {}", found.id == cow, found.health));
         assert_eq!(s.scattered(Dim::Overworld), !whole);
+        // What blocks beside each of them hold changed, and something goes off beside the second one.
+        for x in [4, 1202] {
+            s.plugins.contents.insert((Dim::Overworld, [x, -60, 3]));
+        }
+        run(&mut s, &mut told, 2);
+        assert!(s.plugins.contents.is_empty());
+        s.about_to_look_around(Dimension::Overworld, [1195.5, -2.5], [1217.5, 19.5]);
+        Host::explode(&mut *s, to(1208.5), 1.5, false, false, None).unwrap();
+        s.has_looked();
+        assert_eq!(s.scattered(Dim::Overworld), !whole);
+        s.about_to_touch(zombie);
+        let hurt = Host::entity(&mut *s, zombie).unwrap().health;
+        s.has_looked();
+        assert!(hurt < 20.0);
+        heard.push(format!("{} {} {hurt}", found.id == cow, found.health));
         // (These two are in two areas.)
         s.about_to_touch_both(cow, a);
         assert!(Host::damage(&mut *s, cow, 9.0, Some(a), None).is_ok());

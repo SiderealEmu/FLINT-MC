@@ -5417,7 +5417,7 @@ impl server::Host for State {
     }
 
     fn wear_item(&mut self, player: i32, hand: Hand, amount: u16) -> Result<bool, Error> {
-        Ok(self.host().wear_item(player, hand, amount)?)
+        Ok(self.meeting(player).wear_item(player, hand, amount)?)
     }
 
     fn cursor_item(&mut self, player: i32) -> Option<ItemStack> {
@@ -5958,7 +5958,13 @@ impl server::Host for State {
         // Vanilla's biggest (the wither's birth) is 7; much more only stalls the tick. What it
         // takes depends on who stands there: a slime 50 blocks wide takes a second.
         if power > 0.0 {
-            self.build(|h| h.explode(at, power.min(32.0), fire, break_blocks, by))?;
+            let power = power.min(32.0);
+            let began = Instant::now();
+            // (Whose it is may be anywhere, and hears of what it did.)
+            let host = if by.is_none() { self.around(at.dimension, [at.x, at.z], power as f64 * 2.0) } else { self.host() };
+            let r = host.explode(at, power, fire, break_blocks, by);
+            self.not_mine(began);
+            r?;
         }
         Ok(())
     }

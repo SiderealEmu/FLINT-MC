@@ -2368,15 +2368,13 @@ impl Sim {
     }
 
     fn plugin_contents_tick(&mut self) {
-        let back = self.dim();
+        let back = self.place();
         let open = self.open_levels();
         for (dim, p) in std::mem::take(&mut self.plugins.contents) {
             if !open.contains(&dim) {
                 continue;
             }
-            if self.dim() != dim {
-                self.enter(dim);
-            }
+            self.enter_around(dim, p, 1.0);
             if !self.world.is_loaded(ChunkPos::of_block(p[0], p[2])) {
                 continue;
             }
@@ -2389,8 +2387,8 @@ impl Sim {
             self.with_plugins(|rt, h| rt.on_contents_change(h, pos, &block));
         }
         self.flush();
-        if self.dim() != back {
-            self.enter(back);
+        if self.place() != back {
+            self.go_back(back);
         }
     }
 

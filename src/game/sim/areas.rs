@@ -752,7 +752,7 @@ impl Sim {
     /// Whether something is on for plugins that goes through whole levels in every tick.
     fn plugins_look_all_the_time(&self) -> bool {
         let p = &self.plugins;
-        let still = p.disguises.is_empty() && p.screens.scenes.is_empty() && p.contents.is_empty();
+        let still = p.disguises.is_empty() && p.screens.scenes.is_empty();
         p.running() && !still
     }
 

@@ -811,7 +811,7 @@ when it happens too often. So for what a plugin does all the time:
 | Needs the whole world | Do this instead |
 | --- | --- |
 | `run_command`, `run_quietly`, `run_command_as` | the call for it: `set_block`, `give_item`, `add_effect`, `teleport`, `play_sound`... These commands stop nobody: `execute if entity @e[...]` that only counts, `summon` of an item, an experience orb, TNT or a falling block, `advancement grant <name> only <id>` when it gives nothing |
-| `fill_blocks`, `set_blocks`, `place_template`, `place_building` and the other calls that build, `set_biome`, `explode` | `set_block` for a few blocks; what is large, once and not again and again |
+| `fill_blocks`, `set_blocks`, `place_template`, `place_building` and the other calls that build, `set_biome`, `explode` with somebody behind it | `set_block` for a few blocks; what is large, once and not again and again. `explode` with nobody behind it stops nobody |
 | `spawn_structure`, `lift_structure`, `land_structure`, and `move_structure` with 0 ticks | `move_structure` with 1 tick or more for one that moves |
 | `spawn_entity` of an item, an experience orb, TNT or a falling block outside the overworld, or with `UUID` or `Passengers` in its data | `drop_item` for items; all other entities stop nobody |
 | `teleport` of a player, or of anything over a long way | `set_velocity` or `walk_to` for what is to go somewhere near |
