@@ -52,14 +52,19 @@ impl Sim {
         self.attr_view(id, at).ok().flatten().map(|v| v.value)
     }
 
-    /// Set an attribute's base value for a plugin.
-    pub(in crate::game::sim) fn set_attr_base(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
+    /// An attribute that a plugin names, if this player or mob has it.
+    pub(in crate::game::sim) fn attr_of(&self, id: i32, name: &str) -> Result<u8, String> {
         let at = attr_named(name).ok_or_else(|| crate::plugin::near::attribute(name))?;
         match self.attr_view(id, at) {
-            Err(()) => return Err(format!("entity {id} is not alive, so it has no attributes")),
-            Ok(None) => return Err(format!("entity {id} has no attribute {name}")),
-            Ok(Some(_)) => {}
+            Err(()) => Err(format!("entity {id} is not alive, so it has no attributes")),
+            Ok(None) => Err(format!("entity {id} has no attribute {name}")),
+            Ok(Some(_)) => Ok(at),
         }
+    }
+
+    /// Set an attribute's base value for a plugin.
+    pub(in crate::game::sim) fn set_attr_base(&mut self, id: i32, name: &str, base: f64) -> Result<(), String> {
+        let at = self.attr_of(id, name)?;
         if self.is_player(id) {
             self.edit_player_attr(id, at, |b, _| *b = base);
         } else {
@@ -89,7 +94,7 @@ impl Sim {
 
     /// Change a player's saved attribute entry (vanilla keeps base values and permanent
     /// modifiers in the player's `attributes` list), then work the values out again.
-    fn edit_player_attr(&mut self, id: i32, a: u8, f: impl FnOnce(&mut f64, &mut Vec<Modifier>)) {
+    pub(in crate::game::sim) fn edit_player_attr(&mut self, id: i32, a: u8, f: impl FnOnce(&mut f64, &mut Vec<Modifier>)) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let saved = attribute::saved(p);
         let (mut base, mut mods) = saved.iter().find(|s| s.0 == a).map_or((attribute::player_default(a), Vec::new()), |s| (s.1, s.2.clone()));

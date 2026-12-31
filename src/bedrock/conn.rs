@@ -352,6 +352,8 @@ struct Conn {
     /// The parts of the screen `/hud` hid, a bit for each, and what `/inputpermission` keeps the
     /// player's keys from.
     hidden_hud: u32,
+    /// It sits on something that isn't alive: no hearts of a mount on its screen (`seat_hearts`).
+    on_seat: bool,
     locks: u32,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
@@ -792,6 +794,7 @@ impl Conn {
             in_scene: false,
             other_angle: false,
             hidden_hud: 0,
+            on_seat: false,
             locks: 0,
             titles: pictures::Titles::default(),
             pictures_sent: false,
@@ -2749,6 +2752,8 @@ impl Conn {
             }
         }
         self.vehicle = v;
+        let seat = v.and_then(|(v, _)| self.mobs.get(&v)).is_some_and(|m| !super::mobs::has_hearts(m.ty));
+        self.seat_hearts(seat);
     }
 
     /// The vehicle part of the client's input: a boat in this player's hands is moved by the

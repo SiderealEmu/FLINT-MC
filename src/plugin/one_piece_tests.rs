@@ -6,7 +6,7 @@
 /// (plugin-sdk/guide/events.md, "Players far apart, on several cores").
 const NEED_THE_WHOLE_WORLD: &str = "
     add_ban add_score add_to_stash advancements allow_list away_items bans biome_looks boost_glide break_block_as
-    close_form close_menu copy_building create_world dismount dragon_fight draw_map explode fade_screen find_place
+    close_form close_menu copy_building create_world dismount dragon_fight draw_map explode fade_screen
     find_player follow_blocks forget_recipe get_away_player get_ban get_border get_known_player grant_advancement
     hide_player hold_chunks hold_still join_team kick known_players known_trades land_structure learn_recipe
     leave_team lift_ban lift_structure load_chunk loot_with menu_items merge_entity_data mount move_away_player

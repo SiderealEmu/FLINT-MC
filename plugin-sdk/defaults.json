@@ -1,4 +1,5 @@
 {
+  "attribute-bonus": { "change": "add" },
   "area-placing": { "turn": "none", "mirror": "none", "updates": false },
   "armour-spec": { "shades": true, "look": "iron" },
   "avoid-task": { "distance": 8, "speed": 1.25 },
@@ -112,6 +113,10 @@
     "give-experience": "give-exp add-exp give-xp add-xp add-experience add-levels give-levels",
     "money is what a plugin makes of it: a table keeps so much for each player, storage.table(\"coins\", 0), and plugins {ask} each other": "balance get-balance set-balance add-balance money get-money set-money give-money add-money take-money remove-money deposit withdraw deposit-player withdraw-player pay pay-player coins get-coins set-coins add-coins give-coins take-coins remove-coins economy get-economy",
     "{set-attribute} of `max_health` sets it": "set-max-health",
+    "add-bonus": "add-attribute-modifier add-modifier add-attribute-bonus set-attribute-modifier set-bonus add-transient-modifier boost-attribute",
+    "remove-bonus": "remove-attribute-modifier remove-modifier remove-attribute-bonus clear-bonus",
+    "bonuses": "attribute-modifiers get-attribute-modifiers get-modifiers get-bonuses modifiers",
+    "count-entities": "entity-count get-entity-count count-mobs mob-count get-mob-count how-many-entities count-selected",
     "{set-attribute} of `scale` sets it": "set-scale set-size set-entity-scale resize",
     "{set-attribute} of `movement_speed` sets it": "set-walk-speed set-speed set-movement-speed",
     "a player has it, and so has an entity: `{.max-health}`": "get-max-health",
@@ -343,7 +348,7 @@
   },
   "gives-ids": { "of-entities": ["attack-target", "boost-glide", "drop-item", "killer", "passengers", "shoot", "spawn-entity", "spawn-model", "spawn-npc", "structure-standing", "vehicle"] },
   "gone-is-nothing": { "calls": ["damage", "teleport"] },
-  "changes-them": { "calls": ["add-effect", "clear-effects", "damage", "dismount", "explode", "give-experience", "give-item", "kick", "merge-entity-data", "mount", "remove-effect", "remove-entity", "run-command", "run-command-as", "run-quietly", "set-attribute", "set-entity-name", "set-equipment", "set-experience", "set-food", "set-game-mode", "set-health", "set-held-slot", "set-inventory", "set-item-entity", "set-operator", "set-slot", "sit-at", "sit-down", "take-item", "teleport", "wear-item"] },
+  "changes-them": { "calls": ["add-bonus", "add-effect", "clear-effects", "damage", "dismount", "explode", "give-experience", "give-item", "kick", "merge-entity-data", "mount", "remove-bonus", "remove-effect", "remove-entity", "run-command", "run-command-as", "run-quietly", "set-attribute", "set-entity-name", "set-equipment", "set-experience", "set-food", "set-game-mode", "set-health", "set-held-slot", "set-inventory", "set-item-entity", "set-operator", "set-slot", "sit-at", "sit-down", "take-item", "teleport", "wear-item"] },
   "speaks-for": { "custom-item": "behaviour", "item-menu": "keeping", "custom-recipe": "input", "land-addition": "part" },
   "read-otherwise": {
     "player": {

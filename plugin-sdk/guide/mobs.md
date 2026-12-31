@@ -180,6 +180,30 @@ server::set_attack_target(id, Some(intruder.id))?;
 - `look_at` turns its head; call it each tick to keep it there.
 - `attribute` and `set_attribute` read and change strengths of players and mobs
   (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
+- `add_bonus` adds to one of them, or takes from it, for as long as there is a reason, and `remove_bonus` takes that away again: see
+  [below](#stronger-for-a-while).
+
+### Stronger for a while
+
+More reach while a player holds your tool, less weight on the deck of a ship, a mob that grows with each fight: a bonus stands beside the
+attribute's own value under a name of yours. So plugins do not get in each other's way, and nobody has to remember what it was before.
+
+<!-- code: let mob: Entity -->
+```rust
+player.add_bonus("block_interaction_range", "grip", AttributeChange::Add, 3.0)?;     // three blocks further
+player.add_bonus("movement_speed", "boots", AttributeChange::AddShare, 0.2)?;         // a fifth faster
+mob.add_bonus("scale", "rage", AttributeChange::Multiply, 0.5)?;                      // half as large again
+player.remove_bonus("block_interaction_range", "grip")?;                              // as before
+```
+
+- The same name again takes the place of the first; saying the same thing twice costs nothing.
+- A bonus stays when a player dies, and is gone when they leave, when a mob's chunk goes out of play and when your plugin stops. The world
+  does not keep it: give it in `on_join`, and in `enable` to whoever is on already. A player who gets a bonus on `max_health` back in
+  `on_join` has the health they left with.
+- `server::bonuses(player.id, "movement_speed")` tells of all of them, whoever they are from: items, effects, sprinting, other plugins,
+  `/attribute`.
+- Reach is something only Java's game is told. On Bedrock `block_interaction_range` says how far Flint lets a player reach, and no arm gets
+  longer than Bedrock's game makes it.
 
 ### An entity's data in plain words
 
@@ -197,6 +221,7 @@ server::merge_entity_data(boss, "{glowing:true,ai:false}")?;
   what they say.
 - `health: 200` is as much as it has from now on, more than such a mob can have usually, too. (`Health`, the game's own word, stays
   within what it can have.) `maxHealth` and `scale` are its attributes.
+- `saved: false` and `seenBy: ['<uuid>']` are [`set_saved` and `show_only_to`](screens.md#what-only-one-player-sees) in the same call.
 - An item is just named, in `item` of an `item_display` and in `equipment`: `{ hand: 'bow', helmet: 'gems:crown' }`; a block as in
   commands, `block_state: 'oak_log[axis=x]'`. (Not in the `data` of a mob of your own: it is read before there are any items.)
 - The `color` of a sheep is `'red'`, the `size` of a slime `3`, and the `value` of an `experience_orb` is how much it gives.
