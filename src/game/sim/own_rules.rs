@@ -171,9 +171,16 @@ impl Sim {
 
     // ---------- what plugins ask for ----------
 
+    fn total_in(&self, d: Option<pl::Dimension>) -> i64 {
+        d.map_or_else(|| self.time.day_time(), |d| self.time.day_time_in(game_dim(d)))
+    }
+
     pub(super) fn plug_time_of_day(&self, d: Option<pl::Dimension>) -> u32 {
-        let total = d.map_or_else(|| self.time.day_time(), |d| self.time.day_time_in(game_dim(d)));
-        total.rem_euclid(wt::DAY) as u32
+        self.total_in(d).rem_euclid(wt::DAY) as u32
+    }
+
+    pub(super) fn plug_day(&self, d: Option<pl::Dimension>) -> u64 {
+        self.total_in(d).div_euclid(wt::DAY).max(0) as u64
     }
 
     pub(super) fn plug_set_time_of_day(&mut self, ticks: Option<u32>, d: Option<pl::Dimension>) -> Result<(), String> {

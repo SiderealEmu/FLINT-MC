@@ -5002,6 +5002,10 @@ impl pl::Host for Sim {
         self.plug_time_of_day(dimension)
     }
 
+    fn day(&self, dimension: Option<pl::Dimension>) -> u64 {
+        self.plug_day(dimension)
+    }
+
     fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<pl::Dimension>) -> Result<(), String> {
         self.plug_set_time_of_day(ticks, dimension)
     }

@@ -1756,6 +1756,9 @@ pub trait Host {
     fn time_of_day(&self, dimension: Option<Dimension>) -> u32 {
         0
     }
+    fn day(&self, dimension: Option<Dimension>) -> u64 {
+        0
+    }
     fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), String> {
         Ok(())
     }

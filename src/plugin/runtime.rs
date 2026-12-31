@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.157.0";
+pub const API_VERSION: &str = "0.158.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -5919,6 +5919,10 @@ impl server::Host for State {
 
     fn time_of_day(&mut self, dimension: Option<Dimension>) -> u32 {
         self.lightly().time_of_day(dimension)
+    }
+
+    fn day(&mut self, dimension: Option<Dimension>) -> u64 {
+        self.lightly().day(dimension)
     }
 
     fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), Error> {

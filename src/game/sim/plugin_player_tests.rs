@@ -493,6 +493,17 @@ fn a_sky_of_ones_own() {
     assert_eq!(clock(&mut ra), Some((3 * DAY + 6500, 1.0)));
     s.set_player_time(a, None);
     assert_eq!(clock(&mut ra), Some((3 * DAY + 2500, 1.0)));
+    // Of another day, earlier or later: the moon goes by it.
+    s.set_player_time(a, Some(pl::PlayerTime { ticks: (DAY + 18000) as u32, moving: false }));
+    assert_eq!(clock(&mut ra), Some((DAY + 18000, 0.0)));
+    for day in [1, 7] {
+        s.set_player_time(a, Some(pl::PlayerTime { ticks: (day * DAY + 2500) as u32, moving: true }));
+        assert_eq!(clock(&mut ra), Some((day * DAY + 2500, 1.0)));
+    }
+    s.set_clock(0, 3 * DAY + 2600);
+    assert_eq!(clock(&mut ra), Some((7 * DAY + 2600, 1.0)), "it goes on as the world's does");
+    s.set_player_time(a, None);
+    assert_eq!(clock(&mut ra), Some((3 * DAY + 2600, 1.0)));
 
     let rain = |rx: &mut Rx| {
         drain(rx).iter().rev().find_map(|e| match &**e {
