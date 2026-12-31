@@ -54,7 +54,7 @@ Measured on a 6-core / 12-thread desktop (AMD Ryzen 5 5500, Linux, build `4c90d0
 Key takeaways:
 - A single core cannot hold 20 TPS for 100 spread-out players (84 ms); 4 threads easily can (44 ms), and 6–12 threads bring it down to 33–36 ms.
 - Small servers (5 players together) pay zero overhead — the scheduler runs inline when there isn't enough parallel work to justify waking workers.
-- **Plugin caveat:** Plugins that subscribe to every global block-change event (such as naive land-claim listeners) serialize cross-area block edits and reduce multi-core gains; plugins should use scoped filters (`hear-on` / `hear-with`) whenever possible.
+- **Plugin caveat:** Plugins that subscribe to every global block-change event (such as naive land-claim listeners) serialize cross-area block edits and reduce multi-core gains; plugins should say which changes they need (`hear-changes`). A few plugin calls put all areas of a world together; the [plugin guide](../plugin-sdk/guide/events.md#players-far-apart-on-several-cores) lists them, with what to use instead.
 
 ### A Crowd in One Place <a id="a-crowd-in-one-place"></a>
 
