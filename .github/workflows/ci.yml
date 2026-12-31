@@ -441,6 +441,9 @@ jobs:
               # (Whether a file of Mojang's did not arrive is only said there.)
               grep -hE "WARN|ERROR" out_look/*/server-output.txt; exit 1
             }
+            # Anything in the off hand (docs/combat.md): beside Mojang's server with that experiment on.
+            BDS=(); if [ -x bds/bedrock_server ]; then BDS=(-bds bds); fi
+            EXPERIMENTS=offhand_parity BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nbedrock_offhand = "java"' ./bedrock_diff run -flint "$FLINT" "${BDS[@]}" -only offhand -out out_offhand
           fi
           # All that the published plugins bring, before the same strict client.
           if [ ${{ matrix.part }} = 4 ]; then

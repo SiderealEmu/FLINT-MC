@@ -58,6 +58,8 @@ bedrock_diff visits -flint <binary> -land world -keep -roam 25   # a player who 
 bedrock_diff seen -flint <binary> -land world   # a spectator on a server that leaves out hidden rock (plain_buried_rock) and on one that does not, at the same places in the air and in the rock: every block in sight must be the same
 ```
 
+- `EXPERIMENTS=offhand_parity` (environment) turns experiments of the game on in the world of Mojang's
+  server, by name; Flint is told by its own settings (`BEDROCK_DIFF_FLINT_CONFIG`).
 - `LAG=75` (environment) puts the players on a line that takes 75 ms each way.
 - `-shard 2/6` plays the second of six parts of about the same length (CI plays the six
   side by side).

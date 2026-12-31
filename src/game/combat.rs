@@ -70,6 +70,8 @@ pub struct Rules {
     /// Blocks of block reach accepted beyond a player's own (`canInteractWithBlock`).
     pub block_reach_buffer: f64,
     pub indicator: Indicator,
+    /// Bedrock players hold anything in the off hand, as Java players do.
+    pub any_offhand: bool,
 }
 
 impl Rules {
@@ -83,6 +85,7 @@ impl Rules {
             reach_buffer: 3.0,
             block_reach_buffer: 1.0,
             indicator: Indicator::ActionBar,
+            any_offhand: false,
         }
     }
 
@@ -96,6 +99,7 @@ impl Rules {
             reach_buffer: 3.0,
             block_reach_buffer: 1.0,
             indicator: Indicator::ActionBar,
+            any_offhand: false,
         }
     }
 }
