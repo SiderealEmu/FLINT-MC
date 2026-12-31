@@ -486,8 +486,9 @@ impl Sim {
         })
     }
 
-    fn reach_of_players(&self) -> Reach {
-        let (view, sim) = (self.s.view_distance, self.s.simulation_distance);
+    fn reach_of_players(&self, d: Dim) -> Reach {
+        let view = self.worlds.opened(d).map_or(self.s.view_distance, |w| self.view_in(&w));
+        let sim = self.s.simulation_distance;
         let pct = self.cmd.admin.settings.entity_broadcast_range_percentage;
         // The furthest that anything is shown, and players.
         let shown = |chunks: i32| (chunks * pct).div_euclid(100).saturating_add(1).min(view);
@@ -509,7 +510,7 @@ impl Sim {
     /// Find the areas of a level, if they are not those of the last tick.
     fn split_level(&mut self, d: Dim) {
         let i = d.index();
-        let seen = Seen { reach: self.reach_of_players(), tickets: self.forced_in(d).map(|f| f.version).sum() };
+        let seen = Seen { reach: self.reach_of_players(d), tickets: self.forced_in(d).map(|f| f.version).sum() };
         let mut players: Vec<(i32, (i32, i32))> = self.players.within_reach().filter(|p| p.snap.dim == d).map(|p| (p.snap.id, p.chunk())).collect();
         players.sort_unstable();
         let need = |c: (i32, i32)| Tiles::around(c, seen.reach.player);

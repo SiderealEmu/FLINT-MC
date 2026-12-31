@@ -780,7 +780,8 @@ use levels::Players;
 pub struct Settings {
     pub replays: crate::config::ReplaysConfig,
     pub max_players: usize,
-    /// The longest chunk radius a client is sent.
+    /// The longest chunk radius a client is sent, in worlds without surface chunks
+    /// (`Sim::view_in`).
     pub view_distance: i32,
     /// How far around players the world runs: chunks tick, mobs are loaded and spawn
     /// (vanilla's simulation distance; never more than `view_distance`).

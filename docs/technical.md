@@ -238,9 +238,10 @@ mid_view_distance = 0     # optional cap for mid-range devices; 0 = none
 min_view_distance = 4     # floor for adaptive scaling
 
 [far_terrain]             # lightweight surface chunks beyond real view distance
-enabled = false
-real_distance = 8         # loaded, ticking, full-depth chunks
-view_distance = 96        # max total view distance including surface chunks
+enabled = true
+real_distance = "auto"    # loaded, ticking, full-depth chunks; "auto" = simulation_distance, at least 10
+view_distance = "auto"    # max total view distance including surface chunks; "auto" = the number in the
+                          # view_distance above, or if that is "auto" too, up to 96
 
 [idle_terrain]            # background chunk pre-generation around spawn
 enabled = false
@@ -292,6 +293,7 @@ On first startup on a host, Flint inspects available CPU cores and memory (respe
 | Setting | Default trigger | Auto-tuned value |
 | --- | --- | --- |
 | `view_distance` | `"auto"` | Up to 36; lowered (never below 10) if a player's initial view would take >30 s to generate or if 8 spread-out players wouldn't fit in RAM |
+| `[far_terrain] view_distance` | `"auto"`, with the main one `"auto"` too | Up to 96; lowered (never below 10) if a player's whole view would take >60 s to generate or if 8 spread-out players wouldn't fit in RAM |
 | `generation_threads` | `0` | Effective cores minus 1 |
 | `tick_threads` | `0` | Effective cores (max 12) |
 | `worker_threads` | `0` | Effective cores (min 2) |
@@ -329,7 +331,9 @@ Flint notices within a minute, without a restart. If BBR is missing and a player
 
 ### Far Terrain <a id="far-terrain"></a>
 
-When `[far_terrain] enabled = true`, chunks within `real_distance` (default 8) are fully loaded and ticking, while chunks out to `view_distance` (up to 96) are streamed as lightweight **surface chunks**: accurate Overworld terrain height (>99 % column match), biomes, water, trees, and surface structures, with plain stone underneath and no caves, ores, ticking, or disk writes. Surface chunks take ~2.5 ms to generate vs. ~10 ms for full chunks and are 50–80 % smaller on the wire.
+On by default (`[far_terrain] enabled = false` turns it off). Chunks within `real_distance` (default: `simulation_distance`, at least 10) are fully loaded and ticking, while Overworld chunks out to `view_distance` (up to 96) are streamed as lightweight **surface chunks**: accurate Overworld terrain height (>99 % column match), biomes, water, trees, and surface structures, with plain stone underneath and no caves, ores, ticking, or disk writes. Surface chunks take ~2.5 ms to generate vs. ~10 ms for full chunks and are 50–80 % smaller on the wire.
+
+If you set the main `view_distance` to a number, far terrain keeps to it too, so `view_distance = 10` still means nobody is sent more than 10 chunks. The Nether, the End, and flat worlds always use real chunks out to the main `view_distance`. Mobs, items, and other players are shown only on real chunks. A `flint.toml` written before far terrain was on by default has `enabled = false` in it; change that line to turn it on.
 
 Previously visited chunks show player-built structures from afar using only skylight-exposed blocks (`src/world/hollow.rs`). When a Bedrock player walks into `real_distance`, Flint sends block diffs (`src/world/reveal.rs`) instead of replacing the entire chunk, avoiding Bedrock's chunk-reload flash.
 

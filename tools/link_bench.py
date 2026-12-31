@@ -146,6 +146,8 @@ def settings(out):
     s = open(path).read()
     for k, v in {'online_mode': 'false', 'level_type': '"normal"', 'seed': '"12345"', 'gamemode': '"creative"', 'view_distance': str(VIEW)}.items():
         s = re.sub(rf'(?m)^{k} *=.*', f'{k} = {v}', s, count=1)
+    # (Whole chunks, as other servers send.)
+    s = re.sub(r'(?ms)^(\[far_terrain\]\n.*?)^enabled *=.*?$', r'\1enabled = false', s, count=1)
     return s
 
 

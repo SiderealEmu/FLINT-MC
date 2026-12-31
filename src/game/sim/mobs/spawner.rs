@@ -174,7 +174,7 @@ impl Sim {
     /// How far out mobs may come: `canSpawnEntitiesInChunk` asks whether a chunk is held for ticking, which goes by
     /// the view distance. Past a shorter simulation distance they come too, and stand still.
     fn spawn_reach(&self) -> i32 {
-        self.s.simulation_distance.max(self.s.view_distance)
+        self.s.simulation_distance.max(self.view_in(&self.world))
     }
 
     /// The chunks around players count how long somebody has been near

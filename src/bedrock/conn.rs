@@ -3865,7 +3865,7 @@ impl Conn {
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
-            Event::Distances { view, own, .. } => self.new_view_distance(*view, *own),
+            Event::Distances { view, own, set, .. } => self.new_view_distance(*view, *own, *set),
             Event::Commands { level, tree, lists } => self.commands_event(*level, tree.as_deref(), lists.as_ref()),
             Event::CommandLists(lists) => self.command_lists(lists),
             Event::Kick(reason) => self.kick_event(reason),

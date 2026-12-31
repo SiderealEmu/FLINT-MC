@@ -126,7 +126,7 @@ Stop the server, edit `flint.toml` in any text editor, save, and restart. Every 
 | `gamemode = "survival"` | `survival`, `creative`, `adventure`, or `spectator` |
 | `difficulty = "easy"` | `peaceful`, `easy`, `normal`, or `hard` |
 | `pvp = true` | Set `false` to disable PvP |
-| `view_distance = "auto"` | Max render distance in chunks (`"auto"` fits your hardware; lower values like `10` save RAM/bandwidth) |
+| `view_distance = "auto"` | Max render distance in chunks (`"auto"` fits your hardware and shows [far terrain](technical.md#far-terrain) beyond the nearest 10 chunks; lower values like `10` save RAM/bandwidth) |
 | `world = "world"` | Active world folder name |
 | `seed = ""` | World seed (new worlds only) |
 
