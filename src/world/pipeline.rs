@@ -17,7 +17,7 @@ use super::ChunkPos;
 use super::chunk::{BLOCK_MIN_BITS, Blocks, Chunk, Inside, Packed};
 use super::light::{self, LightView};
 use super::region::Raw;
-use super::stow::{self, Made, Small};
+use super::stow::{self, Made, Small, Stowed};
 use super::ticks;
 use super::worldgen::biome::{BiomeId, zoom_seed};
 use super::worldgen::feature::level::{Hm, facts};
@@ -260,6 +260,10 @@ pub trait Host: Send + Sync {
     }
     /// A requested chunk is finished: it becomes part of the world.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk);
+    /// The same for a surface chunk, stowed away too: the pipeline keeps that same piece.
+    fn deliver_stowed(&self, pos: ChunkPos, chunk: Chunk, _small: Option<Stowed>) {
+        self.deliver(pos, chunk);
+    }
     /// The same for one that nobody waits for (`Pipeline::make_ahead`): it is put where `existing`
     /// finds it, if there is none.
     fn put_by(&self, _pos: ChunkPos, _chunk: &Chunk) {}
@@ -498,7 +502,7 @@ impl Pipeline {
     }
 
     /// Hand a finished chunk to the world, then let waiters and listeners know.
-    fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+    fn deliver(&self, pos: ChunkPos, chunk: Chunk, small: Option<Stowed>) {
         let ahead = self.inner.lock().ahead == Some(pos);
         if ahead && let Some(h) = self.host() {
             h.put_by(pos, &chunk);
@@ -519,7 +523,7 @@ impl Pipeline {
             self.inner.lock().wanted.remove(&pos);
         }
         if let Some(h) = self.host() {
-            h.deliver(pos, chunk);
+            if self.far { h.deliver_stowed(pos, chunk, small) } else { h.deliver(pos, chunk) }
         }
         if !self.far {
             self.inner.lock().wanted.remove(&pos);
@@ -1013,7 +1017,7 @@ impl Pipeline {
                 // Generated before and dropped here: the world has it (memory or disk).
                 if self.inner.lock().full_gone.contains(&pos) {
                     match self.existing(pos) {
-                        Some(Found::Full(c)) => self.deliver(pos, c),
+                        Some(Found::Full(c)) => self.deliver(pos, c, None),
                         _ => {
                             let mut g = self.inner.lock();
                             g.full_gone.remove(&pos);
@@ -1057,7 +1061,7 @@ impl Pipeline {
                         c.copy()
                     };
                     c.settle(self.spot(pos));
-                    self.deliver(pos, c);
+                    self.deliver(pos, c, None);
                 }
             }
             Job::Terrain(p) => {
@@ -1194,9 +1198,9 @@ impl Pipeline {
                     }
                     (s.chunk.clone().unwrap(), s.lit)
                 };
-                let finished = {
-                    let mut c = chunk.lock();
-                    let c = c.open();
+                let (finished, small) = {
+                    let mut held = chunk.lock();
+                    let c = held.open();
                     if !lit {
                         // Nothing in a surface chunk ever ticks or is saved: the
                         // ticks and post-processing marks of generation are dropped.
@@ -1207,7 +1211,15 @@ impl Pipeline {
                             l.normalize();
                         }
                     }
-                    c.clone()
+                    // The chunks beside it hardly need it any more, whoever it is for soon has it
+                    // packed: it is stowed away once, for all.
+                    match Stowed::pack(c) {
+                        Some(s) => match std::mem::replace(&mut *held, Made::Stowed(s.clone())) {
+                            Made::Open(c) => (*c, Some(s)),
+                            _ => unreachable!("it was opened"),
+                        },
+                        None => (c.clone(), None),
+                    }
                 };
                 let mut g = self.inner.lock();
                 let s = g.slots.get_mut(&p).unwrap();
@@ -1218,7 +1230,7 @@ impl Pipeline {
                 Self::collect(&mut g, p);
                 drop(g);
                 if wanted {
-                    self.deliver(p, finished);
+                    self.deliver(p, finished, small);
                 }
             }
             Job::Full(p) => {
@@ -1276,7 +1288,7 @@ impl Pipeline {
                 Self::collect(&mut g, p);
                 drop(g);
                 if wanted {
-                    self.deliver(p, finished);
+                    self.deliver(p, finished, None);
                 }
             }
         }
@@ -1449,14 +1461,15 @@ impl Pipeline {
     }
 
     /// To be called every five seconds: chunks that wait for a neighbour nobody has asked for yet
-    /// (the edge of what players see) leave the memory after a minute. At most `limit` at once.
+    /// (the edge of what players see) leave the memory after a minute, if nobody else keeps them (who
+    /// then sees to that). At most `limit` at once.
     /// Returns how many did.
     pub fn rest(&self, limit: usize) -> usize {
         let all: Vec<Small> = {
             let g = self.inner.lock();
             let of = |s: &Slot| match (&s.proto, &s.chunk) {
                 (Some(Held::Packed(k)), _) => Some(k.body.clone()),
-                (_, Some(c)) => c.try_lock().and_then(|c| c.packed()),
+                (_, Some(c)) => c.try_lock().and_then(|c| c.packed_alone()),
                 _ => None,
             };
             g.slots.values().filter(|s| !s.busy).filter_map(of).collect()

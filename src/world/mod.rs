@@ -1196,7 +1196,7 @@ impl World {
             p.set_host(Arc::downgrade(&host));
         }
         if let Some(f) = &world.far {
-            f.serve(&world.views);
+            f.serve(&world);
         }
         world.look_back();
         Ok(world)
@@ -2025,8 +2025,12 @@ impl World {
     /// A player has got these chunks: what was made to be sent goes at once where nobody else is near.
     pub fn have_gone(&self, list: impl Iterator<Item = ChunkPos>) {
         let views = self.views.all();
-        for l in list.filter(|p| only_one_near(&views, *p)).filter_map(|p| self.loaded(p)) {
+        let list: Vec<ChunkPos> = list.collect();
+        for l in list.iter().filter(|p| only_one_near(&views, **p)).filter_map(|p| self.loaded(*p)) {
             l.drop_encoded();
+        }
+        if let Some(f) = &self.far {
+            f.have_gone(&list, &views);
         }
     }
 

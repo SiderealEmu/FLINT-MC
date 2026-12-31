@@ -104,7 +104,7 @@ impl World {
 
     /// The height a chunk's blocks end at. None: it is not at hand.
     fn top(&self, pos: ChunkPos) -> Option<i32> {
-        self.glance(pos).map(|c| min_y() + c.highest_non_empty_section().map_or(0, |s| s as i32 + 1) * 16)
+        self.sections_filled(pos).map(|n| min_y() + n as i32 * 16)
     }
 }
 
