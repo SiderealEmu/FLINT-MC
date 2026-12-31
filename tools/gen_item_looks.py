@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Writes assets/item_looks.txt: how the Java client draws each item in an item display, which
+# Writes src/assets/item_looks.txt: how the Java client draws each item in an item display, which
 # Bedrock clients are shown by a fox holding the item (src/bedrock/held.rs).
 #
 # One line for each way of drawing. The first is the commonest one of flat items and has no
@@ -113,7 +113,7 @@ for path in sorted(jar.namelist()):
 # The commonest way of flat items first.
 common = max((k for k in groups if k.startswith('flat')), key=lambda k: len(groups[k]))
 rows = sorted(groups.items(), key=lambda g: (g[0] != common, -len(g[1]), g[0]))
-with open(os.path.join(ROOT, 'assets/item_looks.txt'), 'w', newline='\n') as f:
+with open(os.path.join(ROOT, 'src/assets/item_looks.txt'), 'w', newline='\n') as f:
     for key, names in rows:
         f.write(key + ' | ' + ('' if key == common else ' '.join(names)) + '\n')
 print(len(rows), 'ways,', sum(len(n) for _, n in rows), 'items')

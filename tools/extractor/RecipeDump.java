@@ -19,7 +19,7 @@ import net.minecraft.world.item.crafting.RecipeManager;
 import net.minecraft.world.item.crafting.display.RecipeDisplayEntry;
 
 /**
- * Dumps vanilla's recipes for Flint (assets/recipes.nbt.gz):
+ * Dumps vanilla's recipes for Flint (src/assets/recipes.nbt.gz):
  *   recipes       every recipe as {id, recipe} where recipe is vanilla's own codec output (NBT),
  *                 so results carry components exactly as vanilla saves them
  *   displays      the recipe-book entries in display-id order: {recipe, entry, display} where entry

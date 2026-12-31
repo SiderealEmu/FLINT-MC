@@ -102,7 +102,7 @@ struct Water {
 }
 
 fn water(biome: &str) -> Option<Water> {
-    let line = include_str!("../../assets/looks/bedrock_on_java/water.txt").lines().find(|l| l.split(' ').next() == Some(biome))?;
+    let line = include_str!("../assets/looks/bedrock_on_java/water.txt").lines().find(|l| l.split(' ').next() == Some(biome))?;
     let mut f = line.split(' ').skip(1);
     let mut colour = || u32::from_str_radix(f.next()?, 16).ok();
     let (surface, fog) = (colour()?, colour()?);

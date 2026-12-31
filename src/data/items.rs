@@ -422,7 +422,7 @@ impl Tags {
 fn vanilla_tags() -> &'static Tags {
     static T: OnceLock<Tags> = OnceLock::new();
     T.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../assets/tags.bin");
+        static RAW: &[u8] = include_bytes!("../assets/tags.bin");
         let mut i = 0;
         let u16_at = |i: &mut usize| {
             *i += 2;
@@ -488,7 +488,7 @@ pub struct BlockExtra {
 pub fn block_extra(block: u16) -> &'static BlockExtra {
     static T: OnceLock<Vec<BlockExtra>> = OnceLock::new();
     &T.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../assets/block_extra.bin");
+        static RAW: &[u8] = include_bytes!("../assets/block_extra.bin");
         let n = u16::from_le_bytes([RAW[0], RAW[1]]) as usize;
         let mut i = 2;
         let f = |i: &mut usize| {

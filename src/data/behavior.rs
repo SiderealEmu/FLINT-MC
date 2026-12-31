@@ -1,12 +1,12 @@
 //! Per-state facts for block behaviour (redstone, pistons, fluids, fire), dumped from vanilla
-//! by `tools/extractor/BehaviorDump.java` into `assets/behavior.bin`.
+//! by `tools/extractor/BehaviorDump.java` into `src/assets/behavior.bin`.
 
 // Facts for the pistons, fluids and fire parts of milestone 7 are loaded ahead of their users.
 #![allow(dead_code)]
 
 use std::sync::OnceLock;
 
-static RAW: &[u8] = include_bytes!("../../assets/behavior.bin");
+static RAW: &[u8] = include_bytes!("../assets/behavior.bin");
 
 /// Directions in vanilla `Direction` ordinal order: down, up, north, south, west, east.
 pub const DOWN: u8 = 0;

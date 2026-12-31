@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Packs the vanilla multi-noise biome parameter lists into assets/biome_params.bin.
+"""Packs the vanilla multi-noise biome parameter lists into src/assets/biome_params.bin.
 
 Input: the output of `java GenDump biomes 0 <file>` (tools/validator/GenDump.java), one line
 per entry in registry order: "p <preset> <biome> tmin tmax hmin hmax cmin cmax emin emax
@@ -10,7 +10,7 @@ count, entries of u8 biome index + 13 x i16 LE. Strings are u8 length + UTF-8.
 import struct, sys, zlib
 
 src = sys.argv[1] if len(sys.argv) > 1 else '/tmp/gd/biomes.txt'
-dst = sys.argv[2] if len(sys.argv) > 2 else 'assets/biome_params.bin'
+dst = sys.argv[2] if len(sys.argv) > 2 else 'src/assets/biome_params.bin'
 presets = {}
 for line in open(src):
     f = line.split()

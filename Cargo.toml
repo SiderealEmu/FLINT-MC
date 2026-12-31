@@ -6,6 +6,7 @@ description = "A from-scratch, performance-first Minecraft server for Java and B
 license = "AGPL-3.0-only"
 rust-version = "1.97"
 repository = "https://github.com/SiderealEmu/FLINT-MC"
+build = "src/build.rs"
 
 [features]
 default = ["mimalloc"]

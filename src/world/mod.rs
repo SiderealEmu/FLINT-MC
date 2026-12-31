@@ -117,8 +117,8 @@ fn new_level() -> Compound {
 
 const SHARDS: usize = 64;
 
-static NEW_LEVEL_DAT: &[u8] = include_bytes!("../../assets/new_world/level.dat");
-static NEW_WORLD_GEN: &[u8] = include_bytes!("../../assets/new_world/world_gen_settings.dat");
+static NEW_LEVEL_DAT: &[u8] = include_bytes!("../assets/new_world/level.dat");
+static NEW_WORLD_GEN: &[u8] = include_bytes!("../assets/new_world/world_gen_settings.dat");
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ChunkPos {

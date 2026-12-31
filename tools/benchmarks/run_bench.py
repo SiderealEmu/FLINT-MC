@@ -19,7 +19,7 @@ for Flint and other servers side by side.
 """
 import json, os, re, resource, subprocess, sys, threading, time
 
-BENCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'tools', 'bench', 'target', 'release', 'flint-bench')
+BENCH = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'bench', 'target', 'release', 'flint-bench')
 TICK = os.sysconf('SC_CLK_TCK')
 ANSI = re.compile(r'\x1b\[[0-9;?]*[a-zA-Z]')
 # Folia's `tps`: a line for each of the busiest regions, which have ticks of their own.

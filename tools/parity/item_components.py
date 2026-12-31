@@ -283,7 +283,7 @@ def typed(opts):
     """Commands that put an item with one component in the barrel, with the question what came
     of it, by component."""
     out = {}
-    table = zlib.decompress((HERE.parent.parent / "assets/item_components.z").read_bytes()).decode()
+    table = zlib.decompress((HERE.parent.parent / "src/assets/item_components.z").read_bytes()).decode()
     usual = [line.split("\t") for line in table.splitlines()]
     for name, good in GOOD.items():
         values = [snbt(x) for v in good for x in variants(v)]

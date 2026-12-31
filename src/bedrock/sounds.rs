@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
-static TABLE_Z: &[u8] = include_bytes!("../../assets/bedrock_sounds.z");
+static TABLE_Z: &[u8] = include_bytes!("../assets/bedrock_sounds.z");
 
 /// Bedrock name, pitch factor, volume factor.
 type Entry = (&'static str, f32, f32);

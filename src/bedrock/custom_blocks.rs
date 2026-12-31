@@ -4,7 +4,7 @@
 //! carries a list of block definitions, which Bedrock Dedicated Server fills with
 //! vanilla's data-driven blocks (snow bricks, polished calcite, ...). A plugin's block
 //! is one more entry in that list, laid out as the server's own entry for a plain full
-//! cube is (compare `minecraft:snow_bricks` in `assets/bedrock_block_definitions.bin`).
+//! cube is (compare `minecraft:snow_bricks` in `src/assets/bedrock_block_definitions.bin`).
 //! The client then knows the block by name, with the network id every block has: the
 //! hash of its name and states (`data::bedrock_block_hash`). Its pictures and sounds come
 //! from the resource pack (`plugin::content`).
@@ -706,7 +706,7 @@ pub(crate) mod tests {
     use crate::plugin::content::tests::{test_content, with_test_blocks};
 
     /// What Bedrock Dedicated Server 1.26.71 sends in StartGame.
-    static VANILLA: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
+    static VANILLA: &[u8] = include_bytes!("../assets/bedrock_block_definitions.bin");
 
     /// Network NBT read the way a Bedrock client reads it, as `path=value` lines.
     fn walk(r: &mut Reader, tag: u8, path: &str, out: &mut Vec<String>) {

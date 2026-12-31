@@ -82,7 +82,7 @@ pub const MAX_SPIN: f32 = 360.0;
 pub const FIRST_RID: i32 = 4096;
 
 /// The Bedrock entity ids Mojang's server lists (`AvailableActorIdentifiers`).
-const BEDROCK_ACTORS: &str = include_str!("../../assets/bedrock_actor_identifiers.txt");
+const BEDROCK_ACTORS: &str = include_str!("../assets/bedrock_actor_identifiers.txt");
 
 /// A face of a box, by its Java name.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

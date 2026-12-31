@@ -7,7 +7,7 @@ Java and Bedrock players share one world on Flint, with identical server-side me
 **Legend:**
 - **Client limit** — controlled by the Minecraft client itself; a server can't override it.
 - **Intentional** — Flint chose one consistent behavior so both editions play fairly.
-- **Planned** — tracked on [TODO.md](../TODO.md).
+- **Planned** — tracked on [TODO.md](TODO.md).
 - **Approximate** — works roughly; no closer client workaround is currently planned.
 
 ## Summary
@@ -99,7 +99,7 @@ Apart from combat rules, world simulation follows **Java Edition mechanics** int
 
 ## Still on the To-Do List
 
-Tracked in [TODO.md](../TODO.md):
+Tracked in [TODO.md](TODO.md):
 - Accurate weapon damage tooltips on Bedrock under Java rules
 - Missing Java-exclusive particles on Bedrock
 - Enabling experimental `display_entity`, `hull_entity`, and `client_cache` after real-device testing

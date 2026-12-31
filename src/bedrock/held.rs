@@ -145,7 +145,7 @@ fn flat() -> M3 {
     [[c, -s, 0.0], [0.0, 0.0, 1.0], [-s, -c, 0.0]]
 }
 
-/// How the Java client draws an item in a display (`assets/item_looks.txt`).
+/// How the Java client draws an item in a display (`src/assets/item_looks.txt`).
 struct Look {
     solid: bool,
     ways: [Option<Way>; 10],
@@ -172,7 +172,7 @@ fn looks() -> &'static Looks {
     static T: OnceLock<Looks> = OnceLock::new();
     T.get_or_init(|| {
         let (mut all, mut of) = (Vec::new(), vec![(0, None); ITEMS.len()]);
-        for line in include_str!("../../assets/item_looks.txt").lines() {
+        for line in include_str!("../assets/item_looks.txt").lines() {
             let (look, names) = line.split_once(" | ").unwrap_or((line.trim_end_matches(" |"), ""));
             let mut words = look.split(' ');
             let solid = words.next() == Some("solid");

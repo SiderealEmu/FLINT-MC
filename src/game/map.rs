@@ -95,7 +95,7 @@ struct Colors {
 fn colors() -> &'static Colors {
     static C: OnceLock<Colors> = OnceLock::new();
     C.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../assets/map_colors.bin");
+        static RAW: &[u8] = include_bytes!("../assets/map_colors.bin");
         let n = u32::from_le_bytes(RAW[..4].try_into().unwrap()) as usize;
         let states = &RAW[4..4 + n * 2];
         let rest = &RAW[4 + n * 2..];

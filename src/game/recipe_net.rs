@@ -3,7 +3,7 @@
 //! stonecutter's list), `unpackRecipeInfo` (recipe book entries with their display ids,
 //! groups, categories and placement ingredients) and each recipe class's `display()`.
 //!
-//! `assets/recipes.nbt.gz` carries vanilla's own encoding of all this for the vanilla recipes;
+//! `src/assets/recipes.nbt.gz` carries vanilla's own encoding of all this for the vanilla recipes;
 //! data pack recipes need it made here (the tests check this against vanilla's bytes).
 
 use super::item::ItemStack;

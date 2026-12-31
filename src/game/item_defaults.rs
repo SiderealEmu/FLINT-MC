@@ -1,7 +1,7 @@
 //! The components every item has from the start (`Item.components`): a stack only stores how
 //! it differs from them.
 //!
-//! They come from vanilla's own report, packed into `assets/item_components.z` by
+//! They come from vanilla's own report, packed into `src/assets/item_components.z` by
 //! tools/gen_item_components.py: a line for each value of each component, with the items
 //! that have it.
 
@@ -24,7 +24,7 @@ fn table() -> &'static BTreeMap<&'static str, Known> {
     static T: OnceLock<BTreeMap<&'static str, Known>> = OnceLock::new();
     T.get_or_init(|| {
         let mut s = String::new();
-        flate2::read::ZlibDecoder::new(&include_bytes!("../../assets/item_components.z")[..]).read_to_string(&mut s).expect("item_components.z");
+        flate2::read::ZlibDecoder::new(&include_bytes!("../assets/item_components.z")[..]).read_to_string(&mut s).expect("item_components.z");
         let mut all: BTreeMap<&'static str, Known> = BTreeMap::new();
         for line in s.leak().lines() {
             let mut parts = line.split('\t');

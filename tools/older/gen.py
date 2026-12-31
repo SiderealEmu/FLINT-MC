@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes assets/older.z: what the older Java versions that may join count and call differently.
+"""Makes src/assets/older.z: what the older Java versions that may join count and call differently.
 
     python3 tools/older/gen.py DIR
 
@@ -360,8 +360,8 @@ def main():
         out += struct.pack("<HII", protocol, size, len(packed))
     for _, _, packed in sections:
         out += packed
-    (HERE.parent.parent / "assets/older.z").write_bytes(out)
-    print("assets/older.z", len(out))
+    (HERE.parent.parent / "src/assets/older.z").write_bytes(out)
+    print("src/assets/older.z", len(out))
 
 
 main()

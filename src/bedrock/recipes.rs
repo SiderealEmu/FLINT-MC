@@ -429,7 +429,7 @@ fn write_recipe(b: &mut Vec<u8>, e: &Entry, shape: Option<(u8, u8)>, input: &[De
 fn build() -> (Table, Vec<u8>) {
     let r = recipes();
     let mut tags = HashMap::new();
-    for line in include_str!("../../assets/bedrock_item_tags.txt").lines() {
+    for line in include_str!("../assets/bedrock_item_tags.txt").lines() {
         let mut it = line.split_whitespace();
         let Some(tag) = it.next() else { continue };
         let mut v: Vec<&'static str> = it.collect();

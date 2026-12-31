@@ -1,10 +1,10 @@
 //! Per-block-state facts mobs need: the static path type (vanilla
 //! `WalkNodeEvaluator.getPathTypeFromState`), `isPathfindable` and `isValidSpawn`, extracted
-//! from the vanilla server (tools/extractor/MobDump.java) into assets/mob_blocks.bin.
+//! from the vanilla server (tools/extractor/MobDump.java) into src/assets/mob_blocks.bin.
 
 use crate::data::reloaded::{BlockTag, Reloaded};
 
-static RAW: &[u8] = include_bytes!("../../../assets/mob_blocks.bin");
+static RAW: &[u8] = include_bytes!("../../assets/mob_blocks.bin");
 
 /// Vanilla `PathType`, in declaration order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

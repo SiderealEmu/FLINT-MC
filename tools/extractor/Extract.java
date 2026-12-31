@@ -16,7 +16,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
- * Dumps per-block-state game properties from the vanilla server into assets/blockinfo.bin.
+ * Dumps per-block-state game properties from the vanilla server into src/assets/blockinfo.bin.
  * Run with the vanilla server jar and its libraries on the classpath (see README).
  * A second argument also writes per-item and per-block facts as JSON lines (for gen_assets.py):
  *   {"item":id,"name":..,"class":..,"block":default state or -1,"wall":wall state or -1}

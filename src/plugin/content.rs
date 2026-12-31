@@ -2954,7 +2954,7 @@ fn raised_spyglass(zip: &mut Zip) {
         "fallback": { "type": "minecraft:empty" },
     } });
     zip.file("assets/flint/items/spyglass_raised.json", &json(look));
-    zip.file("assets/flint/textures/misc/spyglass_rim.png", include_bytes!("../../assets/looks/spyglass_rim.png"));
+    zip.file("assets/flint/textures/misc/spyglass_rim.png", include_bytes!("../assets/looks/spyglass_rim.png"));
 }
 
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),

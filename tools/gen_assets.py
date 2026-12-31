@@ -4,7 +4,7 @@ import json, struct, os, sys, glob
 import bedrock_states
 import os
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'assets')
+OUT = os.path.join(ROOT, 'src', 'assets')
 # Inputs (see README "Regenerating data"):
 VAN = os.environ.get('VANILLA_REPORTS', '/tmp/vanilla/gen/reports')     # java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports
 MD = os.environ.get('MINECRAFT_DATA', '/tmp/ref/minecraft-data/data')  # PrismarineJS/minecraft-data checkout

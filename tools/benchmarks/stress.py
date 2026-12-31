@@ -30,7 +30,7 @@ Needs what compare.py needs and `ss` (Ubuntu: iproute2).
 import datetime, glob, json, os, re, shutil, statistics, subprocess, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(HERE)
+REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import compare, run_bench
 
@@ -680,7 +680,7 @@ def page(doc, where, others):
     return f"""# Stress scenes{'' if where == compare.HOME else f': {compare.WHERE[where]}'}
 
 Big machines, blasts, floods and crowds on Flint and other servers. This page is written
-by [`bench/stress.py`](../bench/stress.py); the numbers behind it, with memory and data sent, are in
+by [`tools/benchmarks/stress.py`](../tools/benchmarks/stress.py); the numbers behind it, with memory and data sent, are in
 [`{folder}/`]({folder}). How the servers do with many players is on the [benchmark page]({compare.page_name(where)}).{elsewhere}
 
 Measured on {doc['date']}, Minecraft {doc['minecraft']}, {doc['rounds']} {'round' if doc['rounds'] == 1 else 'rounds (the tables show the median)'}:
@@ -715,7 +715,7 @@ in them, so small differences there are normal.
 - **Same machine:** {doc['machine']}{', ' + doc['system'] if 'system' in doc else ''}, {compare.WHERE[where]}.
   Players and server share it.
 
-To run it yourself: `bench/compare.py setup`, then `bench/stress.py check`, `run` and `report`.
+To run it yourself: `tools/benchmarks/compare.py setup`, then `tools/benchmarks/stress.py check`, `run` and `report`.
 """
 
 def write_pages():

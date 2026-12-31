@@ -854,4 +854,4 @@ text of `flint.wit` to it as a custom section called `flint-wit`, so that Flint 
 Your plugin can have any license, open or closed, and you may sell it. This folder (the interface,
 the SDKs and the examples) is under your choice of the MIT ([`LICENSE-MIT`](LICENSE-MIT)) or Apache 2.0
 ([`LICENSE-APACHE`](LICENSE-APACHE)) license. The server is under the GNU AGPL, with a written permission that
-its license does not reach plugins: see [Licensing](../LICENSING.md).
+its license does not reach plugins: see [Licensing](../docs/LICENSING.md).

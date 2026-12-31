@@ -10,7 +10,7 @@
 //! - Armor stands in any pose, the illusioner, the killer rabbit and the spectral arrow
 //!   (`mobs`), the world border (`border`) and the sounds of a blow (`sounds`).
 //!
-//! `assets/looks/java_on_bedrock` holds the files as they are, without the pictures.
+//! `src/assets/looks/java_on_bedrock` holds the files as they are, without the pictures.
 
 pub mod border;
 mod mobs;
@@ -43,9 +43,9 @@ pub struct Parts {
 
 /// Files that go in as they are, but for their lines of comment.
 const FILES: [(&str, &str); 3] = [
-    ("ui/_ui_defs.json", include_str!("../../assets/looks/java_on_bedrock/ui/_ui_defs.json")),
-    ("ui/flint_sword.json", include_str!("../../assets/looks/java_on_bedrock/ui/flint_sword.json")),
-    ("ui/hud_screen.json", include_str!("../../assets/looks/java_on_bedrock/ui/hud_screen.json")),
+    ("ui/_ui_defs.json", include_str!("../assets/looks/java_on_bedrock/ui/_ui_defs.json")),
+    ("ui/flint_sword.json", include_str!("../assets/looks/java_on_bedrock/ui/flint_sword.json")),
+    ("ui/hud_screen.json", include_str!("../assets/looks/java_on_bedrock/ui/hud_screen.json")),
 ];
 
 /// The indicator's pictures: Java's names, the same in the pack.

@@ -832,7 +832,7 @@ mod tests {
     /// light for the same sections (vanilla sends some that are dark as 2048 zeros).
     #[test]
     fn java_flat_chunk_matches_vanilla() {
-        let vanilla = &include_bytes!("../../tests/fixtures/vanilla_flat_chunk.bin")[8..];
+        let vanilla = &include_bytes!("../test_data/vanilla_flat_chunk.bin")[8..];
         let ours = java_tail(&flat_template());
         let mut light = Vec::new();
         java_light(&flat_template(), &mut light);

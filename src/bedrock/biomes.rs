@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// The packet's body: vanilla's 90 biomes by name, recorded from Bedrock Dedicated Server
 /// 1.26.71.1 with `tools/nethernet_bot payload <dump> 122`.
-static VANILLA: &[u8] = include_bytes!("../../assets/bedrock_biome_definitions.bin");
+static VANILLA: &[u8] = include_bytes!("../assets/bedrock_biome_definitions.bin");
 /// A definition without its tags: name index, id, five floats, water colour, rain.
 const FIXED: usize = 2 + 2 + 5 * 4 + 4 + 1;
 

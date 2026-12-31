@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Writes assets/bedrock_item_blocks.txt: the block runtime id Mojang's Bedrock Dedicated Server
+# Writes src/assets/bedrock_item_blocks.txt: the block runtime id Mojang's Bedrock Dedicated Server
 # puts on each item, one "item id" pair per line (0 for items that are not block items).
 #
 # A Bedrock item stack carries the runtime id (the state hash) of the block it places. The game
@@ -54,7 +54,7 @@ def main():
     for r in entries(crafting['SmithingTransformRecipes']):
         add(r['Result'])
 
-    out = os.path.join(ROOT, 'assets', 'bedrock_item_blocks.txt')
+    out = os.path.join(ROOT, 'src', 'assets', 'bedrock_item_blocks.txt')
     with open(out, 'w') as f:
         for name in sorted(blocks):
             f.write(f"{name.removeprefix('minecraft:')} {blocks[name] & 0xffffffff}\n")

@@ -123,7 +123,7 @@ impl Mirror {
 fn transforms() -> &'static Vec<u16> {
     static T: OnceLock<Vec<u16>> = OnceLock::new();
     T.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../../../assets/block_transforms.bin");
+        static RAW: &[u8] = include_bytes!("../../../assets/block_transforms.bin");
         let mut out = Vec::new();
         assert!(crate::net::deflate::inflate(false, RAW, &mut out, 1 << 20), "block_transforms.bin");
         let n = u32::from_le_bytes(out[..4].try_into().unwrap()) as usize;

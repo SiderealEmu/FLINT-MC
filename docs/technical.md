@@ -1,6 +1,6 @@
 # Flint: Technical Architecture & Reference
 
-This document covers how Flint works under the hood: performance architecture, protocol and world compatibility, server configuration, CLI flags, automatic machine/device tuning, testing methodology, and repository layout. For remaining work, see [TODO.md](../TODO.md).
+This document covers how Flint works under the hood: performance architecture, protocol and world compatibility, server configuration, CLI flags, automatic machine/device tuning, testing methodology, and repository layout. For remaining work, see [TODO.md](TODO.md).
 
 | Client | Supported Version | Protocol |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ This document covers how Flint works under the hood: performance architecture, p
 
 Flint is benchmarked weekly against vanilla and other high-performance servers for the same Minecraft version, using identical bot workloads on the same hardware. Full numbers, hardware specs, and historical runs live on the [benchmark page](benchmarks.md) and [stress scenes](stress.md).
 
-<!-- benchmark:start (written by bench/compare.py) -->
+<!-- benchmark:start (written by tools/benchmarks/compare.py) -->
 On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 30, 2026.
 
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
@@ -41,7 +41,7 @@ On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. 
 </details>
 <!-- benchmark:end -->
 
-> Note: Benchmarks run in offline mode (with `online_mode = true`, Java servers spend additional CPU on per-connection AES-CFB8 encryption). No vanilla feature is known to be missing from Flint, though minor behavioral edge cases remain (see [TODO.md](../TODO.md)).
+> Note: Benchmarks run in offline mode (with `online_mode = true`, Java servers spend additional CPU on per-connection AES-CFB8 encryption). No vanilla feature is known to be missing from Flint, though minor behavioral edge cases remain (see [TODO.md](TODO.md)).
 
 ## Architecture & Performance Optimizations <a id="why-it-is-cheap"></a>
 
@@ -349,7 +349,7 @@ Consoles run 2–4 split-screen players over a single Bedrock connection (`src/b
 
 Flint relies heavily on differential testing against Mojang's official servers rather than unit tests alone:
 
-- **Java protocol & chunk parity:** Unit tests compare flat chunks byte-for-byte against vanilla 26.4.1 (`tests/fixtures`). [`tools/validator`](../tools/validator) decodes recorded Flint packet streams using vanilla 26.4.1's own codecs with zero leftover bytes, and [`tools/chunk_compare.py`](../tools/chunk_compare.py) diffs chunk packets field-by-field against vanilla (0 mismatches across 4.8M block states, biomes, heightmaps, lighting, and block entities).
+- **Java protocol & chunk parity:** Unit tests compare flat chunks byte-for-byte against vanilla 26.4.1 (`src/test_data`). [`tools/validator`](../tools/validator) decodes recorded Flint packet streams using vanilla 26.4.1's own codecs with zero leftover bytes, and [`tools/chunk_compare.py`](../tools/chunk_compare.py) diffs chunk packets field-by-field against vanilla (0 mismatches across 4.8M block states, biomes, heightmaps, lighting, and block entities).
 - **World round-trips & datafix:** Automated tests open Flint-edited worlds in vanilla 26.4.1 (and Paper) and back again with zero chunk errors, and verify 1.18+ world upgrades across 20,000+ records and nine historical server versions (`tools/parity/old_worlds.py`).
 - **Gameplay parity (`tools/parity/`, `tools/*_bot.py`):** Headless Java bots and differential harnesses run identical redstone, mob AI, villager, raid, fluid, combat, container, workstation, command, and data-pack scenarios against both Flint and vanilla 26.4.1 and assert matching outcomes. Older Java clients (1.20–26.4) are tested with both historical packet decoders and automated real clients (`tools/java_client/`).
 - **Bedrock parity (`tools/bedrock_diff/`, `tools/nethernet_bot/`, `tools/bedrock_tests/`):** Plays scripted sessions side-by-side against Mojang's Bedrock Dedicated Server 1.26.71 and Flint, decoding every packet strictly and diffing every field in CI (known intentional differences are tracked in [`expected_diffs.txt`](../tools/bedrock_diff/expected_diffs.txt)).
@@ -386,39 +386,40 @@ src/
   playtest/          headless plugin test runner (flint --test-plugin)
   skin/, looks/      cross-edition skins and UI/combat resource packs
   machine/           startup hardware benchmark
+  assets/            generated binary lookup tables embedded in the binary
+  test_data/         what unit tests compare with
+  build.rs           takes in what is made of other languages before Flint is built
 vendor/sctp-proto/   patched SCTP library for NetherNet WebRTC (see its FLINT.md)
 plugin-sdk/          WIT interface (wit/flint.wit), SDKs (Rust, Java/Kotlin, JS/TS, Python,
                      Go, C#), guides (guide/), older API snapshots (older/), examples
 companion/           optional Java 26.4.1 companion mod (Fabric & NeoForge)
 docs/                user guides, technical docs, weekly benchmarks, stress scenes, release notes
-assets/              generated binary lookup tables embedded in the binary
-tests/               Rust integration test fixtures
 tools/               data generators (gen_*.py), packet validator, parity harnesses,
                      flint-bench, bedrock_diff, nethernet_bot, crash fuzzers, bot suites
-bench/               weekly benchmark & stress scripts (compare.py, stress.py, run_bench.py, minestom/)
+  benchmarks/        weekly benchmark & stress scripts (compare.py, stress.py, run_bench.py, minestom/)
 ```
 
 ### Regenerating Embedded Data
 
-Static mapping tables in `assets/` and `src/data/` can be regenerated from vanilla reports and upstream mappings using scripts in `tools/` (paths configurable via environment variables):
+Static mapping tables in `src/assets/` and `src/data/` can be regenerated from vanilla reports and upstream mappings using scripts in `tools/` (paths configurable via environment variables):
 
-- `tools/gen_assets.py` — `assets/` and `src/data/generated.rs` (uses `VANILLA_REPORTS`, `JAVA_CAPTURE` from `tools/java_capture.py`, `MINECRAFT_DATA` + `tools/bedrock_states.py`, and `DRAGONFLY`).
+- `tools/gen_assets.py` — `src/assets/` and `src/data/generated.rs` (uses `VANILLA_REPORTS`, `JAVA_CAPTURE` from `tools/java_capture.py`, `MINECRAFT_DATA` + `tools/bedrock_states.py`, and `DRAGONFLY`).
 - `tools/gen_items.py` — `src/data/items_gen.rs` and item tags (`VANILLA_REPORTS`, `VANILLA_DATA`, `VANILLA_LANG`, `GEYSER_MAPPINGS`, `DRAGONFLY`).
 - `tools/gen_interact.py` — `src/data/interact_gen.rs` (composter, flower pots, music discs).
-- `tools/gen_voxel_shapes.py` — `assets/bedrock_voxel_shapes.bin` (from Dragonfly's `voxel_shapes.nbt`).
+- `tools/gen_voxel_shapes.py` — `src/assets/bedrock_voxel_shapes.bin` (from Dragonfly's `voxel_shapes.nbt`).
 - `tools/gen_bedrock_creative.py` & `tools/gen_bedrock_item_blocks.py` — Bedrock creative inventory and block-item state IDs from `bedrock_diff` captures of Mojang's Bedrock Dedicated Server.
-- `tools/gen_item_looks.py` — `assets/item_looks.txt` from the vanilla client jar.
+- `tools/gen_item_looks.py` — `src/assets/item_looks.txt` from the vanilla client jar.
 - Bedrock block and biome definitions via [`tools/nethernet_bot`](../tools/nethernet_bot) against an offline Bedrock Dedicated Server:
 
 ```sh
 DUMP=bds.txt ./nethernet_bot join http://127.0.0.1:19132 3
-./nethernet_bot blocks bds.txt assets/bedrock_block_definitions.bin
-./nethernet_bot payload bds.txt 122 assets/bedrock_biome_definitions.bin
+./nethernet_bot blocks bds.txt src/assets/bedrock_block_definitions.bin
+./nethernet_bot payload bds.txt 122 src/assets/bedrock_biome_definitions.bin
 ```
 
 ## Credits & Licensing
 
 - **Protocol references:** [gophertunnel](https://github.com/Sandertv/gophertunnel) (MIT) for Bedrock, vanilla 26.4.1 classes for Java, and [dragonfly](https://github.com/df-mc/dragonfly) (MIT) for Bedrock server-side inventory and death flow. Pumpkin was consulted as documentation only; no code was copied.
 - **Mapping data:** [PrismarineJS/minecraft-data](https://github.com/PrismarineJS/minecraft-data) (MIT), [GeyserMC/mappings](https://github.com/GeyserMC/mappings) (MIT), [dragonfly](https://github.com/df-mc/dragonfly) (MIT), and Mojang's official data generator.
-- **License:** Flint is licensed under GNU AGPL v3 (with an additional permission for plugins; see [LICENSING.md](../LICENSING.md)). Players can run `/source` in-game to view the server's source URL. Third-party notices are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) (release archives include full Rust crate licenses generated by `.github/scripts/library_licenses.py`).
+- **License:** Flint is licensed under GNU AGPL v3 (with an additional permission for plugins; see [LICENSING.md](LICENSING.md)). Players can run `/source` in-game to view the server's source URL. Third-party notices are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (release archives include full Rust crate licenses generated by `.github/scripts/library_licenses.py`).
 - Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or Microsoft.
