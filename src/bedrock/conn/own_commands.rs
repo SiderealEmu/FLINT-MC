@@ -5,7 +5,6 @@ use super::super::packets::{ANIMATE_ENTITY, BedrockPut, CAMERA_AIM_ASSIST, CAMER
 use super::Conn;
 use crate::game::command_out::{CameraWord, ForBedrock, TitleKind};
 use crate::net::buf::Put;
-use std::time::Instant;
 
 /// The names of the ways to gather speed, which an angle of view goes by.
 const EASES: [&str; 32] = [
@@ -187,11 +186,7 @@ impl Conn {
                     TitleKind::Subtitle => 7,
                     TitleKind::ActionBar => 8,
                 };
-                if *kind != TitleKind::ActionBar
-                    && let Some(times) = self.titles.title(Instant::now())
-                {
-                    self.title(5, "", times);
-                }
+                self.before_title(kind);
                 self.title(action, json, [-1; 3]);
             }
         }

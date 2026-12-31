@@ -19,12 +19,14 @@
 //! What is known of the client's text (measured on 1.26.70 by the wujie-minimap project):
 //! labels bound to the title of the moment show it for as long as it stays, and stop at its
 //! end, so a picture is said again before that. A line is 10 units high, a character as wide as what is painted in its cell, and one unit
-//! stands between characters. A pixel painted 9 wide and 10 high is then 10 by 10. A pixel that
-//! is all but clear does not count for the width: the Bedrock wiki says to use 5 to 10 percent.
+//! stands between characters. A pixel painted 9 wide and 10 high is then 10 by 10. A clear
+//! column before what is painted does not count for the width either: with only a dot in the ninth,
+//! a clear pixel was 2 units wide on an Xbox and not 10 (measured in a photo, 2026-12-31).
 
 use super::super::content::BedrockPack;
 use super::super::{FullPicture, ScreenCorner, ScreenPicture};
 use super::solid;
+use crate::game::command_out::TitleKind;
 use crate::skin::image::Image;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -41,8 +43,7 @@ const CLEAR: u32 = PAGES * 256 - 1;
 /// there is filled with clear pixels.
 const AWAY: i32 = 96;
 
-/// How much there is, of 255, of the dot that makes a clear character as wide as the others. At
-/// 1 clients take the character for an empty one, and what is behind it moves to the left.
+/// How much there is, of 255, of the line that makes a clear character as wide as the others.
 const DOT: u8 = 26;
 
 /// The marks, by corner: left, middle and right, then that of what lies over the hearts and the
@@ -101,8 +102,8 @@ fn sheet(page: u32) -> Vec<u8> {
                 img.set(left + x, top + y, [r, g, b, 255]);
             }
         } else if n == CLEAR {
-            // As wide as the others, by a dot (a hundredth of a pixel) nobody sees.
-            img.set(left + 8, top, [0, 0, 0, DOT]);
+            // As wide as the others, by a line (a tenth of a pixel high) nobody sees.
+            (0..9).for_each(|x| img.set(left + x, top, [0, 0, 0, DOT]));
         }
     }
     img.encode_png()
@@ -275,7 +276,7 @@ impl Titles {
 
     /// A real title goes to the client, or the subtitle ahead of it. The times to send first,
     /// if the client has others.
-    pub fn title(&mut self, now: Instant) -> Option<[i32; 3]> {
+    fn title(&mut self, now: Instant) -> Option<[i32; 3]> {
         let ticks: i64 = self.times.iter().map(|t| i64::from((*t).max(0))).sum();
         // (A moment more, for the way there. No title is longer than an hour here.)
         self.busy = Some(now + Duration::from_millis((ticks * 50 + 250).clamp(0, 3_600_000) as u64));
@@ -283,10 +284,13 @@ impl Titles {
         (self.for_pictures.replace(false) != Some(false)).then_some(self.times)
     }
 
-    /// A real title or subtitle goes to the client: whether what is over the bars has to be taken
-    /// out of the subtitle first.
-    pub fn clear_under(&mut self) -> bool {
-        std::mem::take(&mut self.under)
+    /// A real title, subtitle or text above the hotbar goes to the client: the times to send first,
+    /// if it has others, and whether what is over the bars has to be taken out of the subtitle.
+    pub fn before(&mut self, kind: &TitleKind, now: Instant) -> (Option<[i32; 3]>, bool) {
+        if *kind == TitleKind::ActionBar {
+            return (None, false);
+        }
+        (self.title(now), std::mem::take(&mut self.under) && *kind == TitleKind::Title)
     }
 
     /// A picture's title goes to the client. The same, for its times.
@@ -541,14 +545,20 @@ pub(crate) mod tests {
         // A real title has none of it below, and what fills the screen neither.
         t.show(&[heart], ms(7000));
         assert!(t.next(ms(7000)).is_some());
-        assert_eq!((t.clear_under(), t.clear_under()), (true, false));
-        t.again(ms(7200));
+        t.picture();
+        assert_eq!(t.before(&TitleKind::ActionBar, ms(7010)), (None, false), "that has a line of its own");
+        assert_eq!(t.before(&TitleKind::Title, ms(7010)), (Some(TIMES), true));
+        assert_eq!(t.before(&TitleKind::Title, ms(7020)), (None, false));
+        t.clear(false, ms(7100));
         assert!(t.next(ms(7200)).unwrap().0.is_some());
-        t.show_full(Some(&FullPicture { width: 1, height: 1, scale: 2, pixels: vec![0] }), ms(7400));
-        assert_eq!(t.next(ms(7400)).unwrap().0.as_deref(), Some(""));
-        t.show_full(None, ms(7600));
-        assert_eq!(t.next(ms(7600)).unwrap(), (None, FULL_MARK.into()));
-        assert!(t.next(ms(7750)).unwrap().0.unwrap().starts_with(MARKS[BARS]));
+        assert!(!t.before(&TitleKind::Subtitle, ms(7210)).1, "a real one takes its place");
+        t.clear(false, ms(7220));
+        assert!(t.next(ms(7360)).unwrap().0.is_some());
+        t.show_full(Some(&FullPicture { width: 1, height: 1, scale: 2, pixels: vec![0] }), ms(7510));
+        assert_eq!(t.next(ms(7510)).unwrap().0.as_deref(), Some(""));
+        t.show_full(None, ms(7660));
+        assert_eq!(t.next(ms(7660)).unwrap(), (None, FULL_MARK.into()));
+        assert!(t.next(ms(7810)).unwrap().0.unwrap().starts_with(MARKS[BARS]));
     }
 
     /// However short the title was that took its place, a picture is back right after it.
@@ -594,6 +604,8 @@ pub(crate) mod tests {
         // The second character: painted 9 wide and 10 high, nothing around it.
         assert_eq!([sheet.get(16, 0)[3], sheet.get(24, 9)[3], sheet.get(25, 0)[3], sheet.get(16, 10)[3]], [255, 255, 0, 0]);
         let last = Image::decode_png(&files["font/glyph_EF.png"]).unwrap();
-        assert_eq!((last.get(248, 240)[3], last.get(247, 240)[3]), (DOT, 0), "a clear one is as wide, by more than a trace");
+        let line: Vec<u8> = (240..250).map(|x| last.get(x, 240)[3]).collect();
+        assert_eq!(line, [[DOT; 9].as_slice(), &[0]].concat(), "a clear one is painted from the first column to the ninth");
+        assert_eq!(last.get(240, 241)[3], 0);
     }
 }
