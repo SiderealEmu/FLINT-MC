@@ -60,19 +60,19 @@ fn distance_symbol(d: usize) -> usize {
 }
 
 /// Both alphabets in one table: bytes, [`END`] and lengths, then distances.
-const SYMBOLS: usize = DISTANCES + 32;
+pub(super) const SYMBOLS: usize = DISTANCES + 32;
 const END: usize = 256;
 const LENGTHS: usize = 257;
 const DISTANCES: usize = 288;
 
 /// How often each symbol is used.
-type Counts = [u32; SYMBOLS];
+pub(super) type Counts = [u32; SYMBOLS];
 
 /// A step of a way: a byte, or a length (shifted by 16) and the distance of what it repeats.
-type Step = u32;
+pub(super) type Step = u32;
 
 #[inline(always)]
-fn count(h: &mut Counts, s: Step) {
+pub(super) fn count(h: &mut Counts, s: Step) {
     let l = (s >> 16) as usize;
     if l == 0 {
         h[(s & 255) as usize] += 1;
@@ -125,12 +125,17 @@ fn n_log_n(n: u32) -> u32 {
     (SMALL[(n >> shift) as usize] << shift) + n * shift * BIT
 }
 
-/// About what a block takes with a code of its own, the code included.
-fn block_price(h: &Counts) -> u32 {
+/// What a block's symbols take with a code of its own, about, and how many different ones there are.
+fn symbols_price(h: &Counts) -> (u32, u32) {
     let (codes, distances) = h.split_at(DISTANCES);
     let sides = [codes, distances].map(|s| n_log_n(s.iter().sum()).saturating_sub(s.iter().map(|&n| n_log_n(n)).sum()));
-    let used = h.iter().filter(|&&n| n > 0).count() as u32;
-    sides[0] + sides[1] + (65 + 5 * used) * BIT
+    (sides[0] + sides[1], h.iter().filter(|&&n| n > 0).count() as u32)
+}
+
+/// About what a block takes with a code of its own, the code included.
+fn block_price(h: &Counts) -> u32 {
+    let (symbols, used) = symbols_price(h);
+    symbols + (65 + 5 * used) * BIT
 }
 
 /// What each step costs, in the upper half of a number; the step itself is in the lower.
@@ -197,7 +202,7 @@ const FOUR: usize = 11;
 const THREE: usize = 11;
 
 #[inline(always)]
-fn hash<const BITS: usize>(w: u32) -> usize {
+pub(super) fn hash<const BITS: usize>(w: u32) -> usize {
     (w.wrapping_mul(0x9E37_79B1) >> (32 - BITS)) as usize
 }
 
@@ -212,13 +217,13 @@ fn note(four: &mut Four, three: &mut Three, w: u32, i: usize) -> (u64, u16) {
 }
 
 #[inline(always)]
-fn eight(b: &[u8], i: usize) -> u64 {
+pub(super) fn eight(b: &[u8], i: usize) -> u64 {
     u64::from_le_bytes(b[i..i + 8].try_into().unwrap())
 }
 
 /// How many bytes from `i` on are as those from `j` on, the first eight of which are.
 #[inline(always)]
-fn common(b: &[u8], i: usize, j: usize) -> usize {
+pub(super) fn common(b: &[u8], i: usize, j: usize) -> usize {
     let mut n = 8;
     while n < LONGEST {
         let differ = eight(b, i + n) ^ eight(b, j + n);
@@ -247,7 +252,7 @@ pub struct Packer {
 }
 
 /// What is looked at behind the end of the input, and more than the longest step.
-const AHEAD: usize = LONGEST + 14;
+pub(super) const AHEAD: usize = LONGEST + 14;
 /// How far `ways` slides at once.
 const WINDOW: usize = 2048;
 
@@ -285,19 +290,14 @@ impl Packer {
         self.steps.reverse();
         let ends = self.divide();
 
-        let mut w = Bits { out, held: 0, n: 0 };
+        let mut w = Bits::new(out);
         let mut from = 0;
         for (k, &to) in ends.iter().enumerate() {
             write_block(&mut w, &mut self.blocks[k], &self.steps[from..to], !more && k + 1 == ends.len());
             from = to;
         }
         match more {
-            // An empty stored block: its length is on a whole byte.
-            true => {
-                w.put(0, 3);
-                w.align();
-                w.out.extend_from_slice(&[0, 0, 0xff, 0xff]);
-            }
+            true => w.end_part(),
             false if input.is_empty() => w.put(3, 10),
             false => {}
         }
@@ -457,13 +457,17 @@ impl Packer {
     }
 }
 
-struct Bits<'a> {
+pub(super) struct Bits<'a> {
     out: &'a mut Vec<u8>,
     held: u64,
     n: u32,
 }
 
-impl Bits<'_> {
+impl<'a> Bits<'a> {
+    pub(super) fn new(out: &'a mut Vec<u8>) -> Self {
+        Self { out, held: 0, n: 0 }
+    }
+
     /// Appends the lowest `n` bits of `v` (32 at most), which has no others.
     #[inline(always)]
     fn put(&mut self, v: u32, n: u32) {
@@ -476,8 +480,15 @@ impl Bits<'_> {
         }
     }
 
+    /// Ends on a whole byte, with more blocks to come: an empty stored block, whose length is on one.
+    pub(super) fn end_part(&mut self) {
+        self.put(0, 3);
+        self.align();
+        self.out.extend_from_slice(&[0, 0, 0xff, 0xff]);
+    }
+
     /// Fills up to a whole byte.
-    fn align(&mut self) {
+    pub(super) fn align(&mut self) {
         while self.n > 0 {
             self.out.push(self.held as u8);
             self.held >>= 8;
@@ -549,20 +560,60 @@ fn code_lengths(counts: &[u32], max: usize, lengths: &mut [u8]) {
 }
 
 /// The codes that go with the lengths, ready to be written; the length is above bit 16.
-fn codes(lengths: &[u8], codes: &mut [u32]) {
+const fn codes(lengths: &[u8], codes: &mut [u32]) {
     let mut next = [0u16; 17];
-    lengths.iter().filter(|&&l| l > 0).for_each(|&l| next[l as usize + 1] += 1);
-    for l in 1..17 {
-        next[l] = (next[l - 1] + next[l]) << 1;
+    let mut i = 0;
+    while i < lengths.len() {
+        next[lengths[i] as usize + 1] += (lengths[i] > 0) as u16;
+        i += 1;
     }
-    for (c, &l) in codes.iter_mut().zip(lengths).filter(|(_, l)| **l > 0) {
-        *c = (next[l as usize].reverse_bits() >> (16 - l)) as u32 | (l as u32) << 16;
-        next[l as usize] += 1;
+    let mut l = 1;
+    while l < 17 {
+        next[l] = (next[l - 1] + next[l]) << 1;
+        l += 1;
+    }
+    i = 0;
+    while i < lengths.len() {
+        let l = lengths[i] as usize;
+        if l > 0 {
+            codes[i] = (next[l].reverse_bits() >> (16 - l)) as u32 | (l as u32) << 16;
+            next[l] += 1;
+        }
+        i += 1;
     }
 }
 
-fn write_block(w: &mut Bits, h: &mut Counts, steps: &[Step], last: bool) {
+/// The lengths of the code that every reader knows, and the code.
+static FIXED: ([u8; SYMBOLS], [u32; SYMBOLS]) = {
+    let mut lengths = [8; SYMBOLS];
+    let mut s = 144;
+    while s < SYMBOLS {
+        lengths[s] = if s < 256 { 9 } else if s < 280 { 7 } else if s < DISTANCES { 8 } else { 5 };
+        s += 1;
+    }
+    let mut code = [0; SYMBOLS];
+    let (codes_of, distances) = code.split_at_mut(DISTANCES);
+    let (l, d) = lengths.split_at(DISTANCES);
+    codes(l, codes_of);
+    codes(d, distances);
+    (lengths, code)
+};
+
+/// How many bits a block's symbols take.
+fn size(h: &Counts, lengths: &[u8; SYMBOLS]) -> u32 {
+    h.iter().zip(lengths).map(|(&n, &l)| n * l as u32).sum()
+}
+
+pub(super) fn write_block(w: &mut Bits, h: &mut Counts, steps: &[Step], last: bool) {
     h[END] = 1;
+    // Most small blocks are shorter with the code every reader knows, which needs no description,
+    // and it shows before another is made. (A description takes hardly ever less than this.)
+    let fixed = size(h, &FIXED.0);
+    let (symbols, used) = symbols_price(h);
+    if fixed * BIT <= symbols + (60 + 4 * used) * BIT {
+        w.put(2 | last as u32, 3);
+        return write_steps(w, &FIXED.1, steps);
+    }
     let mut lengths = [0u8; SYMBOLS];
     code_lengths(&h[..286], 15, &mut lengths[..286]);
     code_lengths(&h[DISTANCES..DISTANCES + 30], 15, &mut lengths[DISTANCES..DISTANCES + 30]);
@@ -599,33 +650,31 @@ fn write_block(w: &mut Bits, h: &mut Counts, steps: &[Step], last: bool) {
     let n_orders = ORDER.iter().rposition(|&o| run_lengths[o] > 0).map_or(4, |i| (i + 1).max(4));
 
     // The code that every reader knows is worse, but needs no description.
-    let mut fixed = [8; SYMBOLS];
-    fixed[144..256].fill(9);
-    fixed[256..280].fill(7);
-    fixed[DISTANCES..].fill(5);
-    let size = |lengths: &[u8; SYMBOLS]| h.iter().zip(lengths).map(|(&n, &l)| n * l as u32).sum::<u32>();
     let description = 14 + 3 * n_orders as u32 + runs.iter().map(|r| run_lengths[r.0 as usize] as u32 + r.2).sum::<u32>();
-    if size(&fixed) <= description + size(&lengths) {
+    if fixed <= description + size(h, &lengths) {
         w.put(2 | last as u32, 3);
-        lengths = fixed;
-    } else {
-        w.put(4 | last as u32, 3);
-        w.put(n_codes as u32 - 257, 5);
-        w.put(n_distances as u32 - 1, 5);
-        w.put(n_orders as u32 - 4, 4);
-        ORDER[..n_orders].iter().for_each(|&o| w.put(run_lengths[o] as u32, 3));
-        let mut run_codes = [0; 19];
-        codes(&run_lengths, &mut run_codes);
-        for (symbol, extra, bits) in runs {
-            let c = run_codes[symbol as usize];
-            w.put(c & 0xffff, c >> 16);
-            w.put(extra, bits);
-        }
+        return write_steps(w, &FIXED.1, steps);
+    }
+    w.put(4 | last as u32, 3);
+    w.put(n_codes as u32 - 257, 5);
+    w.put(n_distances as u32 - 1, 5);
+    w.put(n_orders as u32 - 4, 4);
+    ORDER[..n_orders].iter().for_each(|&o| w.put(run_lengths[o] as u32, 3));
+    let mut run_codes = [0; 19];
+    codes(&run_lengths, &mut run_codes);
+    for (symbol, extra, bits) in runs {
+        let c = run_codes[symbol as usize];
+        w.put(c & 0xffff, c >> 16);
+        w.put(extra, bits);
     }
 
     let mut code = [0; SYMBOLS];
     codes(&lengths[..DISTANCES], &mut code[..DISTANCES]);
     codes(&lengths[DISTANCES..], &mut code[DISTANCES..]);
+    write_steps(w, &code, steps);
+}
+
+fn write_steps(w: &mut Bits, code: &[u32; SYMBOLS], steps: &[Step]) {
     // A symbol, and which of its lengths or distances.
     let mut with = |symbol: usize, extra: u32, bits: u8| {
         let c = code[symbol];
@@ -647,17 +696,17 @@ fn write_block(w: &mut Bits, h: &mut Counts, steps: &[Step], last: bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
-    fn read(stream: &[u8]) -> Vec<u8> {
+    pub fn read(stream: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(stream), &mut out).unwrap();
         out
     }
 
     /// Bytes of every kind: noise, few values, runs, and repeats of what came before.
-    fn bytes(rng: &mut fastrand::Rng, len: usize) -> Vec<u8> {
+    pub fn bytes(rng: &mut fastrand::Rng, len: usize) -> Vec<u8> {
         let mut out: Vec<u8> = Vec::with_capacity(len);
         while out.len() < len {
             let size = rng.u32(0..12);

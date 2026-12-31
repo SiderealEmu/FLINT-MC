@@ -2,10 +2,12 @@ pub mod ahead;
 pub mod buf;
 pub mod deflate;
 pub mod door;
+mod lately;
 pub mod line;
 pub mod pace;
 pub mod pack;
 pub mod pieces;
+mod quick;
 pub mod tune;
 
 /// For connections that carry a game: everything goes out at once, and what is lost is soon sent again.
