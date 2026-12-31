@@ -6,6 +6,7 @@ mod lately;
 pub mod pace;
 pub mod pack;
 pub mod pieces;
+mod quick;
 pub mod tune;
 
 /// For connections that carry a game: everything goes out at once, and what is lost is soon sent again.

@@ -4,8 +4,7 @@
 //! its own packets together. So the same bytes are compressed again and again: of the packets
 //! that Java players get while others join (who joined, what each player's attributes are) 96 in
 //! 100 had just been compressed for somebody else, of what players on Bedrock get while everybody
-//! walks about 60 in 100. And with small packets it is not their bytes that cost: a compressor
-//! clears 128 KB of tables before each.
+//! walks about 60 in 100.
 //!
 //! Large things that many get are compressed once by whoever makes them (`SplicedTail`,
 //! `Pieces`, `Wire`). Doing so for each kind of small packet would take a way of its own from the
@@ -89,12 +88,12 @@ impl PutAway for Lately {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::deflate::{Deflater, Stream, press};
+    use crate::net::deflate::{Deflater, FINAL_BLOCK, Stream, inflate, press};
 
     /// Whatever others compress meanwhile and before: what comes out is, byte for byte, what a new
-    /// compressor makes of the packet.
+    /// zlib makes of the packet, and where zlib is not asked (level 4 here), it says the packet.
     #[test]
-    fn the_same_as_from_a_new_compressor() {
+    fn it_is_always_the_packet_asked_for() {
         std::thread::scope(|s| {
             for thread in 0..4 {
                 s.spawn(move || {
@@ -112,7 +111,7 @@ mod tests {
                         let level = [1, 4, 6][rng.usize(..3)];
                         let d = &mut fresh[level as usize];
                         let (mut made, mut alone) = (vec![7; 3], Vec::new());
-                        let form = match rng.u8(..3) {
+                        let stream = match rng.u8(..3) {
                             0 => {
                                 d.zlib(&packet, &mut alone);
                                 Stream::Zlib
@@ -126,8 +125,13 @@ mod tests {
                                 Stream::Part
                             }
                         };
-                        press(form, level, &packet, &mut made);
-                        assert!(made[..3] == [7; 3] && made[3..] == alone, "{} bytes at {level}", packet.len());
+                        press(stream, level, &packet, &mut made);
+                        assert!(made[..3] == [7; 3] && (level == 4 || made[3..] == alone), "{} bytes at {level}", packet.len());
+                        if let Stream::Part = stream {
+                            made.extend(FINAL_BLOCK);
+                        }
+                        let mut read = Vec::new();
+                        assert!(inflate(matches!(stream, Stream::Zlib), &made[3..], &mut read, 1 << 16) && read == packet, "{} bytes at {level}", packet.len());
                     }
                 });
             }
