@@ -3642,6 +3642,14 @@ impl State {
         h
     }
 
+    /// With two entities only, or with one if there is no other.
+    fn touching_both(&mut self, entity: i32, other: Option<i32>) -> &mut dyn Host {
+        let Some(other) = other else { return self.touching(entity) };
+        let h = self.host.get();
+        h.about_to_touch_both(entity, other);
+        h
+    }
+
     /// With what is up to `far` blocks from a place only.
     fn around(&mut self, d: Dimension, [x, z]: [f64; 2], far: f64) -> &mut dyn Host {
         let h = self.host.get();
@@ -3949,7 +3957,7 @@ impl server::Host for State {
         self.await_words(&language);
         match self.reads() {
             Some(r) => r.name_of(what, &id, &language),
-            None => self.host().name_of(what, &id, &language),
+            None => self.lightly().name_of(what, &id, &language),
         }
     }
 
@@ -3958,7 +3966,7 @@ impl server::Host for State {
         self.await_words(&language);
         match self.reads() {
             Some(r) => r.stack_name(&item, &language),
-            None => self.host().stack_name(&item, &language),
+            None => self.lightly().stack_name(&item, &language),
         }
     }
 
@@ -4012,7 +4020,7 @@ impl server::Host for State {
     }
 
     fn server_setting(&mut self, name: String) -> Option<String> {
-        self.host().server_setting(&name)
+        self.lightly().server_setting(&name)
     }
 
     fn set_server_setting(&mut self, name: String, value: String) -> Result<(), Error> {
@@ -4095,7 +4103,7 @@ impl server::Host for State {
     fn reply(&mut self, message: String) {
         super::odd::in_texts("reply", [&*message]);
         if let Some(to) = self.used.as_ref().map(|u| u.sender.clone()) {
-            self.host().reply(&to, &message);
+            self.lightly().reply(&to, &message);
         }
     }
 
@@ -4355,7 +4363,9 @@ impl server::Host for State {
     }
 
     fn entity_by_uuid(&mut self, uuid: String) -> Option<Entity> {
-        self.host().entity_by_uuid(&uuid)
+        let host = self.host.get();
+        host.about_to_list();
+        host.entity_by_uuid(&uuid)
     }
 
     fn seen_by(&mut self, entity: i32) -> Option<Vec<String>> {
@@ -4612,6 +4622,11 @@ impl server::Host for State {
     }
 
     fn grant_advancement(&mut self, player: i32, id: String, criterion: Option<String>) -> Result<bool, Error> {
+        // (Plugins say it again and again of what somebody did long ago. To give it is for everybody to see.)
+        let had = self.meeting(player).advancement(player, &id).is_ok_and(|a| criterion.as_ref().map_or(a.done, |c| a.has.contains(c)));
+        if had {
+            return Ok(false);
+        }
         Ok(self.host().set_advancement(player, &id, criterion.as_deref(), true)?)
     }
 
@@ -4765,9 +4780,11 @@ impl server::Host for State {
         if !sane(at) {
             return Err("that position is outside the world".into());
         }
-        // (Some are made by a command, which may look at everything.)
+        // (Some are made by a command, which goes to the overworld first. A UUID may be somebody's far away, and
+        // riders are made one by one.)
         let by_command = matches!(kind.strip_prefix("minecraft:").unwrap_or(&kind), "item" | "experience_orb" | "tnt" | "falling_block");
-        let host = if by_command { self.host() } else { self.around(at.dimension, [at.x, at.z], 16.0) };
+        let far = by_command && (at.dimension != Dimension::Overworld || data.as_ref().is_some_and(|d| d.contains("UUID") || d.contains("Passengers")));
+        let host = if far { self.host() } else { self.around(at.dimension, [at.x, at.z], 16.0) };
         Ok(host.spawn_entity(&kind, at, data.as_deref())?)
     }
 
@@ -4784,8 +4801,7 @@ impl server::Host for State {
 
     fn damage(&mut self, entity: i32, amount: f32, attacker: Option<i32>, kind: Option<String>) -> Result<bool, Error> {
         a_number(amount)?;
-        let host = if attacker.is_none() { self.touching(entity) } else { self.host() };
-        Ok(host.damage(entity, amount.max(0.0), attacker, kind.as_deref())?)
+        Ok(self.touching_both(entity, attacker).damage(entity, amount.max(0.0), attacker, kind.as_deref())?)
     }
 
     fn entity_data(&mut self, id: i32) -> Option<String> {
@@ -4999,7 +5015,7 @@ impl server::Host for State {
     }
 
     fn set_attack_target(&mut self, id: i32, target: Option<i32>) -> Result<(), Error> {
-        Ok(self.host().set_attack_target(id, target)?)
+        Ok(self.touching_both(id, target).set_attack_target(id, target)?)
     }
 
     fn attribute(&mut self, entity: i32, name: String) -> Option<f64> {
@@ -5011,7 +5027,7 @@ impl server::Host for State {
     }
 
     fn set_task(&mut self, id: i32, task: Option<MobTask>) -> Result<(), Error> {
-        Ok(self.host().set_task(id, task.as_ref())?)
+        Ok(self.touching(id).set_task(id, task.as_ref())?)
     }
 
     fn task(&mut self, id: i32) -> Option<MobTask> {
@@ -5195,7 +5211,7 @@ impl server::Host for State {
     }
 
     fn turned_block(&mut self, block: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<String, Error> {
-        Ok(self.host().turned_block(&block, turn, mirror)?)
+        Ok(self.lightly().turned_block(&block, turn, mirror)?)
     }
 
     fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), Error> {
@@ -5429,7 +5445,7 @@ impl server::Host for State {
     }
 
     fn shoot(&mut self, shooter: i32, shot: Shot) -> Result<i32, Error> {
-        Ok(self.host().shoot(shooter, &shot)?)
+        Ok(self.touching(shooter).shoot(shooter, &shot)?)
     }
 
     fn merge_block_data(&mut self, pos: BlockPos, data: String) -> Result<(), Error> {
@@ -5489,7 +5505,7 @@ impl server::Host for State {
     }
 
     fn template_size(&mut self, id: String) -> Result<Vec3, Error> {
-        Ok(self.host().template_size(&id)?)
+        Ok(self.lightly().template_size(&id)?)
     }
 
     fn template_blocks(&mut self, id: String, turn: TemplateTurn, mirror: TemplateMirror) -> Result<Vec<(BlockPos, String)>, Error> {
@@ -5818,18 +5834,18 @@ impl server::Host for State {
 
     fn clicked(&mut self) -> Option<BlockClick> {
         // (Before API 0.96 it told of clicks on blocks alone.)
-        if self.older.is_some_and(|v| v < 96) && self.host().aimed() {
+        if self.older.is_some_and(|v| v < 96) && self.lightly().aimed() {
             return None;
         }
-        self.host().clicked()
+        self.lightly().clicked()
     }
 
     fn get_origin(&mut self) -> Origin {
-        self.host().origin()
+        self.lightly().origin()
     }
 
     fn other_half(&mut self, pos: BlockPos, block: String) -> Option<BlockPos> {
-        self.host().other_half(pos, &block)
+        self.lightly().other_half(pos, &block)
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
@@ -5837,14 +5853,14 @@ impl server::Host for State {
     }
 
     fn block_boxes(&mut self, block: String, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
-        self.host().block_boxes(&block, kind)
+        self.lightly().block_boxes(&block, kind)
     }
 
     fn show_cracks(&mut self, pos: BlockPos, progress: Option<f32>) -> Result<(), Error> {
         if progress.is_some_and(|p| !p.is_finite()) {
             return Err("progress must be a number".into());
         }
-        Ok(self.host().show_cracks(pos, progress.map(|p| p.clamp(0.0, 1.0)))?)
+        Ok(self.changing(pos).show_cracks(pos, progress.map(|p| p.clamp(0.0, 1.0)))?)
     }
 
     fn spawn_location(&mut self) -> Location {
@@ -6008,7 +6024,7 @@ impl server::Host for State {
 
     fn refuse(&mut self, message: String) {
         if self.used.is_some() {
-            self.host().refuse(&message);
+            self.lightly().refuse(&message);
         }
     }
 
@@ -6078,7 +6094,7 @@ impl server::Host for State {
     }
 
     fn groups(&mut self) -> Vec<PlayerGroup> {
-        self.host().groups()
+        self.lightly().groups()
     }
 
     fn set_group(&mut self, group: PlayerGroup) -> Result<(), Error> {
@@ -6093,7 +6109,7 @@ impl server::Host for State {
 
     fn member(&mut self, uuid: String) -> GroupMember {
         let nobody = || GroupMember { uuid: uuid.clone(), name: String::new(), groups: Vec::new(), permissions: Vec::new(), values: Vec::new() };
-        self.host().member(&uuid).unwrap_or_else(nobody)
+        self.lightly().member(&uuid).unwrap_or_else(nobody)
     }
 
     fn set_member(&mut self, member: GroupMember) -> Result<(), Error> {
@@ -6111,7 +6127,7 @@ impl server::Host for State {
     }
 
     fn value(&mut self, uuid: String, name: String) -> Option<String> {
-        self.host().value_of(&uuid, &name)
+        self.lightly().value_of(&uuid, &name)
     }
 
     fn set_value(&mut self, uuid: String, name: String, value: Option<String>) -> Result<(), Error> {
@@ -6140,7 +6156,7 @@ impl server::Host for State {
     }
 
     fn known_words(&mut self) -> Vec<WordSpec> {
-        let mut out = self.host().known_words();
+        let mut out = self.lightly().known_words();
         if let Some(shelf) = self.shelf.upgrade() {
             out.extend(shelf.known_words(Some(&self.words)));
         }
@@ -6293,13 +6309,13 @@ impl server::Host for State {
 
     fn set_mark(&mut self, player: i32, name: String, mark: Mark) -> Result<(), Error> {
         let plugin = self.id.clone();
-        Ok(self.host().set_mark(&plugin, player, &name, &mark)?)
+        Ok(self.lightly().set_mark(&plugin, player, &name, &mark)?)
     }
 
     fn remove_mark(&mut self, player: i32, name: String) -> Result<(), Error> {
         self.here(player)?;
         let plugin = self.id.clone();
-        self.host().remove_mark(&plugin, player, &name);
+        self.lightly().remove_mark(&plugin, player, &name);
         Ok(())
     }
 

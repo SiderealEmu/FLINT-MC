@@ -3833,9 +3833,11 @@ impl Sim {
         // (All levels share them.)
         if !self.plugins.disguises.is_empty() || !self.plugins.screens.marks.is_empty() {
             for &d in &ticked {
-                self.enter(d);
-                self.tick_plugin_marks();
-                self.tick_disguises();
+                self.in_all_areas(d, |s| s.tick_plugin_marks());
+                if !self.plugins.disguises.is_empty() {
+                    self.enter(d);
+                    self.tick_disguises();
+                }
             }
         }
         // (Side by side they had them there.)

@@ -101,7 +101,7 @@ impl Sim {
         }
     }
 
-    /// Every tick of a level: tell its players what is new about their marks.
+    /// Every tick of a level: tell its players what is new about their marks. (Of all its areas: `in_all_areas`.)
     pub(super) fn tick_plugin_marks(&mut self) {
         if self.plugins.screens.marks.is_empty() {
             return;
@@ -120,7 +120,7 @@ impl Sim {
                     MarkPlace::Block(b) => (game_dim(b.dimension) == here).then_some([b.x, b.y, b.z]),
                     // (A player is found wherever they are, all else only in this level.)
                     MarkPlace::Entity(e) if self.players.get(&e).is_some_and(|p| p.snap.dim != here) => None,
-                    MarkPlace::Entity(e) => self.ent_pos(e).map(|p| p.map(|v| v.floor() as i32)),
+                    MarkPlace::Entity(e) => self.pos_in_level(e).map(|p| p.map(|v| v.floor() as i32)),
                 };
                 let now = at.map(|at| (here, at, m.look.clone()));
                 if now == m.shown {
@@ -141,5 +141,13 @@ impl Sim {
             send(p, msgs);
         }
         self.plugins.screens.marks = all;
+    }
+
+    /// Where an entity of the active level is, in whichever area.
+    fn pos_in_level(&self, id: i32) -> Option<[f64; 3]> {
+        self.ent_pos(id).or_else(|| {
+            let of = |(mobs, light): (&moblist::MobList, &moblist::LightList)| light.get(&id).map(|e| e.pos).or_else(|| mobs.get(&id).filter(|m| !m.removed).map(|m| m.pos));
+            self.lists_of(self.dim()).into_iter().find_map(of)
+        })
     }
 }

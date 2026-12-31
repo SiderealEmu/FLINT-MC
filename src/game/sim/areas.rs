@@ -752,7 +752,7 @@ impl Sim {
     /// Whether something is on for plugins that goes through whole levels in every tick.
     fn plugins_look_all_the_time(&self) -> bool {
         let p = &self.plugins;
-        let still = p.disguises.is_empty() && p.screens.marks.is_empty() && p.screens.scenes.is_empty() && p.playing.is_empty() && p.cracks.is_empty() && p.contents.is_empty();
+        let still = p.disguises.is_empty() && p.screens.scenes.is_empty() && p.contents.is_empty();
         p.running() && !still
     }
 
@@ -798,6 +798,19 @@ impl Sim {
 
     pub(super) fn stays_in(&self, d: Dim) -> bool {
         self.looks.stay == Some(d)
+    }
+
+    /// Whether an entity is with those that are active.
+    pub(super) fn stands_here(&self, id: i32) -> bool {
+        self.players.get_here(&id).is_some() || self.entities.contains_key(&id) || self.mobs.list.get(&id).is_some_and(|m| !m.removed)
+    }
+
+    /// Between two ticks: go to all that is around a block, only to its area if that has all of it.
+    pub(super) fn enter_around(&mut self, d: Dim, p: [i32; 3], far: f64) {
+        let at = [p[0] as f64, p[2] as f64];
+        if !self.goes_between(d, at.map(|v| v - far), at.map(|v| v + far)) || self.dim() != d {
+            self.enter(d);
+        }
     }
 
     /// Go to the area an entity is in, to do something with it that nothing else feels. False: it is
