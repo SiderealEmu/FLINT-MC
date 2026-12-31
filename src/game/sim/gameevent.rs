@@ -347,7 +347,6 @@ impl Sim {
     }
 
     /// `Entity.gameEvent(event, sourceEntity)`: at entity `at`'s feet, caused by `source`.
-    #[allow(dead_code)] // the mobs and entities threads call it
     pub(super) fn entity_game_event_by(&mut self, ev: GameEvent, at: i32, source: Option<i32>) {
         if self.eng.listeners.is_empty() {
             return;

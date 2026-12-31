@@ -1,5 +1,4 @@
 //! Block state and biome registries, decoded once from the embedded assets.
-#![allow(dead_code)] // registry data used by later gameplay milestones
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -1804,6 +1803,7 @@ pub mod flag {
     pub const SOLID: u32 = 1 << 1;
     pub const SKYLIGHT_DOWN: u32 = 1 << 2;
     pub const SOLID_RENDER: u32 = 1 << 3;
+    #[allow(dead_code)] // for tests
     pub const CAN_OCCLUDE: u32 = 1 << 4;
     pub const REPLACEABLE: u32 = 1 << 5;
     pub const BLOCK_ENTITY: u32 = 1 << 6;
@@ -2237,16 +2237,6 @@ impl Registry {
         }
     }
 
-    /// The same for a table with one row per vanilla block.
-    pub fn extend_blocks<T: Clone>(&self, rows: &mut Vec<T>) {
-        debug_assert_eq!(rows.len(), self.vanilla_blocks, "a per-block table of another size");
-        rows.truncate(self.vanilla_blocks);
-        for &block in &self.block_templates {
-            let row = rows[block as usize].clone();
-            rows.push(row);
-        }
-    }
-
     /// Index of the block a state belongs to (registry order of `blocks.bin`).
     #[inline]
     pub fn block_index(&self, state: u16) -> u16 {
@@ -2544,10 +2534,6 @@ mod tests {
         r.extend_states(&mut rows);
         assert_eq!(rows[glow as usize], ids::STONE as u32);
         assert!((krate.base..krate.base + 6).all(|s| rows[s as usize] == oak as u32));
-        let mut per_block: Vec<u32> = (0..r.vanilla_blocks as u32).collect();
-        r.extend_blocks(&mut per_block);
-        assert_eq!(per_block.len(), r.blocks.len());
-        assert_eq!(per_block[r.block_index(glow) as usize], r.block_index(ids::STONE) as u32);
         // Too late to add blocks once the registry is built.
         assert!(!install_custom(Vec::new()));
     }

@@ -1367,15 +1367,6 @@ impl TreeBin {
     }
 }
 
-impl Bin {
-    fn len(&self) -> usize {
-        match self {
-            Bin::List(v) => v.len(),
-            Bin::Tree(t) => t.order.len(),
-        }
-    }
-}
-
 impl JSet {
     pub fn new() -> Self {
         Self::default()
@@ -1485,10 +1476,6 @@ impl JSet {
             }
         }
         out
-    }
-    #[allow(dead_code)]
-    fn bin_sizes(&self) -> Vec<usize> {
-        self.buckets.iter().map(|b| b.len()).collect()
     }
 }
 

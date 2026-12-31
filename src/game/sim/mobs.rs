@@ -893,7 +893,6 @@ impl Sim {
 
     /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") or a plugin's own
     /// ("gems:ruby_knight") at a position.
-    #[allow(dead_code)] // the commands thread calls it
     pub(crate) fn summon(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
         let (ty, own) = mob::own::named(name)?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
@@ -1261,7 +1260,6 @@ impl Sim {
 
     /// Hurt a mob from outside a mob tick (/damage, /kill): vanilla `hurtServer` with its
     /// death, drops and sounds. Returns whether it took the damage.
-    #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
         self.hurt_mob_with(id, amount, attacker.map_or(mob::Damage::of(kind), |a| mob::Damage::by(kind, a)))
     }
@@ -1318,7 +1316,6 @@ impl Sim {
     }
 
     /// A mob's full saved form (/data get entity, `nbt=` selectors).
-    #[allow(dead_code)]
     pub(crate) fn mob_nbt(&self, id: i32) -> Option<crate::nbt::Compound> {
         self.save_with_passengers(id)
     }
@@ -1341,7 +1338,6 @@ impl Sim {
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
     /// `mob_nbt` and hands the result back). The mob keeps its id and UUID (vanilla
     /// `EntityDataAccessor.setData`).
-    #[allow(dead_code)]
     pub(crate) fn load_mob_nbt(&mut self, id: i32, c: &crate::nbt::Compound) -> bool {
         self.mobs.list.wake(id);
         let Some(old) = self.mobs.list.get(&id) else { return false };
@@ -1417,7 +1413,6 @@ impl Sim {
 
     /// /summon with NBT: the type by name at a position, with the given saved data (vanilla
     /// summons with empty data run `finalizeSpawn`, those with data do not).
-    #[allow(dead_code)]
     pub(crate) fn summon_nbt(&mut self, name: &str, pos: [f64; 3], nbt: &crate::nbt::Compound) -> Option<i32> {
         let (ty, own) = mob::own::named(name)?;
         let t = mob::types::get(ty);
@@ -3395,7 +3390,6 @@ impl Sim {
     }
 
     /// An entity's velocity (items, experience orbs and mobs).
-    #[allow(dead_code)]
     pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
         self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
     }
@@ -3427,7 +3421,6 @@ impl Sim {
     }
 
     /// Set an entity's velocity (a slime block launching it); viewers are told.
-    #[allow(dead_code)]
     pub(super) fn set_entity_velocity(&mut self, id: i32, vel: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;

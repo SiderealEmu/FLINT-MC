@@ -36,7 +36,6 @@ pub(super) struct Tnt {
 
 /// `Level.ExplosionInteraction`: what the explosion may do to blocks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[allow(dead_code)] // Block: beds and respawn anchors.
 pub(in crate::game) enum Interaction {
     None,
     Block,
