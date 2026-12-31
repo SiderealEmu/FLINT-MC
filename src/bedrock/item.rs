@@ -191,13 +191,13 @@ pub fn ids(s: &ItemStack) -> (i16, u16, u32) {
 /// when the stack carries the very id Mojang's server gives that item, and that is not the
 /// id of the Java default state: it is the chest facing north but the furnace facing south,
 /// the barrel facing down, and 0 for doors, signs and beds, which are plain items on
-/// Bedrock. `assets/bedrock_item_blocks.txt` holds Mojang's ids
+/// Bedrock. `src/assets/bedrock_item_blocks.txt` holds Mojang's ids
 /// (tools/gen_bedrock_item_blocks.py); the few block items it does not list (blocks that
 /// are in no creative tab and no recipe) fall back to the block's default state.
 fn item_blocks() -> &'static [u32] {
     static T: OnceLock<Vec<u32>> = OnceLock::new();
     T.get_or_init(|| {
-        let mojang: std::collections::HashMap<&str, u32> = include_str!("../../assets/bedrock_item_blocks.txt")
+        let mojang: std::collections::HashMap<&str, u32> = include_str!("../assets/bedrock_item_blocks.txt")
             .lines()
             .filter_map(|l| {
                 let (name, id) = l.split_once(' ')?;
@@ -849,7 +849,7 @@ fn placer(comps: &mut Compound, block: &str) {
 
 // ---------- creative inventory ----------
 
-static CREATIVE_RAW: &[u8] = include_bytes!("../../assets/bedrock_creative.bin");
+static CREATIVE_RAW: &[u8] = include_bytes!("../assets/bedrock_creative.bin");
 
 pub struct Creative {
     /// Category, localised name and icon of each group.

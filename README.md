@@ -12,7 +12,7 @@ Built from scratch in Rust, Flint lets Java and Bedrock players join the same wo
 Website: **[flintmc.app](https://flintmc.app)**
 
 > [!WARNING]
-> **Flint is an early public beta under heavy development.** Expect bugs and occasional differences from vanilla. Back up any world you care about before opening it with Flint. See the [0.9 release notes](docs/releases/0.9-notes.md#known-gaps) for known gaps and the [to-do list](TODO.md) for remaining work.
+> **Flint is an early public beta under heavy development.** Expect bugs and occasional differences from vanilla. Back up any world you care about before opening it with Flint. See the [0.9 release notes](docs/releases/0.9-notes.md#known-gaps) for known gaps and the [to-do list](docs/TODO.md) for remaining work.
 
 Flint compiles to a single native binary (under 100 MB) for Windows, macOS, and Linux — no JVM required. Java Edition and Bedrock Edition clients connect directly to the same world without Geyser, Floodgate, or any proxy layer.
 
@@ -63,7 +63,7 @@ Java 26.4.1 players can optionally install the [Flint companion mod](companion) 
 
 ## How it compares
 
-<!-- benchmark:start (written by bench/compare.py) -->
+<!-- benchmark:start (written by tools/benchmarks/compare.py) -->
 **Flint is the fastest full Minecraft server we've tested.** In our benchmark for 26.4.1, on a
 desktop computer and a virtual machine in the cloud, it had the shortest ticks and used the least
 CPU and memory of all servers that did the whole work. The others were vanilla, Fabric with mods for
@@ -138,14 +138,14 @@ Planned major features, roughly in order:
 - [Technical details](docs/technical.md) — architecture, performance optimizations, configuration reference, testing, and repo layout.
 - [Benchmarks](docs/benchmarks.md) & [stress scenes](docs/stress.md) — weekly automated comparisons against vanilla, Fabric, Paper, Purpur, Canvas, and Pumpkin.
 - [Multi-core ticking](docs/multicore-ticking.md) — how Flint parallelizes ticks deterministically without breaking vanilla behavior.
-- [0.9 release notes](docs/releases/0.9-notes.md) & [to-do list](TODO.md) — known gaps and remaining work.
+- [0.9 release notes](docs/releases/0.9-notes.md) & [to-do list](docs/TODO.md) — known gaps and remaining work.
 - **Guides:** [Getting started](docs/getting-started.md), [Java vs. Bedrock differences](docs/java-and-bedrock.md), [Older Java versions](docs/older-java.md), [Skins](docs/skins.md), [Cross-save (`/link`)](docs/cross-save.md), [Combat & reach](docs/combat.md), [Anti-cheat](docs/anti-cheat.md), [Replays & spectating](docs/replays.md), [Joining from consoles](docs/consoles.md), [Live updates](docs/live-updates.md), [Backups](docs/backups.md), [History & rollbacks](docs/rollbacks.md), [Plugin SDK](plugin-sdk/README.md), and the [optional Java companion mod](companion/README.md).
 
 ## License
 
 Flint is open source under the [GNU AGPL v3](LICENSE). You can run it freely for any purpose; if you modify Flint and host a server for others, you must offer them your modified source code.
 
-**Plugins can use any license.** The [Plugin SDK](plugin-sdk) and [companion mod](companion) are dual-licensed under MIT or Apache 2.0, and Flint includes an AGPL Section 7 additional permission clarifying that plugins are not bound by Flint's AGPL license. See [LICENSING.md](LICENSING.md) for details and [CONTRIBUTING.md](CONTRIBUTING.md) for contributor terms.
+**Plugins can use any license.** The [Plugin SDK](plugin-sdk) and [companion mod](companion) are dual-licensed under MIT or Apache 2.0, and Flint includes an AGPL Section 7 additional permission clarifying that plugins are not bound by Flint's AGPL license. See [LICENSING.md](docs/LICENSING.md) for details and [CONTRIBUTING.md](CONTRIBUTING.md) for contributor terms.
 
 Flint does not redistribute Mojang's game files; it extracts vanilla data from Mojang's official server jar on first startup, and Minecraft's data remains subject to Mojang's terms.
 

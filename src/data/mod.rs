@@ -35,7 +35,7 @@ use std::sync::OnceLock;
 /// Java config-phase packets (registry data + tags), each VarInt length-prefixed,
 /// captured from vanilla 26.4.1 after known-pack negotiation. What players get is
 /// `java_config`.
-pub static JAVA_CONFIG: &[u8] = include_bytes!("../../assets/java_config.bin");
+pub static JAVA_CONFIG: &[u8] = include_bytes!("../assets/java_config.bin");
 
 /// `JAVA_CONFIG` with what the data packs add to its registries: their entries in vanilla's
 /// order, spelled out, as clients do not know them (`RegistrySynchronization.packRegistry`).
@@ -259,9 +259,9 @@ fn java_tags_slot() -> &'static parking_lot::RwLock<Option<std::sync::Arc<Vec<u8
 }
 
 /// Bedrock ItemRegistry packet body.
-pub static BEDROCK_ITEM_REGISTRY: &[u8] = include_bytes!("../../assets/bedrock_item_registry.bin");
+pub static BEDROCK_ITEM_REGISTRY: &[u8] = include_bytes!("../assets/bedrock_item_registry.bin");
 
-static J2B_RAW: &[u8] = include_bytes!("../../assets/java_to_bedrock_blocks.bin");
+static J2B_RAW: &[u8] = include_bytes!("../assets/java_to_bedrock_blocks.bin");
 
 /// Java block state id -> Bedrock network block hash, as Bedrock's players are told of blocks: with those that resource packs
 /// give a look of their own (`plugin::block_looks`).

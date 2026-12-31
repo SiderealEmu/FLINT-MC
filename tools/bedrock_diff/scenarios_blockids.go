@@ -13,7 +13,7 @@ import (
 // prints the block runtime ids clients are told ("hand wool_slab" places
 // the item twice, "hand torch 3" once against the south side of a block,
 // "hand bed:5" one of its colours, "run COMMAND" runs a command; the scenario plays around
-// 2200 -60 300): how the rows of assets/java_to_bedrock_blocks.bin for new blocks are checked.
+// 2200 -60 300): how the rows of src/assets/java_to_bedrock_blocks.bin for new blocks are checked.
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name:    "blockids",

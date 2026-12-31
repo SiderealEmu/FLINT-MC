@@ -4,10 +4,10 @@ Flint is free and open source software. Copyright (c) 2026 SiderealEmu and the F
 
 | Part | License |
 | --- | --- |
-| The server and everything else that is not named below | [GNU Affero General Public License, version 3 only](LICENSE) (`AGPL-3.0-only`), with the additional permission below |
-| [`plugin-sdk/`](plugin-sdk): the plugin interface (`wit/`), the SDKs and the example plugins | [MIT](plugin-sdk/LICENSE-MIT) or [Apache 2.0](plugin-sdk/LICENSE-APACHE), at your choice |
-| [`companion/`](companion): the optional mod for Java players | [MIT](companion/LICENSE-MIT) or [Apache 2.0](companion/LICENSE-APACHE), at your choice |
-| [`vendor/sctp-proto/`](vendor/sctp-proto), Flint's changes to it included | [MIT](vendor/sctp-proto/LICENSE-MIT) or [Apache 2.0](vendor/sctp-proto/LICENSE-APACHE), at your choice |
+| The server and everything else that is not named below | [GNU Affero General Public License, version 3 only](../LICENSE) (`AGPL-3.0-only`), with the additional permission below |
+| [`plugin-sdk/`](../plugin-sdk): the plugin interface (`wit/`), the SDKs and the example plugins | [MIT](../plugin-sdk/LICENSE-MIT) or [Apache 2.0](../plugin-sdk/LICENSE-APACHE), at your choice |
+| [`companion/`](../companion): the optional mod for Java players | [MIT](../companion/LICENSE-MIT) or [Apache 2.0](../companion/LICENSE-APACHE), at your choice |
+| [`vendor/sctp-proto/`](../vendor/sctp-proto), Flint's changes to it included | [MIT](../vendor/sctp-proto/LICENSE-MIT) or [Apache 2.0](../vendor/sctp-proto/LICENSE-APACHE), at your choice |
 | Data made from other projects | Theirs: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
 
 Versions of Flint published before this file was added were under MIT or Apache 2.0 as a whole,
@@ -45,11 +45,11 @@ somebody's plugin.
 ## Offering the source of a changed version
 
 Everybody on a Flint server can type `/source`, on Java and on Bedrock. It names Flint, its license
-and the address of its source code. The address is `repository` in [`Cargo.toml`](Cargo.toml).
+and the address of its source code. The address is `repository` in [`Cargo.toml`](../Cargo.toml).
 
 If you change Flint and let others play on it, publish your source code where players can get it
 for free, and put that address there before you build. Keep it up to date with what the server runs.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](../CONTRIBUTING.md).

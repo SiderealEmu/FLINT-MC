@@ -1,5 +1,5 @@
 //! Java block states spelled out as Bedrock names them (`{name, states, version}`), for the
-//! packets that do not take the network id. From `assets/bedrock_states.z`
+//! packets that do not take the network id. From `src/assets/bedrock_states.z`
 //! (tools/gen_bedrock_state_names.py).
 
 use super::{blocks::registry, bedrock_blocks};
@@ -73,7 +73,7 @@ fn table() -> &'static (Vec<Block>, HashMap<u32, (u16, u16)>) {
     static T: OnceLock<(Vec<Block>, HashMap<u32, (u16, u16)>)> = OnceLock::new();
     T.get_or_init(|| {
         let mut s = String::new();
-        flate2::read::ZlibDecoder::new(&include_bytes!("../../assets/bedrock_states.z")[..]).read_to_string(&mut s).expect("bedrock_states.z");
+        flate2::read::ZlibDecoder::new(&include_bytes!("../assets/bedrock_states.z")[..]).read_to_string(&mut s).expect("bedrock_states.z");
         let text: &'static str = s.leak();
         let wanted: HashSet<u32> = bedrock_blocks().iter().copied().collect();
         let mut ids = HashMap::with_capacity(wanted.len());

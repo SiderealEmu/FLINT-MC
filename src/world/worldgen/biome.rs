@@ -326,7 +326,7 @@ impl RTree {
 pub fn preset(name: &str) -> Option<Arc<RTree>> {
     static PRESETS: OnceLock<HashMap<String, Arc<RTree>>> = OnceLock::new();
     let p = PRESETS.get_or_init(|| {
-        static RAW: &[u8] = include_bytes!("../../../assets/biome_params.bin");
+        static RAW: &[u8] = include_bytes!("../../assets/biome_params.bin");
         let mut data = Vec::new();
         flate2::read::ZlibDecoder::new(RAW).read_to_end(&mut data).unwrap();
         let mut i = 0usize;

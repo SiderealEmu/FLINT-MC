@@ -17,7 +17,7 @@ import net.minecraft.world.level.material.PushReaction;
 
 /**
  * Dumps the per-state facts Flint's block behaviour needs (redstone, pistons, fluids, fire)
- * into assets/behavior.bin. Run like Extract (vanilla server jar + libraries on the classpath).
+ * into src/assets/behavior.bin. Run like Extract (vanilla server jar + libraries on the classpath).
  *
  * Format (little-endian):
  *   u32 state_count

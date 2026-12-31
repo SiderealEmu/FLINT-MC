@@ -444,7 +444,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 
 - [x] Java and Bedrock players fight by the same rules: one rule set for attack cooldown,
   weapon damage, critical hits, sweeping, knockback and reach, Java's by default or
-  Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](docs/combat.md)). Bedrock players
+  Bedrock's (`[combat]` in `flint.toml`, [docs/combat.md](combat.md)). Bedrock players
   get a cooldown meter, since their game has none.
 - [x] Under Java's rules Bedrock players get Java's look with a resource pack Flint makes and
   sends (`[looks]` in `flint.toml`): the sword that fills up under the crosshair, sweeps, damage
@@ -485,10 +485,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   mob dies
 - [x] Skins across editions: Java skins and capes shown to Bedrock players, and Bedrock skins
   to Java players (Java only accepts skins signed by Mojang, so they are signed once through
-  MineSkin; see [docs/skins.md](docs/skins.md))
+  MineSkin; see [docs/skins.md](skins.md))
 - [x] Cross-save: players link their Java and Bedrock accounts with `/link` and have one save on
   both; `cross_save` in flint.toml or `/crosssave on|off` turns it off (see
-  [docs/cross-save.md](docs/cross-save.md)). Tested with scripted clients in offline mode; linking
+  [docs/cross-save.md](cross-save.md)). Tested with scripted clients in offline mode; linking
   two real accounts still needs trying.
 
 ## Commands and data packs
@@ -671,7 +671,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 ## Plugins
 
 WebAssembly plugins that work for Java and Bedrock players with nothing installed on their
-side ([guide](plugin-sdk/README.md), in chapters).
+side ([guide](../plugin-sdk/README.md), in chapters).
 
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
 - [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
@@ -1095,69 +1095,69 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Recipes that ask for a tag take plugins' items in it (a plugin's planks make sticks and
   chests). Tested with scripted clients of both editions.
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
-  `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
+  `async`/`await`, an example and a guide ([page](../plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
 - [x] Scripts: a plugin can be one `.js` or `.ts` file in the `plugins` folder, which runs as it is, with nothing to install or
-  build ([page](plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
-- [x] Biomes that a plugin or a data pack puts on a part of the game's land ([guide](plugin-sdk/guide/land.md#a-biome-among-the-games-own))
+  build ([page](../plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
+- [x] Biomes that a plugin or a data pack puts on a part of the game's land ([guide](../plugin-sdk/guide/land.md#a-biome-among-the-games-own))
 - [x] Mobs of plugins that trade, with Java's own files for trades, in which plugins' items stand by their ids
-  ([guide](plugin-sdk/guide/mobs.md#mobs-that-trade))
+  ([guide](../plugin-sdk/guide/mobs.md#mobs-that-trade))
 - [x] The game's own mobs with other health, speed, strength, size and sounds, for players of both editions (API 0.141,
-  [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
-- [x] The game's own mobs turn up in other biomes, more often, more at once or not at all, by a plugin (API 0.143, [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
+  [guide](../plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
+- [x] The game's own mobs turn up in other biomes, more often, more at once or not at all, by a plugin (API 0.143, [guide](../plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
 - [x] Another picture for one of the game's own blocks, items or mobs: one PNG for players of both editions (API 0.142,
-  [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
+  [guide](../plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Chestplates of plugins that glide, and wings with a picture of their own (API 0.144,
-  [guide](plugin-sdk/guide/items.md#food-tools-armour-and-shields)). Looked at in Java's game, with a scripted client only on Bedrock
+  [guide](../plugin-sdk/guide/items.md#food-tools-armour-and-shields)). Looked at in Java's game, with a scripted client only on Bedrock
 - [x] What a plugin brewed is a bottle that more can be brewed into (API 0.146). Mojang's own server lets such bottles into the
   stand; seen with scripted clients only
 - [x] Plugins find beds, bells, workstations, hives, portals and lodestones near a place, and know which are taken (API 0.146,
-  [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
+  [guide](../plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] A plugin's own things by their short names in all that it asks the server for: `ruby` for `gems:ruby`
-  ([guide](plugin-sdk/guide/items.md#items-of-your-own))
+  ([guide](../plugin-sdk/guide/items.md#items-of-your-own))
 - [x] Tables of a plugin in JavaScript or Python that keep themselves, with nothing to load or save
-  ([guide](plugin-sdk/js/README.md#keeping-things))
+  ([guide](../plugin-sdk/js/README.md#keeping-things))
 - [x] The game's own tags of players and mobs (`player.addTag('red')`, `@a[tag=red]`; API 0.151,
-  [guide](plugin-sdk/guide/players.md#scores-and-teams))
+  [guide](../plugin-sdk/guide/players.md#scores-and-teams))
 - [x] What an item can have stands beside its name in JavaScript and Python: `{ id: 'leather_boots', color: '#ff0000' }`
-  ([guide](plugin-sdk/guide/items.md#what-else-an-item-has))
-- [x] Plugins read and write what stands on signs, in colours (`sign-lines`, `set-sign-lines`, API 0.154, [guide](plugin-sdk/guide/blocks.md#signs-of-the-game)),
+  ([guide](../plugin-sdk/guide/items.md#what-else-an-item-has))
+- [x] Plugins read and write what stands on signs, in colours (`sign-lines`, `set-sign-lines`, API 0.154, [guide](../plugin-sdk/guide/blocks.md#signs-of-the-game)),
   and their tests can write on one (`Alex writes "[Shop]" "16 bread"`)
 - [x] Plugins draw over the hearts and the hunger bar, know a player's saturation and what each food gives, and put lines under
-  any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](plugin-sdk/guide/screens.md#pictures-and-maps))
+  any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] Plugins draw a form's whole screen for Java themselves, with buttons anywhere and items over it (`button-form.drawn`, `item-board`,
-  API 0.156, [guide](plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
+  API 0.156, [guide](../plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
-  ([guide](plugin-sdk/js/README.md#keeping-things))
+  ([guide](../plugin-sdk/js/README.md#keeping-things))
 - [x] A player or mob is one thing in JavaScript and Python, however often the server tells of them, and says how they are now:
   `killer === player`, a `Map` by player, `player.kills++`; in Java, C# and Rust two of the same one are equal
-  ([guide](plugin-sdk/js/README.md#how-things-are-named-and-written))
+  ([guide](../plugin-sdk/js/README.md#how-things-are-named-and-written))
 - [x] An error that a plugin tells of again and again is written three times and then counted
 - [x] Leaderboards of everybody who was ever on the server, online or not, with one call (`top-statistic`, API 0.150,
-  [guide](plugin-sdk/guide/players.md#records-borders-and-finding-places))
+  [guide](../plugin-sdk/guide/players.md#records-borders-and-finding-places))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
-  ([guide](plugin-sdk/guide/packs.md#resource-packs-for-java))
+  ([guide](../plugin-sdk/guide/packs.md#resource-packs-for-java))
   - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players
-    are told of as items ([guide](plugin-sdk/guide/packs.md#items-with-a-look-of-their-own))
+    are told of as items ([guide](../plugin-sdk/guide/packs.md#items-with-a-look-of-their-own))
   - [x] Things that data packs make of the game's own items alone: one that looks like another, that is eaten, worn or used like a wand,
     or that lets its wearer glide. Checked with scripted clients only
-  - [x] A data pack in the same file, or alone ([guide](plugin-sdk/guide/packs.md#data-packs-and-packs-that-are-both)), and the pack's
+  - [x] A data pack in the same file, or alone ([guide](../plugin-sdk/guide/packs.md#data-packs-and-packs-that-are-both)), and the pack's
     own words in every player's language
   - [x] Bottles in the colour of what is in them, for potions the game does not have
   - [x] Paintings, songs and kinds of cats, wolves, frogs, pigs, cows and chickens that a data pack brings
   - [x] A data pack among the plugins that is too old or broken is left out alone, the others count, and
     `flint --check-plugins` tells of it before an update, also for the packs of the world
-  - [x] Signs and pictures in texts from fonts of the pack's own ([guide](plugin-sdk/guide/packs.md#signs-in-texts)), as large as on
+  - [x] Signs and pictures in texts from fonts of the pack's own ([guide](../plugin-sdk/guide/packs.md#signs-in-texts)), as large as on
     Java, and plugins' icons too. Checked with scripted clients; no real Bedrock game has been looked at yet
   - [x] Dialogs of data packs (texts, buttons and fields) as Bedrock forms, those of Java's pause screen in `/menu`
-    ([guide](plugin-sdk/guide/packs.md#dialogs-of-data-packs)). Checked with scripted clients only
+    ([guide](../plugin-sdk/guide/packs.md#dialogs-of-data-packs)). Checked with scripted clients only
   - [x] Words to click on in the chat as buttons for Bedrock players
-    ([guide](plugin-sdk/guide/packs.md#menus-in-the-chat)). Checked with scripted clients only
+    ([guide](../plugin-sdk/guide/packs.md#menus-in-the-chat)). Checked with scripted clients only
   - [x] Java's screens of advancements and statistics as forms for Bedrock players, and the pop-ups
-    ([guide](plugin-sdk/guide/packs.md#advancements-of-data-packs)). Checked with scripted clients only
+    ([guide](../plugin-sdk/guide/packs.md#advancements-of-data-packs)). Checked with scripted clients only
   - [x] Blocks with a look of their own (`blockstates/note_block.json` and the like), and other shapes for the game's own
-    ([guide](plugin-sdk/guide/packs.md#blocks-with-a-look-of-their-own)). Checked with scripted clients; no real Bedrock game has
+    ([guide](../plugin-sdk/guide/packs.md#blocks-with-a-look-of-their-own)). Checked with scripted clients; no real Bedrock game has
     been looked at yet
 - [x] Potions with effects of their own and changed attributes are written on the item for Bedrock players, as Java's tooltip has them
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
@@ -1190,17 +1190,17 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.
 - [x] Things done later and answers waited for (`tasks::after`, `tasks::ask(..).await`), and commands with a function of their own,
-  in Rust as in the other languages ([guide](plugin-sdk/guide/events.md#later-and-waiting-for-an-answer)).
+  in Rust as in the other languages ([guide](../plugin-sdk/guide/events.md#later-and-waiting-for-an-answer)).
 - [x] Chest menus whose clicks a plugin waits for (`tasks::open`, `openMenu`, `open_menu`, `flint.OpenMenu`, `Menus.Open`), in all six
   languages.
 - [x] Plugins in Python: an SDK with a build tool, commands made of functions, types for editors, `async`/`await`,
-  an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
+  an example and a guide ([page](../plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
 - [x] Plugins in Java and Kotlin: an SDK for Gradle with the whole API as classes, `flint --new-plugin <folder> java`,
-  examples and a guide ([page](plugin-sdk/java/README.md)). Small files, compiled like Rust's.
+  examples and a guide ([page](../plugin-sdk/java/README.md)). Small files, compiled like Rust's.
 - [x] Plugins in Go: an SDK for the ordinary Go compiler with the whole API, tasks that wait while the game goes on, commands with
-  parts, settings, `flint --new-plugin <folder> go`, an example and a guide ([page](plugin-sdk/go/README.md)).
+  parts, settings, `flint --new-plugin <folder> go`, an example and a guide ([page](../plugin-sdk/go/README.md)).
 - [x] Plugins in C#: an SDK for the ordinary .NET SDK with the whole API, `async`/`await`, commands with parts, settings,
-  `flint --new-plugin <folder> csharp`, an example and a guide ([page](plugin-sdk/csharp/README.md)). .NET's runtime is in each.
+  `flint --new-plugin <folder> csharp`, an example and a guide ([page](../plugin-sdk/csharp/README.md)). .NET's runtime is in each.
 - [x] Dimensions with game rules, a difficulty, a time and a weather of their own (an arena where nobody loses what they carry, a
   lobby at noon); any colour in texts, and texts that go from one to another; harm of any kind the game or a data pack knows, and
   explosions with somebody to blame.
@@ -1210,7 +1210,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
 ## Performance
 
 What has been built since the list began, and the ideas that are left (see
-[technical details](docs/technical.md#why-it-is-cheap) for how Flint works today):
+[technical details](technical.md#why-it-is-cheap) for how Flint works today):
 
 - [x] Encode each mob's movement once for all players watching it, as chunks already are
   (both editions; for Bedrock a farm or crowd is also compressed once)
@@ -1236,19 +1236,19 @@ What has been built since the list began, and the ideas that are left (see
   the values real phones and consoles report still need checking on real devices.
 - [x] Fitting the machine: the first start measures the processor and memory, and chooses the view
   distance and the numbers of threads that flint.toml leaves open
-  ([how it works](docs/technical.md#fitting-the-machine))
+  ([how it works](technical.md#fitting-the-machine))
 - [ ] Resource pack variants per device (a lighter pack for weak devices). For Bedrock
   players only: Java clients say nothing about their device.
 
 ## After vanilla parity
 
 - [x] Benchmark every week against vanilla, Fabric with mods for speed, Paper, Purpur, Canvas, Pumpkin
-  and Minestom ([results](docs/benchmarks.md)),
-  also with big machines, blasts, floods and crowds of mobs ([results](docs/stress.md))
+  and Minestom ([results](benchmarks.md)),
+  also with big machines, blasts, floods and crowds of mobs ([results](stress.md))
 - [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
   supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
-  players stay connected ([how it works](docs/live-updates.md)), also when plugins bring other
+  players stay connected ([how it works](live-updates.md)), also when plugins bring other
   enchantments, biomes, items or blocks
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
@@ -1258,20 +1258,20 @@ What has been built since the list began, and the ideas that are left (see
 - [x] Multi-core ticking, fifth part: parts of one world where players are far apart run side by side
 - [ ] Multi-core ticking for a crowd in one place: speculative second thoughts were tested and left
   out as too little gain for the complexity, and eight-wide neighbour checks (`src/game/mob/boxes.rs`)
-  were built instead ([what was tried](docs/multicore-ticking.md#a-crowd-in-one-place))
+  were built instead ([what was tried](multicore-ticking.md#a-crowd-in-one-place))
 - [x] Built-in anti-cheat: movement, fights and digging held to the game's own physics, on both
-  editions ([how it works](docs/anti-cheat.md))
+  editions ([how it works](anti-cheat.md))
 - [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players
   tested it, so for Bedrock players it writes to the log and undoes nothing); then `bedrock =
   "correct"` by default
 - [x] Replays and spectating: record the game, watch it again on Java and Bedrock, or look through
-  a player's eyes live ([how to use it](docs/replays.md))
+  a player's eyes live ([how to use it](replays.md))
 - [x] Instant backups while people play, and going back to one with everybody still connected
-  ([how it works](docs/backups.md))
+  ([how it works](backups.md))
 - [x] A history of who changed what, and taking back one player's or one area's changes
-  ([how it works](docs/rollbacks.md))
+  ([how it works](rollbacks.md))
 - [x] Players on older Java versions can join, with nothing to install: 1.20 to 26.4
-  ([how it looks to them](docs/older-java.md))
-- [ ] The [future additions](README.md#future-additions) in the README, in that order:
+  ([how it looks to them](older-java.md))
+- [ ] The [future additions](../README.md#future-additions) in the README, in that order:
   elastic scaling and automatic TPS-target scaling
   (Flint adjusts its own settings to hold a chosen tick rate; after the raw speed work)

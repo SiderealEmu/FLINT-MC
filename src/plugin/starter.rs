@@ -471,7 +471,7 @@ mod tests {
         }
 
         let mut pages = guide.clone();
-        pages.extend(["README.md", "TODO.md", "companion/README.md"].map(String::from));
+        pages.extend(["README.md", "companion/README.md"].map(String::from));
         pages.extend(["csharp", "go", "java", "js", "python"].map(|l| format!("plugin-sdk/{l}/README.md")));
         let docs = std::fs::read_dir(root.join("docs")).unwrap().map(|f| format!("docs/{}", f.unwrap().file_name().to_string_lossy()));
         pages.extend(docs.filter(|f| f.ends_with(".md")));

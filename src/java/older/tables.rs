@@ -1,4 +1,4 @@
-//! What each older version numbers and names differently (`assets/older.z`, made by
+//! What each older version numbers and names differently (`src/assets/older.z`, made by
 //! tools/older/gen.py). A version's tables are read when the first player on it joins.
 
 use crate::net::buf::Reader;
@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::sync::OnceLock;
 
-static ASSET: &[u8] = include_bytes!("../../../assets/older.z");
+static ASSET: &[u8] = include_bytes!("../../assets/older.z");
 
 /// No such entry.
 pub const NONE: u16 = 0xffff;

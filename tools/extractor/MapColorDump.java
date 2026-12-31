@@ -11,7 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.MapColor;
 
 /**
- * Dumps map colours into assets/map_colors.bin, for maps (vanilla MapItem.update):
+ * Dumps map colours into src/assets/map_colors.bin, for maps (vanilla MapItem.update):
  *   u32 state_count, then per state: u8 map colour id, u8 the colour a map shows when the
  *   state holds a fluid (vanilla getCorrectStateForFluidBlock: the fluid's own block unless
  *   the top face is sturdy); then 64 x u32 base RGB colours (MapColor.col, 0 for unused ids).

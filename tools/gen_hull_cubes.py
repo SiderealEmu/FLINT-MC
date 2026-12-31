@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Writes assets/hull_cubes.txt: which of the game's blocks are plain cubes with one picture on the sides and
+# Writes src/assets/hull_cubes.txt: which of the game's blocks are plain cubes with one picture on the sides and
 # one on the ends, so that several of them side by side can be drawn as one (src/bedrock/hull.rs).
 #
 #   <block> <picture of Java's of its sides> [<that of its ends, if it is another>]
@@ -41,5 +41,5 @@ for file in sorted(n for n in have if n.startswith(STATES) and n.endswith('.json
     if found and not any(f'assets/minecraft/textures/block/{p}.png.mcmeta' in have for p in found):
         side, end = found
         out.append(' '.join([file.removeprefix(STATES).removesuffix('.json'), side] + ([end] if end != side else [])))
-open(f'{ROOT}/assets/hull_cubes.txt', 'w').write('\n'.join(out) + '\n')
+open(f'{ROOT}/src/assets/hull_cubes.txt', 'w').write('\n'.join(out) + '\n')
 print(len(out), 'blocks')

@@ -133,11 +133,11 @@ const CLOCK_MARKERS: &[(i64, &str, i32)] = &[
 /// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
 /// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
 /// collision in the game. Built by tools/gen_voxel_shapes.py.
-static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../../assets/bedrock_voxel_shapes.bin");
+static VOXEL_SHAPES_RAW: &[u8] = include_bytes!("../assets/bedrock_voxel_shapes.bin");
 /// StartGame's block definitions: vanilla's data-driven blocks (calcite and snow bricks,
 /// wool and concrete slabs and stairs, ...), which the game only knows from the server.
 /// Recorded from Bedrock Dedicated Server 1.26.71.1 with `tools/nethernet_bot blocks`.
-static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../../assets/bedrock_block_definitions.bin");
+static BLOCK_DEFINITIONS: &[u8] = include_bytes!("../assets/bedrock_block_definitions.bin");
 
 fn creative_batch(d: &mut Deflater) -> Vec<u8> {
     let mut b = Vec::new();

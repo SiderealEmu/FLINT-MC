@@ -59,8 +59,9 @@ else
   done
   install -m 755 "$work/builds/flint-windows-x86_64/flint.exe" "$work/files/flint-windows-x86_64.exe"
   git worktree add -q --detach "$work/source" "$commit"
-  (cd "$work/source" && cp LICENSE LICENSING.md "$work/files/" \
-    && { cat THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$work/files/THIRD_PARTY_NOTICES.md")
+  # (Until December 31, 2026 the two pages were beside LICENSE, not in docs/.)
+  (cd "$work/source" && { [ ! -f docs/LICENSING.md ] || cd docs; } && cp "$work/source/LICENSE" LICENSING.md "$work/files/" \
+    && { cat THIRD_PARTY_NOTICES.md; echo; "$work/source/.github/scripts/library_licenses.py"; } > "$work/files/THIRD_PARTY_NOTICES.md")
   git worktree remove --force "$work/source"
   sums > "$work/held"
   later="$(git log --no-merges --format='  %h %s' "$commit..HEAD" -- "$notes" docs/getting-started.md)"

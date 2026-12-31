@@ -16,9 +16,9 @@ for system in linux-x86_64 linux-arm64 macos-arm64; do
   install -m 755 "$1/flint-$system/flint" "$files/flint-$system"
 done
 install -m 755 "$1/flint-windows-x86_64/flint.exe" "$files/flint-windows-x86_64.exe"
-cp LICENSE LICENSING.md "$files/"
+cp LICENSE docs/LICENSING.md "$files/"
 # With the licenses of the libraries inside the servers, which their authors ask to pass on.
-{ cat THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$files/THIRD_PARTY_NOTICES.md"
+{ cat docs/THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$files/THIRD_PARTY_NOTICES.md"
 
 # How the second commit stands to the first: ahead, behind, identical or diverged; none when
 # GitHub does not know one of them or they have nothing in common. Any other error ends the job.

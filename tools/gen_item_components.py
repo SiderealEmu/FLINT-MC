@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write assets/item_components.z: the components every item has from the start.
+"""Write src/assets/item_components.z: the components every item has from the start.
 
     gen_item_components.py [REPORTS_DIR]
 
@@ -38,7 +38,7 @@ for name in sorted(values):
     most = max(of, key=lambda v: len(of[v]))
     for v in sorted(of):
         lines.append("\t".join((name, v, "*" if everyone and v == most else ",".join(of[v]))))
-out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../assets/item_components.z")
+out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../src/assets/item_components.z")
 data = zlib.compress("\n".join(lines).encode(), 9)
 with open(out, "wb") as f:
     f.write(data)

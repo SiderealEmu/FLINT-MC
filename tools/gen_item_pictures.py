@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Writes assets/item_pictures.txt: which of the game's own pictures shows an item on a button of a
+# Writes src/assets/item_pictures.txt: which of the game's own pictures shows an item on a button of a
 # plugin's form (src/plugin/pictured.rs). Only names of pictures are written down, none is copied.
 #
 #   <item> <sprite of Java's> <path of Bedrock's, without textures/> [<colour of Java's>]
@@ -170,7 +170,7 @@ class Reader:
         else: raise ValueError(t)
 
 
-r, IDS = Reader(open(f'{ROOT}/assets/bedrock_item_registry.bin', 'rb').read()), {}
+r, IDS = Reader(open(f'{ROOT}/src/assets/bedrock_item_registry.bin', 'rb').read()), {}
 for _ in range(r.uv()):
     name, number = r.st(), struct.unpack('<h', r.b[r.i:r.i + 2])[0]
     r.i += 3
@@ -295,5 +295,5 @@ for line in open(f'{ROOT}/src/data/items_gen.rs'):
 print(found, 'items,', len(out), 'of them listed')
 print(len(no_java), 'without a picture on Java:', *no_java)
 print(len(no_bedrock), 'without a picture on Bedrock:', *no_bedrock)
-open(f'{ROOT}/assets/item_pictures.txt', 'w').write('\n'.join(out) + '\n')
+open(f'{ROOT}/src/assets/item_pictures.txt', 'w').write('\n'.join(out) + '\n')
 sys.exit(bool(no_java or no_bedrock))

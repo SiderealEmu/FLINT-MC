@@ -66,7 +66,7 @@ const AGAIN: Duration = Duration::from_secs(3);
 pub fn pack() -> &'static BedrockPack {
     static PACK: LazyLock<BedrockPack> = LazyLock::new(|| {
         // (Without its comments, which stand on lines of their own.)
-        let hud = include_str!("../../../assets/pictures_on_bedrock/hud_screen.json");
+        let hud = include_str!("../../assets/pictures_on_bedrock/hud_screen.json");
         let hud: String = hud.lines().filter(|l| !l.trim_start().starts_with("//")).map(|l| format!("{l}\n")).collect();
         let mut files = vec![("ui/hud_screen.json".to_string(), hud.into_bytes())];
         for page in 0..PAGES {

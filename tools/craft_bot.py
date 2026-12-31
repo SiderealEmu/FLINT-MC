@@ -32,7 +32,7 @@ def pos_long(x, y, z):
 
 def displays():
     # Recipe-book display ids in order, from Flint's own recipe dump.
-    f = io.BytesIO(gzip.decompress(open(os.path.join(os.path.dirname(__file__), '../assets/recipes.nbt.gz'), 'rb').read()))
+    f = io.BytesIO(gzip.decompress(open(os.path.join(os.path.dirname(__file__), '../src/assets/recipes.nbt.gz'), 'rb').read()))
     def r(fmt): return struct.unpack('>' + fmt, f.read(struct.calcsize('>' + fmt)))[0]
     def s(): return f.read(r('H')).decode()
     def p(t):

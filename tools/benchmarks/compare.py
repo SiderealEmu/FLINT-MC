@@ -37,7 +37,7 @@ import datetime, glob, gzip, hashlib, json, os, platform, re, resource, shutil, 
 import urllib.error, urllib.request, xml.etree.ElementTree, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.dirname(HERE)
+REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 import run_bench
 
@@ -213,7 +213,7 @@ def fabric(bin_dir, mc, vanilla):
         f'-Dfabric.gameJarPath={vanilla}', f'-Dfabric.addMods=@{d}/mods.txt', '-cp', ':'.join(jars), needs['mainClass']['server'], '--nogui']
 
 def minestom(bin_dir, mc, java):
-    """The newest Minestom with the little server in bench/minestom: (what it is, what Java is to run)."""
+    """The newest Minestom with the little server in tools/benchmarks/minestom: (what it is, what Java is to run)."""
     d = empty_folder(bin_dir, 'minestom')
     versions = re.findall(r'<version>([^<]+)', fetch(MAVEN + 'net/minestom/minestom/maven-metadata.xml').decode())
     version = next((v for v in reversed(versions) if v.endswith('-' + mc)), None)
@@ -226,7 +226,7 @@ def minestom(bin_dir, mc, java):
     download(f'{MAVEN}org/eclipse/jdt/ecj/{ecj}/ecj-{ecj}.jar', compiler)
     done = subprocess.run([java, '-jar', compiler, '-25', '-nowarn', '-proc:none', '-cp', ':'.join(jars), '-d', d, os.path.join(HERE, 'minestom', 'Flat.java')], capture_output=True, text=True)
     if done.returncode:
-        sys.exit('bench/minestom does not compile any more:\n' + done.stdout + done.stderr)
+        sys.exit('tools/benchmarks/minestom does not compile any more:\n' + done.stdout + done.stderr)
     return version, [f'-Dminestom.chunk-view-distance={VIEW}', f'-Dminestom.entity-view-distance={VIEW}', '-cp', ':'.join([d, *jars]), 'Flat', str(PORT)]
 
 def fetch_server(work, s, mc, flint, vanilla, java, java_version):
@@ -855,7 +855,7 @@ def page(docs, where, others):
 [Minestom](https://minestom.net) is not a server to play vanilla on but a library to build one of your
 own with, and it is known for being light. It brings no mobs, no crafting, no redstone, no terrain, no
 furnaces or chests that work and no saved worlds: whoever uses it writes what their game needs. So it
-stands apart here, with a [server of 80 lines](../bench/minestom/Flat.java) that has vanilla's
+stands apart here, with a [server of 80 lines](../tools/benchmarks/minestom/Flat.java) that has vanilla's
 superflat world and nothing else, and only with players who walk about on it. Flint runs its whole
 game meanwhile, mobs included.
 
@@ -872,7 +872,7 @@ game meanwhile, mobs included.
 
 Flint next to Mojang's own server (vanilla) and the fastest other servers for the same version of
 Minecraft, {seen_from}. This page is written by
-[`bench/compare.py`](../bench/compare.py); the numbers behind it are in [`{folder}/`]({folder}). Big
+[`tools/benchmarks/compare.py`](../tools/benchmarks/compare.py); the numbers behind it are in [`{folder}/`]({folder}). Big
 redstone machines, blasts, floods and crowds of mobs have a page of their own:
 [stress scenes]({stress}).{elsewhere}
 
@@ -921,13 +921,13 @@ What a table does not show, it says nothing about. Missing for Minecraft {d['min
 - **A small machine.** A server that uses about as much CPU as the bots leave of the machine is
   out of breath. Its ticks take long because of that, and would take less on a bigger machine.
 - **Not exactly the same game.** No feature of vanilla is known to be missing from Flint, but small
-  differences remain ([what is left](../TODO.md)). Pumpkin lists parts of vanilla as still
+  differences remain ([what is left](TODO.md)). Pumpkin lists parts of vanilla as still
   [in progress](https://github.com/Pumpkin-MC/Pumpkin#features). Paper and what is made from it
   change some of vanilla's rules to save time. The bots on this
   page only move: they do not fight, build or run farms. The [stress scenes]({stress}) show how
   the servers do with big machines, building and crowds of mobs.
 
-To run it yourself: `bench/compare.py setup`, `run` and `report` (its first lines say what it needs).
+To run it yourself: `tools/benchmarks/compare.py setup`, `run` and `report` (its first lines say what it needs).
 '''
 
 def page_name(where, page='benchmarks'):

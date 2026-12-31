@@ -7,7 +7,7 @@
 //! 26.4.1 client: a board of 60 places costs it some 40 MB, and about a second when it joins.
 //!
 //! The client has no way to say "as that item looks", so the names of the game's own models are in
-//! `assets/item_models.txt`. How a model is turned and how large it is in an inventory comes after
+//! `src/assets/item_models.txt`. How a model is turned and how large it is in an inventory comes after
 //! what moves it here, so items whose models say the same of that are moved together.
 
 use super::content::{self, JavaFiles, name_problem, split};
@@ -152,7 +152,7 @@ impl Lies {
 /// How the game's own items lie, but for those that lie flat.
 fn lying() -> HashMap<&'static str, Lies> {
     let mut out = HashMap::new();
-    for line in include_str!("../../assets/item_looks.txt").lines() {
+    for line in include_str!("../assets/item_looks.txt").lines() {
         let Some((ways, items)) = line.split_once(" | ") else {
             continue;
         };
@@ -187,7 +187,7 @@ fn cases<'a>(own: impl Iterator<Item = (&'a str, bool)>) -> Vec<(Lies, String)> 
     };
     let lying = lying();
     let model = |path: &str| format!("{{\"type\":\"model\",\"model\":\"{path}\"}}");
-    for line in include_str!("../../assets/item_models.txt").lines() {
+    for line in include_str!("../assets/item_models.txt").lines() {
         let Some((look, items)) = line.split_once(" | ") else {
             continue;
         };

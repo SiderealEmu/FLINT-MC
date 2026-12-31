@@ -25,7 +25,7 @@ import net.minecraft.world.entity.ai.attributes.RangedAttribute;
  *    "vehicle":[[x,y,z]],"fire_immune":..,
  *    "tracking":..,"interval":..,"deltas":..,"summon":..,"save":..,"peaceful":..,"far":..,"loot":..,
  *    "placement":..,"heightmap":..,"attributes":{name:base},"data":[[class,field,id,serializer]..]}
- * A second argument writes assets/mob_blocks.bin: per block state (Java state id order) one byte
+ * A second argument writes src/assets/mob_blocks.bin: per block state (Java state id order) one byte
  * with the static PathType (WalkNodeEvaluator.getPathTypeFromState) and one byte of flags:
  *   1 pathfindable LAND, 2 pathfindable WATER, 4 pathfindable AIR, then isValidSpawn for
  *   8 a zombie (ordinary mobs), 16 a magma cube (fire immune), 32 an ocelot, 64 a polar bear,

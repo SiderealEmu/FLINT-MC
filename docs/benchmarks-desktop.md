@@ -2,7 +2,7 @@
 
 Flint next to Mojang's own server (vanilla) and the fastest other servers for the same version of
 Minecraft, on a desktop computer. This page is written by
-[`bench/compare.py`](../bench/compare.py); the numbers behind it are in [`benchmarks/desktop/`](benchmarks/desktop). Big
+[`tools/benchmarks/compare.py`](../tools/benchmarks/compare.py); the numbers behind it are in [`benchmarks/desktop/`](benchmarks/desktop). Big
 redstone machines, blasts, floods and crowds of mobs have a page of their own:
 [stress scenes](stress-desktop.md).
 The same on a virtual machine in the cloud: [benchmarks.md](benchmarks.md).
@@ -94,7 +94,7 @@ so they moved into nothing. That saves a server most of the work, so it cannot b
 [Minestom](https://minestom.net) is not a server to play vanilla on but a library to build one of your
 own with, and it is known for being light. It brings no mobs, no crafting, no redstone, no terrain, no
 furnaces or chests that work and no saved worlds: whoever uses it writes what their game needs. So it
-stands apart here, with a [server of 80 lines](../bench/minestom/Flat.java) that has vanilla's
+stands apart here, with a [server of 80 lines](../tools/benchmarks/minestom/Flat.java) that has vanilla's
 superflat world and nothing else, and only with players who walk about on it. Flint runs its whole
 game meanwhile, mobs included.
 
@@ -155,10 +155,10 @@ What a table does not show, it says nothing about. Missing for Minecraft 26.4.1:
 - **A small machine.** A server that uses about as much CPU as the bots leave of the machine is
   out of breath. Its ticks take long because of that, and would take less on a bigger machine.
 - **Not exactly the same game.** No feature of vanilla is known to be missing from Flint, but small
-  differences remain ([what is left](../TODO.md)). Pumpkin lists parts of vanilla as still
+  differences remain ([what is left](TODO.md)). Pumpkin lists parts of vanilla as still
   [in progress](https://github.com/Pumpkin-MC/Pumpkin#features). Paper and what is made from it
   change some of vanilla's rules to save time. The bots on this
   page only move: they do not fight, build or run farms. The [stress scenes](stress-desktop.md) show how
   the servers do with big machines, building and crowds of mobs.
 
-To run it yourself: `bench/compare.py setup`, `run` and `report` (its first lines say what it needs).
+To run it yourself: `tools/benchmarks/compare.py setup`, `run` and `report` (its first lines say what it needs).

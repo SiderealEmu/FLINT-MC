@@ -179,7 +179,7 @@ class Side:
 
 def book():
     """The recipes of the book by the screen they are for. (A recipe for another one vanilla fails at.)"""
-    all_, _ = nbt(gzip.open(f'{HERE}/../../assets/recipes.nbt.gz').read()[3:], 0, 10)
+    all_, _ = nbt(gzip.open(f'{HERE}/../../src/assets/recipes.nbt.gz').read()[3:], 0, 10)
     kinds, out = {r['id']: r['recipe']['type'].removeprefix('minecraft:') for r in all_['recipes']}, collections.defaultdict(list)
     for i, d in enumerate(all_['displays']):
         kind = kinds[d['recipe']]

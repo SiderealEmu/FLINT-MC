@@ -4,9 +4,9 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-static BLOCKS_BIN: &[u8] = include_bytes!("../../assets/blocks.bin");
-static BLOCKINFO_BIN: &[u8] = include_bytes!("../../assets/blockinfo.bin");
-static BIOMES_BIN: &[u8] = include_bytes!("../../assets/biomes.bin");
+static BLOCKS_BIN: &[u8] = include_bytes!("../assets/blocks.bin");
+static BLOCKINFO_BIN: &[u8] = include_bytes!("../assets/blockinfo.bin");
+static BIOMES_BIN: &[u8] = include_bytes!("../assets/biomes.bin");
 
 pub struct Property {
     pub name: &'static str,

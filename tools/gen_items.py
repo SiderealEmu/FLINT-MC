@@ -3,8 +3,8 @@
 #
 # Outputs:
 #   src/data/items_gen.rs   static item table (stack size, durability, food, tools, armor, Bedrock ids)
-#   assets/tags.bin         block and item tags, fully resolved
-#   assets/block_extra.bin  per-block friction, speed/jump factors, blast resistance, class
+#   src/assets/tags.bin         block and item tags, fully resolved
+#   src/assets/block_extra.bin  per-block friction, speed/jump factors, blast resistance, class
 #
 # Inputs (environment variables, see README "Regenerating data"):
 #   VANILLA_REPORTS  java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports
@@ -16,7 +16,7 @@
 import json, os, struct, glob, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, 'assets')
+OUT = os.path.join(ROOT, 'src', 'assets')
 VAN = os.environ.get('VANILLA_REPORTS', '/tmp/gen/out/reports')
 DATA = os.environ.get('VANILLA_DATA', '/tmp/vjar/data/data/minecraft')
 FACTS = os.environ.get('EXTRACT_FACTS', '/tmp/ext/facts.jsonl')

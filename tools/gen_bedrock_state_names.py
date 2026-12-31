@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write assets/bedrock_states.z: the names and properties of the Bedrock blocks that Java's
+"""Write src/assets/bedrock_states.z: the names and properties of the Bedrock blocks that Java's
 blocks turn into, for packets that spell a block out (a block pushed by a piston).
 
 usage: gen_bedrock_state_names.py path/to/minecraft-data/data
@@ -10,7 +10,7 @@ import json, math, os, struct, sys, zlib
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 states = json.load(open(f'{sys.argv[1]}/bedrock/1.26.70/blockStates.json'))
-raw = open(f'{ROOT}/assets/java_to_bedrock_blocks.bin', 'rb').read()
+raw = open(f'{ROOT}/src/assets/java_to_bedrock_blocks.bin', 'rb').read()
 wanted = set(struct.unpack(f'<{len(raw) // 4}I', raw))
 
 
@@ -48,5 +48,5 @@ for name in sorted(used):
     assert math.prod(len(v) for _, v in props.values()) == len(blocks[name]), name
     lines.append('|'.join([name] + [f'{k}:{t[0]}:{",".join(map(str, v))}' for k, (t, v) in sorted(props.items())]))
 out = zlib.compress('\n'.join(lines).encode(), 9)
-open(f'{ROOT}/assets/bedrock_states.z', 'wb').write(out)
+open(f'{ROOT}/src/assets/bedrock_states.z', 'wb').write(out)
 print(f'{len(lines)} blocks, {len(out)} bytes, {len(wanted - found)} ids without a name')

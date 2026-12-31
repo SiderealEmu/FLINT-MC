@@ -1,7 +1,7 @@
 # Stress scenes: a desktop computer
 
 Big machines, blasts, floods and crowds on Flint and other servers. This page is written
-by [`bench/stress.py`](../bench/stress.py); the numbers behind it, with memory and data sent, are in
+by [`tools/benchmarks/stress.py`](../tools/benchmarks/stress.py); the numbers behind it, with memory and data sent, are in
 [`stress/desktop/`](stress/desktop). How the servers do with many players is on the [benchmark page](benchmarks-desktop.md).
 The same on a virtual machine in the cloud: [stress.md](stress.md).
 
@@ -123,4 +123,4 @@ in them, so small differences there are normal.
 - **Same machine:** 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory, Bazzite, kernel 7.3.9, CPU governor "powersave", a desktop computer.
   Players and server share it.
 
-To run it yourself: `bench/compare.py setup`, then `bench/stress.py check`, `run` and `report`.
+To run it yourself: `tools/benchmarks/compare.py setup`, then `tools/benchmarks/stress.py check`, `run` and `report`.

@@ -7,9 +7,9 @@ import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.block.Block;
 
 /**
- * Writes assets/block_sounds.bin: which block sound set (data/minecraft/block_sound_set/<name>.json)
+ * Writes src/assets/block_sounds.bin: which block sound set (data/minecraft/block_sound_set/<name>.json)
  * each block state uses. Run with the vanilla server jar and its libraries on the classpath (Java 25):
- *   java -cp <jar>:<libraries>:. SoundDump ../../assets/block_sounds.bin
+ *   java -cp <jar>:<libraries>:. SoundDump ../../src/assets/block_sounds.bin
  * Layout: u8 set count, then per set u8 name length, the name (without "minecraft:") and u8 flags
  * (1 = in the block_sound_set tag minecraft:sounds_wooden); then the per-state set index (Java
  * state id order; 255 for a state without one) as runs: u16 little-endian length, u8 index. The

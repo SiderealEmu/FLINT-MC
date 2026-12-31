@@ -17,7 +17,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * Dumps every block state's outline (BlockState.getShape: what the player aims at, and what
- * cushions rest on) into assets/block_outlines.bin (raw deflate of the table below). Flint's
+ * cushions rest on) into src/assets/block_outlines.bin (raw deflate of the table below). Flint's
  * blockinfo.bin holds collision shapes only, and the two differ for fences, walls, plants,
  * snow layers, soul sand, cactus and many more.
  *
@@ -32,7 +32,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  *
  * Build and run (server jar unpacked from the bundler, libraries on the class path):
  *   javac -cp "server.jar:libs/*" -d out OutlineDump.java
- *   java -cp "out:server.jar:libs/*" OutlineDump assets/block_outlines.bin
+ *   java -cp "out:server.jar:libs/*" OutlineDump src/assets/block_outlines.bin
  */
 public class OutlineDump {
     public static void main(String[] args) throws Exception {

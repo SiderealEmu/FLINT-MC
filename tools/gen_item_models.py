@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Writes assets/item_models.txt: with which of the game's models a Java client draws each item, for
+# Writes src/assets/item_models.txt: with which of the game's models a Java client draws each item, for
 # the places of screens that plugins draw (src/plugin/item_boards.rs). Only names of models and the
 # numbers beside them are written down, no model is copied.
 #
@@ -67,7 +67,7 @@ for path in sorted(jar.namelist()):
     word = next((w for n in range(len(words), 0, -1) if (w := '_'.join(words[:n])) in text), None)
     looks[text.replace(word, '$') if word else text].append(item if word in (None, item) else f'{item}:{word}')
 
-with open(f'{ROOT}/assets/item_models.txt', 'w') as f:
+with open(f'{ROOT}/src/assets/item_models.txt', 'w') as f:
     for look, items in sorted(looks.items(), key=lambda l: (len(l[0]) > 1, l[0])):
         f.write(f'{look} | {" ".join(items)}\n')
 print(sum(map(len, looks.values())), 'items,', len(looks), 'looks')

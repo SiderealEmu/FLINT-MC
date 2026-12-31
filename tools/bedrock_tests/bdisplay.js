@@ -203,7 +203,7 @@ c.once('spawn', async () => {
 
   // ---- Block displays. ----
   const [bx, bz] = [fx - 2, fz + 2]
-  // Stone's block id as Mojang's server gives it (assets/bedrock_item_blocks.txt).
+  // Stone's block id as Mojang's server gives it (src/assets/bedrock_item_blocks.txt).
   const STONE = 2150698529 | 0
   p = await summon('block_display', bx, bz, '{block_state:"minecraft:stone",Tags:["b"]}')
   const bd = id(p)

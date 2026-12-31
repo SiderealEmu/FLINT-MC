@@ -3,7 +3,7 @@
 //! Java as a part of the button's words (a sprite of an atlas, a character, a head), Bedrock as the
 //! path of a picture in a resource pack.
 //!
-//! Which of the game's own pictures stands for an item is in `assets/item_pictures.txt`
+//! Which of the game's own pictures stands for an item is in `src/assets/item_pictures.txt`
 //! (`tools/gen_item_pictures.py`). None of them is in Flint: the players' games have them.
 
 use super::content;
@@ -38,7 +38,7 @@ fn listed(name: &str) -> Option<&'static Shown> {
             let mut words = line.split(' ');
             Some((words.next()?, Shown { sprite: words.next()?, path: words.next()?, colour: words.next() }))
         };
-        include_str!("../../assets/item_pictures.txt").lines().filter_map(line).collect()
+        include_str!("../assets/item_pictures.txt").lines().filter_map(line).collect()
     });
     list.get(name)
 }
@@ -192,7 +192,7 @@ mod tests {
         assert_eq!(item("minecraft:golden_apple").bedrock().unwrap(), "textures/items/apple_golden");
         assert_eq!(item("minecraft:chest").bedrock().unwrap(), "textures/blocks/chest_front");
         // (Every item that is listed is one, and is there once.)
-        let list: Vec<&str> = include_str!("../../assets/item_pictures.txt").lines().map(|l| l.split(' ').next().unwrap()).collect();
+        let list: Vec<&str> = include_str!("../assets/item_pictures.txt").lines().map(|l| l.split(' ').next().unwrap()).collect();
         assert!(list.iter().all(|name| items::item_id(name).is_some()), "run tools/gen_item_pictures.py again");
         assert_eq!(list.iter().collect::<std::collections::HashSet<_>>().len(), list.len());
     }
