@@ -1088,7 +1088,6 @@ pub fn cold_enough_now(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> bo
     temperature_in(climate_now(b), x, y, z, sea_level) < 0.15
 }
 
-#[allow(dead_code)]
 fn _unused(_: &Sampler) {}
 
 #[cfg(test)]

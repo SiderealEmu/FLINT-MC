@@ -44,7 +44,6 @@ const fn idx(name: &str) -> usize {
 }
 
 /// The triggers the game fires, by name.
-#[allow(dead_code)]
 pub(in crate::game::sim) mod kind {
     use super::idx;
     pub const ALLAY_DROP_ITEM_ON_BLOCK: usize = idx("allay_drop_item_on_block");

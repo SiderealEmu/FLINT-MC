@@ -4,7 +4,6 @@
 use crate::net::buf::Put;
 use uuid::Uuid;
 
-#[allow(dead_code)]
 pub mod cb {
     // status
     pub const STATUS_RESPONSE: i32 = 0;
@@ -161,7 +160,6 @@ pub mod cb {
     pub const OPEN_BOOK: i32 = 60;
 }
 
-#[allow(dead_code)]
 pub mod sb {
     // handshake
     pub const INTENTION: i32 = 0;

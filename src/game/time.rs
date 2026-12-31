@@ -24,7 +24,7 @@ use crate::world::dim::Dim;
 /// Vanilla's world clocks, which come first in `envattr::clocks`.
 pub const CLOCKS: [&str; 2] = ["minecraft:overworld", "minecraft:the_end"];
 pub const OVERWORLD: usize = 0;
-#[allow(dead_code)]
+#[cfg(test)]
 pub const THE_END: usize = 1;
 /// Ticks in a day (the day timeline's period).
 pub const DAY: i64 = 24000;
@@ -437,7 +437,6 @@ impl Time {
     }
 
     /// Level.isThundering (for a dimension with weather).
-    #[allow(dead_code)]
     pub fn is_thundering(&self) -> bool {
         self.thunder_level() as f64 > 0.9
     }
@@ -491,14 +490,12 @@ impl Time {
     }
 
     /// `/time pause` and `/time resume`.
-    #[allow(dead_code)]
     pub fn set_paused(&mut self, clock: usize, paused: bool, advance_time: bool) -> Clocks {
         self.clocks[clock].paused = paused;
         self.changed(clock, advance_time)
     }
 
     /// `/time rate <rate>` (a positive float).
-    #[allow(dead_code)]
     pub fn set_rate(&mut self, clock: usize, rate: f32, advance_time: bool) -> Clocks {
         self.clocks[clock].rate = rate;
         self.changed(clock, advance_time)
@@ -525,7 +522,6 @@ impl Time {
     }
 
     /// `/weather clear [duration]` (default: a random rain delay).
-    #[allow(dead_code)]
     pub fn weather_clear(&mut self, duration: Option<i32>) -> i32 {
         let d = duration.unwrap_or_else(|| sample(RAIN_DELAY));
         self.set_weather(d, 0, false, false);
@@ -533,7 +529,6 @@ impl Time {
     }
 
     /// `/weather rain [duration]`.
-    #[allow(dead_code)]
     pub fn weather_rain(&mut self, duration: Option<i32>) -> i32 {
         let d = duration.unwrap_or_else(|| sample(RAIN_DURATION));
         self.set_weather(0, d, true, false);
@@ -541,7 +536,6 @@ impl Time {
     }
 
     /// `/weather thunder [duration]`.
-    #[allow(dead_code)]
     pub fn weather_thunder(&mut self, duration: Option<i32>) -> i32 {
         let d = duration.unwrap_or_else(|| sample(THUNDER_DURATION));
         self.set_weather(0, d, true, true);
@@ -549,7 +543,6 @@ impl Time {
     }
 
     /// After everyone slept through a storm (ServerLevel.resetWeatherCycle).
-    #[allow(dead_code)]
     pub fn reset_weather_cycle(&mut self) {
         self.weather.rain_time = 0;
         self.weather.raining = false;

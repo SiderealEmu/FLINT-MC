@@ -1,5 +1,4 @@
 //! Java Edition NBT (big-endian), as used by region files, level.dat and the network.
-#![allow(dead_code)] // full NBT API; some helpers are used by later milestones
 
 use std::cell::Cell;
 use std::fmt;

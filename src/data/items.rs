@@ -4,7 +4,6 @@
 //! the default components the game logic needs. Tags are resolved at generation time and
 //! turned into bitsets on first use. Data-pack files (loot tables, recipes...) are stored
 //! deflated one by one and inflated only when something asks for them.
-#![allow(dead_code)] // some fields are used by later milestones (enchanting, furnaces...)
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::HashMap;
@@ -80,6 +79,7 @@ pub mod slot {
     pub const CHEST: u8 = 5;
     pub const HEAD: u8 = 6;
     pub const BODY: u8 = 7;
+    #[allow(dead_code)] // who wears one is told by the slots of mobs
     pub const SADDLE: u8 = 8;
 }
 

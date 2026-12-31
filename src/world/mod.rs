@@ -513,7 +513,6 @@ pub struct Land {
     store: Arc<Mutex<RegionStore>>,
     /// Held while a chunk is saved, from looking at it to its being written.
     saving: Mutex<()>,
-    #[allow(dead_code)]
     pub dir: PathBuf,
     spawn: Arc<SpawnCell>,
     /// Where each dimension ends (shared by all of them).
@@ -852,7 +851,6 @@ pub(crate) fn begin(dir: &Path, opts: &GenOptions, all_new: bool) -> io::Result<
 impl World {
     /// Open the world in `dir`, creating a new superflat world there if none exists.
     /// `java_threshold`: the Java compression threshold (-1 = compression off).
-    #[allow(dead_code)]
     pub fn open(dir: &Path, compression_level: u32, java_threshold: i32) -> io::Result<Arc<Self>> {
         Self::open_with(dir, compression_level, java_threshold, &GenOptions::flat())
     }
@@ -1960,7 +1958,6 @@ impl World {
     }
 
     /// Java chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
-    #[allow(dead_code)]
     pub fn java_chunk(&self, pos: ChunkPos) -> Arc<JavaChunk> {
         self.java_encode(self.live(pos), pos)
     }
@@ -2005,7 +2002,6 @@ impl World {
     }
 
     /// Bedrock chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
-    #[allow(dead_code)]
     pub fn bedrock_chunk(&self, pos: ChunkPos) -> Arc<BedrockChunk> {
         self.bedrock_encode(self.live(pos), pos)
     }

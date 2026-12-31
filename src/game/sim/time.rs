@@ -10,7 +10,6 @@ use crate::world::dim::Dim;
 use crate::world::ChunkPos;
 use std::sync::Arc;
 
-#[allow(dead_code)] // the /time and /weather calls are used by the commands
 impl Sim {
     /// The `advance_time` rule (clocks stand still when it is off), as it is for the server's clocks.
     fn advance_time(&self) -> bool {

@@ -475,7 +475,6 @@ impl Rules {
         self.clay_bands[(y + offset + 192).rem_euclid(192) as usize]
     }
 
-    #[allow(dead_code)]
     pub fn getter_count(&self) -> usize {
         self.getter_keys.len()
     }
@@ -1175,7 +1174,6 @@ impl Extensions {
     }
 }
 
-#[allow(dead_code)]
 fn _anchors(r: &Rules) -> super::df::Anchors {
     r.anchors
 }

@@ -128,7 +128,6 @@ pub struct Pos {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)] // edition is used by front ends that render the other edition differently
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct PlayerSnapshot {
     pub id: i32,
@@ -1890,8 +1889,6 @@ pub struct GameHandle {
     /// Every dimension (the Nether and End open when first needed).
     pub worlds: Arc<crate::world::Worlds>,
     pub online: Arc<AtomicUsize>,
-    #[allow(dead_code)]
-    pub max_players: usize,
     pub control: Arc<Control>,
     /// Who is online, for the server list's player sample.
     pub listing: Arc<parking_lot::Mutex<Vec<Listed>>>,
@@ -2041,7 +2038,7 @@ pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandl
     let control = Arc::new(Control::default());
     // (Before anybody can join.)
     control.links.load(&sim::admin_dir(&world.dir), settings.cmd.cross_save);
-    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), max_players: settings.max_players, control: control.clone(), listing: Default::default() };
+    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), control: control.clone(), listing: Default::default() };
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();

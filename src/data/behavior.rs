@@ -1,24 +1,22 @@
 //! Per-state facts for block behaviour (redstone, pistons, fluids, fire), dumped from vanilla
 //! by `tools/extractor/BehaviorDump.java` into `src/assets/behavior.bin`.
 
-// Facts for the pistons, fluids and fire parts of milestone 7 are loaded ahead of their users.
-#![allow(dead_code)]
-
 use std::sync::OnceLock;
 
 static RAW: &[u8] = include_bytes!("../assets/behavior.bin");
 
 /// Directions in vanilla `Direction` ordinal order: down, up, north, south, west, east.
+#[allow(dead_code)] // the first of the list
 pub const DOWN: u8 = 0;
+#[cfg(test)]
 pub const UP: u8 = 1;
 
 /// Fluid kinds (the fluid registry order: empty, water, lava).
 pub const EMPTY: u8 = 0;
 pub const WATER: u8 = 1;
 pub const LAVA: u8 = 2;
-/// Those of plugins (`blocks::fluids`) follow in their order, up to `MAX_OWN` of them.
+/// Those of plugins (`blocks::fluids`) follow in their order, up to `plugin::content::MAX_LIQUIDS` of them.
 pub const FIRST_OWN: u8 = 3;
-pub const MAX_OWN: usize = 64;
 
 /// Vanilla `PushReaction`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
