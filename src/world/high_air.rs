@@ -83,7 +83,7 @@ pub fn biomes_up_to(c: &Chunk, from: i32) -> (Vec<u8>, i32) {
 
 /// One biome in place of several. (Any of them will do: the one in the middle is likely to be that of the
 /// sections beside it.)
-fn one(biomes: &Blocks) -> Blocks {
+pub(super) fn one(biomes: &Blocks) -> Blocks {
     Blocks::one(biomes.get(8 << 8 | 8 << 4 | 8))
 }
 

@@ -60,6 +60,7 @@ Flint is built in Rust with `mimalloc`, fat LTO, and `panic = "abort"`, keeping 
 
 - **Anti-X-ray / buried block masking (`plain_buried_rock = true`, `src/world/buried.rs`):** Blocks completely enclosed by at least two layers of solid rock are replaced with the section's most common opaque stone before serialization. This shrinks natural Overworld chunk packets by ~33 % on Java (5.9 → 4.0 KB) and ~40 % on Bedrock (5.1 → 3.1 KB) while blocking X-ray cheats. Nothing within 12 blocks of a player's eyes is hidden (for fast mining and spectators), and newly exposed blocks are sent right before a block breaks or moves.
 - **High-altitude biome simplification (`src/world/high_air.rs`, `src/world/frays.rs`):** Empty air sections high above terrain omit noisy biome borders until a player climbs or builds there (matching Bedrock Dedicated Server's behavior on Bedrock and saving 5–11 % chunk bandwidth on Java).
+- **Far biome borders (`src/world/tinted.rs`):** Java looks at biomes around its own player and wherever grass, leaves, or water take a colour from them. In far terrain, only the layers with such a block in sight (and four above and below) keep their frayed borders. A far chunk is replaced by the real one, with all its borders, when the player comes near. Joining with a view of 32 chunks takes about 12 % fewer bytes, flying over new land about 9 %.
 - **Shared pre-compressed chunk & mob packets (`src/net/pack.rs`):** Chunk bodies are compressed once with a custom LZ compressor and reused across clients by splicing only the X/Z coordinates. Mob movement updates for a tick are encoded into shared buffers once per tick, and zlib state lives in a shared server pool rather than per connection.
 - **Pipelined joins (`quick_join = true`, `src/java/conn/ahead.rs`, `src/bedrock/conn/ahead.rs`):** On Java, non-blocking login and configuration packets are pipelined rather than waiting on 5–7 sequential round trips (cutting high-latency join time to first chunks from ~1.9 s to ~1.1 s at 250 ms RTT). On Bedrock, initial chunks stream immediately after `StartGame` (before the 70 KB recipe list), with RFC 9959 Careful Resume remembering recent link capacity for returning players. Incompatible proxies/clients automatically fall back to step-by-step handshakes.
 - **Optional Bedrock client chunk cache (`client_cache = true`, off by default, `src/bedrock/parts.rs`):** Sends XXH64 hashes of sub-chunks and biomes so returning Bedrock clients only download parts they haven't cached locally (cutting 16-chunk rejoin traffic from ~5.3 MB to ~304 KB). Off by default until verified on real devices.
@@ -160,7 +161,7 @@ compression_threshold = 256   # -1 disables compression (useful on LAN)
 lan_visibility = true         # LAN multicast announcements (UDP 4445)
 oldest_version = "1.20"       # minimum allowed Java version (docs/older-java.md)
 quick_join = true             # pipeline login/config packets
-plain_high_air = true         # simplify biome borders in empty high-altitude sections
+plain_high_air = true         # simplify biome borders high in the air and in far terrain
 
 [bedrock]
 enabled = true
