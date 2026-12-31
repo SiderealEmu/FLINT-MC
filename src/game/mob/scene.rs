@@ -215,7 +215,7 @@ impl Ent {
 }
 
 /// A dropped item as mobs see it this tick.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ItemEnt {
     pub id: i32,
     pub pos: [f64; 3],
@@ -449,9 +449,8 @@ impl Scene {
         }
     }
 
-    /// The dropped items of the tick (sorted by id, so every query answers in one order).
-    pub fn set_items(&mut self, mut items: Vec<ItemEnt>) {
-        items.sort_unstable_by_key(|i| i.id);
+    /// The dropped items of the tick, by rising ids, so every query answers in one order.
+    pub fn set_items(&mut self, items: Vec<ItemEnt>) {
         self.item_grid.clear();
         for (i, it) in items.iter().enumerate() {
             self.item_grid.entry(cell(it.pos)).or_default().push(i as u32);
@@ -523,6 +522,11 @@ impl Scene {
             self.raids = raids;
             self.changes.parts |= part::RAIDS;
         }
+    }
+
+    /// How players move, the raids and the dropped items, for the one who keeps the scene.
+    pub fn moves_and_more(&self) -> (&[(i32, [f64; 3])], &[super::raid::RaidInfo], &[ItemEnt]) {
+        (&self.moves, &self.raids, &self.items)
     }
 
     pub fn teams(&self) -> &Teams {
