@@ -316,7 +316,7 @@ Held-back mob movements are merged rather than dropped, so positions stay exact.
 
 ### Java Players on Bad Connections <a id="java-on-bad-connections"></a>
 
-Linux's default sender (CUBIC) treats every lost packet as a full line and slows down, so on Wi-Fi and mobile connections land can arrive many times slower than the line allows. Flint asks for Linux's **BBR** instead on each Java player's connection (`src/net/line.rs`); it goes by measured speed and round-trip time, like Flint's own sender for Bedrock. Nothing else on the machine changes. It is not used for connections with a round trip under 2 ms (same machine or LAN), nor where the system default is already something other than `cubic` or `reno`.
+Linux's default sender (CUBIC) treats every lost packet as a full line and slows down, so on Wi-Fi and mobile connections land can arrive many times slower than the line allows. When packets get lost while a Java player is being sent land or a resource pack, Flint asks Linux for **BBR** on that one connection (`src/net/line.rs`): it goes by measured speed and round-trip time, like Flint's own sender for Bedrock. Once the land is there the connection goes back to the default, which is better for single small packets. Connections that lose nothing never change, nor does anything where the system default is something other than `cubic` or `reno`.
 
 BBR must be loaded in the kernel. Linux does that by itself when Flint runs as root; as an ordinary user or in a container, load it once on the host:
 
