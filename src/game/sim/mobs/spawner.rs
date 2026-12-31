@@ -511,7 +511,7 @@ impl Places<'_> {
         let next = AtomicUsize::new(0);
         let wanted = cats.iter().fold(0, |w, c| w | 1 << c.index());
         let left: Vec<u32> = (0..chunks.len()).filter(|&i| early.is_none_or(|e| e[i] & wanted != 0)).map(|i| i as u32).collect();
-        crew.run(&|_| {
+        crew.run_by(left.len().div_ceil(2 * PIECE), &|_| {
             let (region, mut out) = (Region::new(self.world), Vec::new());
             loop {
                 let from = next.fetch_add(PIECE, Ordering::Relaxed);

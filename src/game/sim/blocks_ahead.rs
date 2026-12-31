@@ -365,7 +365,7 @@ impl Sim {
             let (world, worlds, settings, rules, dim, tick) = (&self.world, &self.worlds, &self.s, &self.rules, self.players.dim, self.tick);
             let chained = self.knows().map_or_else(|| self.cmd.admin.settings.max_chained_neighbor_updates, |s| s.chain_limit);
             let (ground, plugins) = (&ground, &self.plugins.listeners());
-            crew.run(&|me| {
+            crew.run_by(order.len(), &|me| {
                 let dice = fastrand::get_seed();
                 let mut helper = None;
                 while let Some(&g) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
