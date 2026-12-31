@@ -312,7 +312,7 @@ def items_of(reports):
 def classes_of(blocks, reports):
     """The blocks of each class (which class a block is of stands in one of Flint's own tables)."""
     with open(f'{reports}/registries.json') as f: ids = json.load(f)['minecraft:block']['entries']
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../assets/block_extra.bin'), 'rb') as f: raw = f.read()
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/assets/block_extra.bin'), 'rb') as f: raw = f.read()
     at, out = 2, {}
     for name in sorted(ids, key=lambda n: ids[n]['protocol_id']):
         at += 16
