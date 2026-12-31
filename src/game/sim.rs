@@ -546,6 +546,9 @@ mod redstone_ore_tests;
 mod touch;
 #[cfg(test)]
 mod touch_tests;
+mod press;
+#[cfg(test)]
+mod press_tests;
 mod display;
 mod entity_fire;
 #[cfg(test)]
@@ -2728,7 +2731,7 @@ impl Sim {
                 let d = self.world.dim();
                 let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
-                if hand == 1 && self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) {
+                if hand == 1 && (self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) || self.main_hand_did(id)) {
                     if resend {
                         self.resend_block(id, [x, y, z]);
                         self.resend_block(id, commands::face_step([x, y, z], face));
@@ -2739,6 +2742,7 @@ impl Sim {
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
                 self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.plugin_clicked(None);
@@ -2746,6 +2750,7 @@ impl Sim {
                     // (Not if the item was used on it: the client does that too, and is done.)
                     let took = custom && self.click.by_block;
                     self.block_took_click(id, took.then_some(seq));
+                    self.main_hand_clicked(id, shown, true);
                 }
                 self.eng.actor = None;
                 // Bedrock's server sends nothing back when the click opened a screen.
@@ -2764,11 +2769,16 @@ impl Sim {
             }
             ToGame::UseItem { id, hand, seq } => {
                 let step = if hand == 0 { player::ClickStep::MainItem } else { player::ClickStep::OffItem };
-                if self.click_was_answered(id, step, seq) || self.meal_click(id, hand) {
+                if self.click_was_answered(id, step, seq) || self.meal_click(id, hand) || hand == 1 && self.main_hand_did(id) {
                     return self.ack(id, seq);
                 }
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
+                self.block_answered = None;
                 self.use_item(id, hand);
+                if hand == 0 {
+                    self.main_hand_clicked(id, shown, false);
+                }
                 self.ack(id, seq);
             }
             // (A Bedrock player's shield stays up while it sneaks.)
@@ -3112,10 +3122,16 @@ impl Sim {
                     }
                 }
             }
+            ToGame::InteractEntity { hand: 1, id, .. } if self.main_hand_did(id) => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
+                self.block_answered = None;
                 if !self.grip_clicked(id, target, hand, false) && self.within_border(id, target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
+                }
+                if hand == 0 {
+                    self.main_hand_clicked(id, shown, true);
                 }
             }
             ToGame::LookAt { id, target } => self.touch_look(id, target),

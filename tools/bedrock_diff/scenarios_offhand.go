@@ -176,4 +176,73 @@ func init() {
 			e.Console("setblock %d %d %d air", on[0], on[1]+1, on[2])
 		},
 	})
+
+	// One press of the use button is a click with each hand to this experiment's client, where the item in
+	// the main hand is nothing to use on a block. What the main hand opened or worked ends it, as on Java.
+	scenarios = append(scenarios, &Scenario{
+		Name: "bothhands", What: "one press with both hands: a block that answers the main hand, a torch in the other (EXPERIMENTS=offhand_parity)",
+		Packets: []string{"ContainerOpen", "ContainerClose", "InventoryContent", "InventorySlot", "UpdateBlock"},
+		Spot:    [2]int{1990, 300},
+		Measure: true,
+		Run: func(e *Env) {
+			c := e.Join("BothHands")
+			sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
+			e.Place(c, float64(sx)+0.5, float64(sz)+0.5)
+			c.Look(0, 30)
+			e.Console("clear %s", c.Name)
+			c.Ticks(4)
+			e.Console("give %s torch 9", c.Name)
+			c.WaitFor(40, func() bool { return c.has("minecraft:torch") >= 0 })
+			c.Ticks(4)
+			c.selectSlot(0)
+			c.State(func() { c.says = append(c.says, packet.InputFlagSwapOffhand) })
+			c.Ticks(8)
+			e.Console("give %s stick 1", c.Name)
+			c.Ticks(8)
+			torches := func() (n int) {
+				c.State(func() { n = int(c.inOff().Stack.Count) })
+				return n
+			}
+			on := protocol.BlockPos{sx, -60, sz + 2}
+			at := func(y int32) (id uint32) {
+				c.State(func() { id = c.World.Block(int(on[0]), int(y), int(on[2])) })
+				return id
+			}
+			for _, b := range []struct {
+				name          string
+				answers, menu bool
+			}{{"stone", false, false}, {"crafting_table", true, true}, {"barrel", true, true}, {"noteblock", true, false}} {
+				e.Phase("click " + b.name)
+				java := b.name
+				if b.name == "noteblock" && e.Srv.Kind == "flint" {
+					java = "note_block"
+				}
+				e.Console("setblock %d %d %d %s", on[0], on[1], on[2], java)
+				c.Ticks(8)
+				air, had := at(-57), torches()
+				opened := 0
+				c.State(func() { opened = len(c.Opened) })
+				c.useBlock(on, 1, [3]float32{0.5, 1, 0.5})
+				c.useOff(&on)
+				c.Ticks(12)
+				var window *packet.ContainerOpen
+				c.State(func() {
+					if len(c.Opened) > opened {
+						window = c.Opened[len(c.Opened)-1]
+					}
+				})
+				if window != nil {
+					c.Send(&packet.ContainerClose{WindowID: window.WindowID, ContainerType: window.ContainerType})
+					c.Ticks(6)
+				}
+				stands := at(-59) != air
+				e.Check(b.name+": the menu", (window != nil) == b.menu, "opened %v", window != nil)
+				e.Check(b.name+": the torch", stands != b.answers && (torches() == had) == b.answers, "stands %v, %d fewer in the hand", stands, had-torches())
+				e.Console("setblock %d %d %d air", on[0], on[1]+1, on[2])
+				e.Console("setblock %d %d %d air", on[0], on[1], on[2])
+				c.Ticks(6)
+			}
+			e.Console("clear %s", c.Name)
+		},
+	})
 }
