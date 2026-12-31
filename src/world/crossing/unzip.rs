@@ -13,6 +13,11 @@ fn num(b: &[u8], at: usize, len: usize) -> io::Result<u64> {
     Ok(b.iter().rev().fold(0, |n, b| n << 8 | *b as u64))
 }
 
+/// Unpacked it is no more than so many times as long as the file, or this long: a world's own files are
+/// packed already. (One that says more is made to fill the disk.)
+const TIMES: u64 = 100;
+const ALWAYS: u64 = 1 << 30;
+
 /// A file in it, as the list at its end has it.
 struct Entry {
     name: PathBuf,
@@ -83,6 +88,10 @@ fn list(f: &mut File) -> io::Result<Vec<Entry>> {
         }
         b = b.get(46 + name + extra + note..).unwrap_or(&[]);
     }
+    let whole = out.iter().fold(0u64, |n, e| n.saturating_add(e.size));
+    if whole > len.saturating_mul(TIMES).max(ALWAYS) {
+        return Err(wrong(&format!("it would be {} GB, far more than a world of this size", whole >> 30)));
+    }
     Ok(out)
 }
 
@@ -98,11 +107,14 @@ pub fn unpack(zip: &Path, to: &Path) -> io::Result<()> {
         }
         f.seek(SeekFrom::Current((num(&head, 26, 2)? + num(&head, 28, 2)?) as i64))?;
         let from = BufReader::with_capacity(1 << 16, (&mut f).take(e.packed));
-        let mut from: Box<dyn Read> = match e.method {
+        let from: Box<dyn Read> = match e.method {
             0 => Box::new(from),
             8 => Box::new(flate2::bufread::DeflateDecoder::new(from)),
             n => return Err(wrong(&format!("{} is packed in way {n}", e.name.display()))),
         };
+        // (One byte more than it says is enough to know that it is damaged.)
+        let mut from = from.take(e.size.saturating_add(1));
+        let mut long = 0;
         let path = to.join(&e.name);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -115,10 +127,11 @@ pub fn unpack(zip: &Path, to: &Path) -> io::Result<()> {
             if n == 0 {
                 break;
             }
+            long += n as u64;
             sum.update(&buf[..n]);
             io::Write::write_all(&mut out, &buf[..n])?;
         }
-        if sum.sum() != e.crc || sum.amount() != e.size as u32 {
+        if sum.sum() != e.crc || long != e.size {
             return Err(wrong(&format!("{} is damaged", e.name.display())));
         }
     }
@@ -143,6 +156,17 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("out/level.dat")).unwrap(), b"x");
         for bad in ["../x", "/etc/x", "a/../../x", "c:\\x", "..\\x"] {
             assert_eq!(inside(bad), None, "{bad}");
+        }
+        // What it says of its length is all that is written, and has to go with the file's own.
+        let good = std::fs::read(dir.join("a.mcworld")).unwrap();
+        let first = good.windows(13).rposition(|w| w == b"db/000001.ldb").unwrap() - 46;
+        for (says, written) in [(10u32, Some(11)), (u32::MAX - 1, None)] {
+            let mut bad = good.clone();
+            bad[first + 24..first + 28].copy_from_slice(&says.to_le_bytes());
+            std::fs::write(dir.join("c.zip"), bad).unwrap();
+            let to = dir.join(format!("out-{says}"));
+            assert!(unpack(&dir.join("c.zip"), &to).is_err());
+            assert_eq!(std::fs::metadata(to.join("db/000001.ldb")).ok().map(|m| m.len()), written);
         }
         std::fs::write(dir.join("b.zip"), b"PK nothing").unwrap();
         assert!(unpack(&dir.join("b.zip"), &dir.join("out")).is_err());
