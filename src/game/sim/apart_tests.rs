@@ -847,6 +847,22 @@ fn what_plugins_show_keeps_the_areas() {
     assert_eq!(end[0], end[1]);
 }
 
+/// A plugin may name places as far from each other as it likes: whose land that is, is not looked up piece by piece.
+#[test]
+fn half_a_world_is_not_looked_through() {
+    use crate::plugin::{Dimension, Host};
+    let mut s = sim("areas-wide");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+    (0..3).for_each(|_| s.run_tick());
+    assert!(s.scattered(Dim::Overworld));
+    let began = std::time::Instant::now();
+    s.about_to_look_around(Dimension::Overworld, [-3.0e7; 2], [3.0e7; 2]);
+    s.has_looked();
+    assert!(!s.scattered(Dim::Overworld) && began.elapsed().as_secs() < 10);
+}
+
 /// In the middle of a tick, once it has everybody at hand, a plugin does something to a player in another area of the
 /// level: the players around them see and hear it, whichever area has its turn.
 #[test]

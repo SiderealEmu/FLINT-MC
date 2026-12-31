@@ -859,9 +859,16 @@ impl Sim {
     pub(super) fn goes_between(&mut self, d: Dim, from: [f64; 2], to: [f64; 2]) -> bool {
         // (So far something may stick out from where it is.)
         const AROUND: f64 = 16.0;
+        /// In tiles: 16,384 blocks.
+        const WIDEST: i32 = 256;
         let chunk = |v: f64| (v / 16.0).floor() as i32;
         let (low, high) = (from.map(|v| chunk(v - AROUND)), to.map(|v| chunk(v + AROUND)));
         let land = Tiles { x: (low[0].div_euclid(TILE), high[0].div_euclid(TILE)), z: (low[1].div_euclid(TILE), high[1].div_euclid(TILE)) };
+        // (A plugin may name any two places. Nobody looks through half a world for whose it is.)
+        let wide = |(a, b): (i32, i32)| b.saturating_sub(a) > WIDEST;
+        if (wide(land.x) || wide(land.z)) && (self.apart.is_some() || self.scattered(d)) {
+            return false;
+        }
         if self.apart.is_some() {
             return d == self.dim() && land.each().all(|t| self.world.is_ours(ChunkPos { x: t.x * TILE, z: t.z * TILE }));
         }

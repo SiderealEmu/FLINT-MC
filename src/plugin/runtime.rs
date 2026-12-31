@@ -5976,8 +5976,9 @@ impl server::Host for State {
         if power > 0.0 {
             let power = power.min(32.0);
             let began = Instant::now();
-            // (Whose it is may be anywhere, and hears of what it did.)
-            let host = if by.is_none() { self.around(at.dimension, [at.x, at.z], power as f64 * 2.0) } else { self.host() };
+            // (Whose it is may be anywhere, and hears of what it did. What comes of broken blocks goes as far as in `changing`.)
+            let far = power as f64 * 2.0 + if break_blocks || fire { 48.0 } else { 0.0 };
+            let host = if by.is_none() { self.around(at.dimension, [at.x, at.z], far) } else { self.host() };
             let r = host.explode(at, power, fire, break_blocks, by);
             self.not_mine(began);
             r?;
