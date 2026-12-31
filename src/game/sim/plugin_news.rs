@@ -312,16 +312,18 @@ impl Sim {
     /// End the animations of players which are `over` by the tick they go on until, and of those
     /// who left.
     pub(super) fn end_moves(&mut self, over: impl Fn(Option<u64>) -> bool) {
-        let level = self.dim();
+        let place = self.place();
         let ended: Vec<i32> =
-            self.plugins.playing.iter().filter(|(id, p)| over(p.until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
+            self.plugins.playing.iter().filter(|(id, p)| over(p.until) || self.players.get_near(id).is_none()).map(|(&id, _)| id).collect();
         ended.into_iter().for_each(|id| self.end_moves_of(id));
-        self.enter(level);
+        if self.place() != place {
+            self.go_back(place);
+        }
     }
 
     /// A player's body does what the player does again. (Their level is the active one then.)
     pub(super) fn end_moves_of(&mut self, id: i32) {
-        if self.plugins.playing.remove(&id).is_some() && self.players.contains_key(&id) {
+        if self.plugins.playing.remove(&id).is_some() && self.players.get_near(&id).is_some() {
             self.enter_player(id);
             self.broadcast(Event::PlayerMove { id, play: None });
         }

@@ -225,6 +225,9 @@ pub(super) struct Looks {
     /// Between two ticks: a plugin asks about everybody in a level, and whoever answers goes through
     /// its areas one by one. So `enter` leaves the areas of all levels alone.
     over: bool,
+    /// Tests: what a plugin does when a level or an area begins its tick.
+    #[cfg(test)]
+    pub at_turn: Option<fn(&mut Sim)>,
 }
 
 /// Mobs of other areas, as natural spawning counts them (`mobs/spawner.rs`).
@@ -753,7 +756,7 @@ impl Sim {
     /// Whether something is on for plugins that goes through whole levels in every tick.
     fn plugins_look_all_the_time(&self) -> bool {
         let p = &self.plugins;
-        let still = p.disguises.is_empty() && p.screens.marks.is_empty() && p.screens.scenes.is_empty() && p.playing.is_empty() && p.cracks.is_empty() && p.contents.is_empty();
+        let still = p.disguises.is_empty() && p.screens.scenes.is_empty();
         p.running() && !still
     }
 
@@ -801,12 +804,33 @@ impl Sim {
         self.looks.stay == Some(d)
     }
 
+    /// Whether an entity is with those that are active.
+    pub(super) fn stands_here(&self, id: i32) -> bool {
+        self.players.get_here(&id).is_some() || self.entities.contains_key(&id) || self.mobs.list.get(&id).is_some_and(|m| !m.removed)
+    }
+
+    /// Between two ticks: go to all that is around a block, only to its area if that has all of it.
+    pub(super) fn enter_around(&mut self, d: Dim, p: [i32; 3], far: f64) {
+        let at = [p[0] as f64, p[2] as f64];
+        if !self.goes_between(d, at.map(|v| v - far), at.map(|v| v + far)) || self.dim() != d {
+            self.enter(d);
+        }
+    }
+
+    /// In the middle of a tick, with the whole server at hand: whether a player is in another area of the
+    /// level this simulation has an area of. That one is not entered: whoever is around them would not hear of
+    /// what is done to them.
+    fn next_door(&self, id: i32) -> bool {
+        let Some(d) = self.apart.as_ref().and_then(|a| a.area_of()) else { return false };
+        self.players.get_near(&id).is_some_and(|p| p.snap.dim == d && p.area != self.area_here(d))
+    }
+
     /// Go to the area an entity is in, to do something with it that nothing else feels. False: it is
     /// not there, or in a tick it may be with others.
     pub(super) fn goes_to(&mut self, id: i32) -> bool {
         let has = |mobs: &moblist::MobList, light: &moblist::LightList| light.contains_key(&id) || mobs.get(&id).is_some_and(|m| !m.removed);
         if self.apart.is_some() {
-            return self.players.get_near(&id).is_some() || has(&self.mobs.list, &self.entities);
+            return self.players.get_near(&id).is_some() && !self.next_door(id) || has(&self.mobs.list, &self.entities);
         }
         if self.players.get_near(&id).is_some() {
             self.enter_player(id);
@@ -835,9 +859,16 @@ impl Sim {
     pub(super) fn goes_between(&mut self, d: Dim, from: [f64; 2], to: [f64; 2]) -> bool {
         // (So far something may stick out from where it is.)
         const AROUND: f64 = 16.0;
+        /// In tiles: 16,384 blocks.
+        const WIDEST: i32 = 256;
         let chunk = |v: f64| (v / 16.0).floor() as i32;
         let (low, high) = (from.map(|v| chunk(v - AROUND)), to.map(|v| chunk(v + AROUND)));
         let land = Tiles { x: (low[0].div_euclid(TILE), high[0].div_euclid(TILE)), z: (low[1].div_euclid(TILE), high[1].div_euclid(TILE)) };
+        // (A plugin may name any two places. Nobody looks through half a world for whose it is.)
+        let wide = |(a, b): (i32, i32)| b.saturating_sub(a) > WIDEST;
+        if (wide(land.x) || wide(land.z)) && (self.apart.is_some() || self.scattered(d)) {
+            return false;
+        }
         if self.apart.is_some() {
             return d == self.dim() && land.each().all(|t| self.world.is_ours(ChunkPos { x: t.x * TILE, z: t.z * TILE }));
         }

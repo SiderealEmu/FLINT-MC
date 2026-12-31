@@ -748,6 +748,8 @@ pub trait Host {
     fn about_to_meet(&mut self, _player: i32) {}
     /// About one entity, or it does something with it that nothing else feels.
     fn about_to_touch(&mut self, _entity: i32) {}
+    /// About two entities, or one does something to the other that is felt no farther away than a player's blow.
+    fn about_to_touch_both(&mut self, _entity: i32, _other: i32) {}
     /// It puts an entity somewhere else.
     fn about_to_move(&mut self, _entity: i32, _to: Location) {}
     /// About everybody in a world.

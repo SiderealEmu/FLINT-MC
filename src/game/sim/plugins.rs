@@ -2368,15 +2368,13 @@ impl Sim {
     }
 
     fn plugin_contents_tick(&mut self) {
-        let back = self.dim();
+        let back = self.place();
         let open = self.open_levels();
         for (dim, p) in std::mem::take(&mut self.plugins.contents) {
             if !open.contains(&dim) {
                 continue;
             }
-            if self.dim() != dim {
-                self.enter(dim);
-            }
+            self.enter_around(dim, p, 1.0);
             if !self.world.is_loaded(ChunkPos::of_block(p[0], p[2])) {
                 continue;
             }
@@ -2389,8 +2387,8 @@ impl Sim {
             self.with_plugins(|rt, h| rt.on_contents_change(h, pos, &block));
         }
         self.flush();
-        if self.dim() != back {
-            self.enter(back);
+        if self.place() != back {
+            self.go_back(back);
         }
     }
 
@@ -2526,11 +2524,24 @@ impl pl::Host for Sim {
     }
     fn about_to_touch(&mut self, entity: i32) {
         self.stay_in(None);
+        // (What is hitting something is in no list, wherever one looks. What it keeps is at hand.)
+        if self.plugins.hitting.as_ref().is_some_and(|(id, _)| *id == entity) {
+            return;
+        }
         match (self.goes_to(entity), self.apart.is_some()) {
             // (Between two ticks it is nowhere if it was not found.)
             (true, false) => self.stay_in(Some(self.dim())),
             (false, true) => self.about_to_look(),
             _ => {}
+        }
+    }
+    fn about_to_touch_both(&mut self, entity: i32, other: i32) {
+        self.stay_in(None);
+        if !(self.goes_to(entity) && self.stands_here(other)) {
+            // (Also when one of them is gone: whoever is asked says so.)
+            self.about_to_look();
+        } else if self.apart.is_none() {
+            self.stay_in(Some(self.dim()));
         }
     }
     fn about_to_move(&mut self, entity: i32, to: pl::Location) {
@@ -2547,7 +2558,8 @@ impl pl::Host for Sim {
         } else if !found {
             // (It is nowhere any more, and nobody goes anywhere.)
             return;
-        } else if alone(self) && self.dim() == d {
+        } else if !self.players.contains_key(&entity) && self.dim() == d {
+            // (Between two ticks riders are no trouble, if they are where it is: `teleport` sees to those who are players.)
             let from = self.place();
             if self.goes_between(d, there, there) && self.place() == from {
                 self.stay_in(Some(d));
@@ -2835,6 +2847,14 @@ impl pl::Host for Sim {
         let id = self.teleport_to(id, &super::travel::Trip::to(d, pos, rot)).ok_or("it cannot go there")?;
         // (Vanilla's own teleports leave them as far from their seat as they were.)
         self.reseat_riders_of(id);
+        // (A player who came along may see other land now.)
+        if self.apart.is_none() && self.scattered(self.dim()) {
+            let mut stack = self.riders(id).to_vec();
+            while let Some(r) = stack.pop() {
+                stack.extend(self.riders(r));
+                self.may_have_left_home(r);
+            }
+        }
         Ok(id)
     }
 
@@ -3556,8 +3576,20 @@ impl pl::Host for Sim {
     }
 
     fn entity_by_uuid(&mut self, uuid: &str) -> Option<pl::Entity> {
-        let id = self.ent_by_uuid_anywhere(Uuid::parse_str(uuid).ok()?)?;
-        self.entity(id)
+        let uuid = Uuid::parse_str(uuid).ok()?;
+        if !self.looks_over() {
+            let id = self.ent_by_uuid_anywhere(uuid)?;
+            return self.entity(id);
+        }
+        // Between two ticks: whoever has it, each area by itself.
+        let mut found = self.online_by_uuid(uuid);
+        for d in self.open_levels() {
+            found = found.or_else(|| self.lists_of(d).into_iter().find_map(|(mobs, light)| light.by_uuid(uuid).or_else(|| mobs.by_uuid(uuid))));
+        }
+        self.stay_in(None);
+        let id = found?;
+        self.goes_to(id);
+        self.api_entity(id)
     }
 
     fn entities(&mut self, dimension: pl::Dimension) -> Vec<pl::Entity> {
@@ -5621,7 +5653,7 @@ impl Sim {
             (None, None) => return pl::ShotOutcome::Hits,
         };
         let projectile = self.api_mob(m);
-        self.plugins.hitting = m.custom_data.as_deref().map(|d| (m.id, d.clone()));
+        self.plugins.hitting = Some((m.id, m.custom_data.as_deref().cloned().unwrap_or_default()));
         let goes = self.with_plugins(|rt, h| rt.on_projectile_hit(h, &projectile, shooter, &hit)).unwrap_or(pl::ShotOutcome::Hits);
         self.plugins.hitting = None;
         goes
