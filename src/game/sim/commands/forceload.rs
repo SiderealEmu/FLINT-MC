@@ -616,7 +616,7 @@ impl Sim {
     /// The level tickets give a chunk of the active dimension.
     fn chunk_level(&self, c: ChunkPos) -> i32 {
         let arena = if self.arena_active() { ENTITY_TICKING + (c.x.abs().max(c.z.abs()) - super::super::dragon_fight::ARENA_RADIUS + 2).max(0) } else { LOADED + 1 };
-        self.forced.ticket_level((c.x, c.z), self.s.view_distance).min(arena)
+        self.forced.ticket_level((c.x, c.z), self.view_in(&self.world)).min(arena)
     }
 
     /// `ServerChunkCache.hasChunk`, what commands ask before they touch blocks: a chunk
@@ -630,7 +630,7 @@ impl Sim {
             return false;
         }
         // (Vanilla waits for it too.)
-        self.forced.wait_for((c.x, c.z), self.s.view_distance);
+        self.forced.wait_for((c.x, c.z), self.view_in(&self.world));
         if !self.near.has(c) && !self.world.is_loaded(c) {
             self.world.read_chunk(c, |_| ());
         }
@@ -644,12 +644,12 @@ impl Sim {
 
     /// Whether the entities in a chunk can be found: not yet in the tick a command waited for it.
     pub(super) fn chunk_shown(&self, c: ChunkPos) -> bool {
-        self.chunk_held(c) && self.forced.was_there((c.x, c.z), self.s.view_distance)
+        self.chunk_held(c) && self.forced.was_there((c.x, c.z), self.view_in(&self.world))
     }
 
     /// `ExecuteCommand.isChunkLoaded`: its entities tick, or would if someone were near.
     pub(super) fn chunk_running(&self, c: ChunkPos) -> bool {
-        self.world.is_loaded(c) && (self.forced.players.is_none() || self.chunk_level(c) <= ENTITY_TICKING && self.forced.was_there((c.x, c.z), self.s.view_distance))
+        self.world.is_loaded(c) && (self.forced.players.is_none() || self.chunk_level(c) <= ENTITY_TICKING && self.forced.was_there((c.x, c.z), self.view_in(&self.world)))
     }
 
     /// Count the active level's tickets down (once per level tick).
@@ -715,7 +715,7 @@ impl Sim {
                             // (`ServerLevel.setChunkForced` waits for the chunk: if it is not there
                             // yet, or came in this tick and is not finished, all that was forced is
                             // there from now on. Flint waits when somebody looks at its blocks.)
-                            let view = self.s.view_distance;
+                            let view = self.view_in(&self.world);
                             if add && self.forced.players.is_some() && !(self.chunk_level(ChunkPos { x, z }) <= LOADED && self.forced.wait_for((x, z), view)) {
                                 self.forced.settle_now();
                                 self.forced.wait_for((x, z), view);

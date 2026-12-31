@@ -982,7 +982,7 @@ impl Sim {
     fn ask_for_entities(&mut self) {
         let mut gone: Vec<(i32, i32)> = Vec::new();
         const SEEN: i32 = 10;
-        let reach = self.s.simulation_distance.max(self.s.view_distance.min(SEEN)) + 2;
+        let reach = self.s.simulation_distance.max(self.view_in(&self.world).min(SEEN)) + 2;
         let centers: Vec<(i32, i32)> = self.players.values().map(|p| p.chunk()).collect();
         // Chunks tickets hold (/forceload, portals, ender pearls) keep their entities in the
         // world.
@@ -1099,7 +1099,7 @@ impl Sim {
         if self.players.is_empty() {
             return;
         }
-        let (ticks, view) = (self.s.simulation_distance, self.s.view_distance.max(self.s.simulation_distance));
+        let (ticks, view) = (self.s.simulation_distance, self.view_in(&self.world).max(self.s.simulation_distance));
         let held: HashSet<(i32, i32)> = self.forced.held().collect();
         let arena = self.arena_active();
         let away = |from: &[(i32, i32)], c: (i32, i32)| from.iter().map(|p| (p.0 - c.0).abs().max((p.1 - c.1).abs())).min().unwrap_or(i32::MAX);
@@ -3268,7 +3268,7 @@ impl Sim {
     /// `getPlayerViewDistance`; here the distance their connection is tuned to), never past
     /// the server's.
     pub(super) fn watchers(&self) -> Vec<Watcher> {
-        let view = self.s.view_distance;
+        let view = self.view_in(&self.world);
         let range_pct = self.knows().map_or_else(|| self.cmd.admin.settings.entity_broadcast_range_percentage, |s| s.range_pct);
         self.players
             .values()

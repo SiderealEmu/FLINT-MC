@@ -3865,7 +3865,7 @@ impl Play {
                 self.send_commands(*level, tree.as_deref());
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
-            Event::Distances { view, sim, own } => self.new_distances(*view, *sim, *own),
+            Event::Distances { view, sim, own, set } => self.new_distances(*view, *sim, *own, *set),
             Event::Tags(body) => {
                 self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body));
                 self.menu_tags_again();

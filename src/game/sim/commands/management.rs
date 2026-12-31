@@ -757,6 +757,7 @@ impl Sim {
                     let v = p_int(&p)?;
                     log("view distance", &v);
                     self.cmd.distances = Some([v, self.cmd.distances.map_or(self.s.simulation_distance, |d| d[1])]);
+                    self.cmd.view_set = Some(v.clamp(2, 32));
                     self.new_distances();
                     save("view_distance", &n(v.max(0)));
                 }
@@ -835,13 +836,11 @@ impl Sim {
 
     /// The view or simulation distance was set: everyone online is told, whoever joins later is too.
     /// (Chunks run at most as far as they are shown. The real chunks of worlds with surface
-    /// chunks beyond them keep their own distance.)
+    /// chunks beyond them keep their own distance until the next start.)
     fn new_distances(&mut self) {
         let Some([view, sim]) = self.cmd.distances else { return };
-        if self.worlds.get(Dim::Overworld).far_options().is_none() {
-            self.s.view_distance = view.clamp(2, 32);
-        }
-        self.s.simulation_distance = sim.clamp(2, self.s.view_distance);
+        self.s.view_distance = view.clamp(2, 32);
+        self.s.simulation_distance = sim.clamp(2, self.view_in(&self.worlds.get(Dim::Overworld)));
         for p in self.players.all() {
             p.send(self.distances_for(p));
         }

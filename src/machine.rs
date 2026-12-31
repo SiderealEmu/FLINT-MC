@@ -8,6 +8,7 @@
 //! are shown the land: how far the world *runs* is not chosen here, nor how it is saved.
 
 use crate::config::{Config, USUAL_VIEW};
+use crate::world::far::MAX_VIEW;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -61,6 +62,8 @@ struct Known {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Choice {
     view_distance: u32,
+    /// The same with surface chunks for all but the nearest land.
+    far_view: u32,
     generation_threads: usize,
     tick_threads: usize,
     worker_threads: usize,
@@ -81,6 +84,14 @@ const APART: f64 = 8.0;
 /// MB (measured with players who fly over new land).
 const BASE_MB: f64 = 160.0;
 const VIEW_MB: f64 = 1.45;
+/// The same for surface chunks. Those of a long view are the last to come, long after there is
+/// enough to see, so they may take longer.
+const FAR_CHUNK: f64 = 1.8;
+const FAR_FILLED_IN: f64 = 60.0;
+/// What one player's surface chunks take, in MB for each of them.
+const FAR_MB: f64 = 0.012;
+/// And their real chunks.
+const REAL_MB: f64 = 50.0;
 
 /// The settings for a machine. `sure`: the speeds are not from a moment when it was busy.
 fn choose(m: &Machine, s: &Speeds, sure: bool) -> Choice {
@@ -100,10 +111,16 @@ fn choose(m: &Machine, s: &Speeds, sure: bool) -> Choice {
     let generation_threads = whole.saturating_sub(1).clamp(1, room);
     let speed = s.one * real.min(generation_threads as f64) / WHOLE_CHUNK;
     // A view is a circle of chunks.
-    let by_speed = (speed * FILLED_IN / std::f64::consts::PI).sqrt();
-    let by_memory = m.memory_mb.map_or(f64::INFINITY, |mb| (mb as f64 * 0.85 - BASE_MB) / (APART * VIEW_MB));
+    let around = |chunks: f64| (chunks.max(0.0) / std::f64::consts::PI).sqrt();
+    let by_speed = around(speed * FILLED_IN);
+    let each = m.memory_mb.map_or(f64::INFINITY, |mb| (mb as f64 * 0.85 - BASE_MB) / APART);
+    let by_memory = each / VIEW_MB;
+    let far = around(speed * WHOLE_CHUNK / FAR_CHUNK * FAR_FILLED_IN).min(around((each - REAL_MB) / FAR_MB));
+    let view_distance = (by_speed.min(by_memory).max(0.0) as u32).clamp(LEAST_VIEW, USUAL_VIEW);
     Choice {
-        view_distance: (by_speed.min(by_memory).max(0.0) as u32).clamp(LEAST_VIEW, USUAL_VIEW),
+        view_distance,
+        // (Never less than without surface chunks, which take more of everything.)
+        far_view: (far as u32).clamp(view_distance, MAX_VIEW),
         generation_threads,
         tick_threads: whole.min(TICK_THREADS).min(room),
         worker_threads: whole.max(2).min(cores.max(2)).min(room.max(2)),
@@ -116,6 +133,7 @@ impl Choice {
         let left = cfg.left;
         if left.view_distance {
             cfg.view_distance = self.view_distance;
+            cfg.far_terrain.fitting = self.far_view;
         }
         if left.generation_threads {
             cfg.generation_threads = self.generation_threads;
@@ -135,9 +153,11 @@ impl Choice {
         let mut say = |open: bool, what: &str, ours: usize, theirs: usize| {
             if open { chosen.push(format!("{what} {ours}")) } else { set.push(format!("{what} {theirs}")) }
         };
-        // (With far terrain on, that has a view distance of its own.)
-        if !cfg.far_terrain.enabled {
-            say(left.view_distance, "view distance", self.view_distance as usize, cfg.view_distance as usize);
+        say(left.view_distance, "view distance", self.view_distance as usize, cfg.view_distance as usize);
+        // (Set there, it goes for both.)
+        let far = &cfg.far_terrain;
+        if far.enabled && (left.view_distance || far.view_distance.is_some()) {
+            say(far.view_distance.is_none(), "with far terrain", self.far_view as usize, far.view_distance.unwrap_or(0) as usize);
         }
         say(left.generation_threads, "threads for new land", self.generation_threads, cfg.generation_threads);
         if cfg.multi_core_ticking {
@@ -422,6 +442,21 @@ mod tests {
         assert_eq!(chosen(4, 8000, 230.0, 115.0), [18, 1, 1, 2]);
     }
 
+    /// Surface chunks reach further than real ones wherever there is room for them, and never less far.
+    #[test]
+    fn far_terrain_fits_the_machine_too() {
+        let far = |cores: usize, memory_mb: u64, one: f64, all: f64| {
+            let m = Machine { processor: "test".into(), cores, memory_mb: Some(memory_mb) };
+            let c = choose(&m, &Speeds { one, threads: cores, all }, true);
+            [c.view_distance, c.far_view]
+        };
+        assert_eq!(far(16, 32_000, 300.0, 3000.0), [36, 96]);
+        assert_eq!(far(4, 4000, 45.0, 170.0), [20, 37]);
+        assert_eq!(far(1, 2000, 230.0, 230.0), [26, 49]);
+        assert_eq!(far(4, 512, 230.0, 840.0), [23, 23]);
+        assert_eq!(far(32, 256, 230.0, 7000.0), [10, 10]);
+    }
+
     /// One reading while something else was running must not make a fast machine a slow one.
     #[test]
     fn a_doubtful_reading_is_not_believed_at_once() {
@@ -464,7 +499,7 @@ mod tests {
 
     #[test]
     fn the_owner_has_the_last_word() {
-        let choice = Choice { view_distance: 20, generation_threads: 2, tick_threads: 3, worker_threads: 4 };
+        let choice = Choice { view_distance: 20, far_view: 50, generation_threads: 2, tick_threads: 3, worker_threads: 4 };
         let fitted = |text: &str| {
             let mut cfg = Config::parse(text).unwrap();
             choice.put(&mut cfg);
@@ -475,8 +510,17 @@ mod tests {
         assert_eq!(fitted("view_distance = 36\ngeneration_threads = 7"), [36, 7, 3, 4]);
         assert_eq!(fitted("view_distance = \"Auto\"\ntick_threads = 1\nworker_threads = 1"), [20, 2, 1, 1]);
         let line = |text: &str| choice.line(&Config::parse(text).unwrap());
-        assert_eq!(line("worker_threads = 9"), "Settings for this machine: view distance 20, threads for new land 2, threads for each tick 3. Set in flint.toml: threads for the network 9");
-        assert!(!line("[far_terrain]\nenabled = true").contains("view distance"));
+        assert_eq!(line("worker_threads = 9"), "Settings for this machine: view distance 20, with far terrain 50, threads for new land 2, threads for each tick 3. Set in flint.toml: threads for the network 9");
+        assert!(line("").contains("view distance 20, with far terrain 50"));
+        assert!(line("[far_terrain]\nenabled = false").contains("view distance 20, threads"));
+        assert!(line("[far_terrain]\nview_distance = 48").ends_with("Set in flint.toml: with far terrain 48"));
+        assert!(!line("view_distance = 24").contains("far terrain"));
+        let far = |text: &str| {
+            let mut cfg = Config::parse(text).unwrap();
+            choice.put(&mut cfg);
+            cfg.far().map(|o| o.view_distance)
+        };
+        assert_eq!([far(""), far("view_distance = 24"), far("[far_terrain]\nview_distance = 48")], [Some(50), Some(24), Some(48)]);
         assert!(Config::parse("view_distance = \"far\"").is_err());
     }
 }
