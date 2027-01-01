@@ -56,7 +56,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.160.0;
+package flint:plugin@0.161.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3789,6 +3789,13 @@ interface types {
         hearts,
         /// Over the row of ten drumsticks, which is as large. The first is at the right.
         hunger-bar,
+        /// Beside the hotbar, at its right end: 34 pixels wide and 16 high, for a sign that somebody has to
+        /// see in a fight, such as how long something rests. It is there in every game mode, and on the
+        /// narrowest screen too. Where exactly differs a little by device: on phones it stands further to the
+        /// right, beside the button that opens the inventory. What may lie over it on Java: the attack
+        /// indicator of players who have set it to the hotbar, and what left-handed players have in their
+        /// other hand.
+        beside-hotbar,
     }
 
     /// A small picture on a player's screen, drawn over the game like the hotbar is.
@@ -5644,7 +5651,7 @@ interface server {
     ///
     /// For those for whom `show-picture` works, with the same `pictures` in `content`. A player has at
     /// most 12 of them, which do not count among the four pictures. None can be over the hearts or the
-    /// hunger bar. Fails for an item nobody knows.
+    /// hunger bar; beside the hotbar there is room for two. Fails for an item nobody knows.
     show-item: func(player: s32, id: string, item: item-stack, corner: screen-corner, x: s32, y: u8) -> result<_, error>;
     /// Fill a player's screen with a picture, for a map to look over, a board to play on: it covers
     /// the world, the hotbar and what else the game shows there, boss bars and other plugins'

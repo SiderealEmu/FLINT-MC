@@ -48,7 +48,7 @@ pub mod bindings {
         additional_derives: [PartialEq],
         // (One player is equal to another record of the same one: below.)
         additional_derives_ignore: ["player", "entity"],
-        with: { "flint:plugin/types@0.160.0/error": crate::Error },
+        with: { "flint:plugin/types@0.161.0/error": crate::Error },
     });
 }
 

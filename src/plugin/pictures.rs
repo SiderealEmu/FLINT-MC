@@ -99,9 +99,18 @@ pub fn same(a: &ScreenPicture, b: &ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
 
-/// Whether a picture lies over the hearts or the hunger bar.
+/// Whether a picture lies over the hearts or the hunger bar, or beside the hotbar.
 pub fn on_a_bar(p: &ScreenPicture) -> bool {
-    matches!(p.corner, ScreenCorner::Hearts | ScreenCorner::HungerBar)
+    room(p.corner).is_some()
+}
+
+/// How wide and high a place at the lower edge of the screen is. None for the corners at the top.
+pub fn room(corner: ScreenCorner) -> Option<[u8; 2]> {
+    match corner {
+        ScreenCorner::Hearts | ScreenCorner::HungerBar => Some(BAR_SIZE),
+        ScreenCorner::BesideHotbar => Some(BESIDE_SIZE),
+        ScreenCorner::TopLeft | ScreenCorner::Top | ScreenCorner::TopRight => None,
+    }
 }
 
 /// The row of hearts and that of drumsticks: their size, how far their upper left corners are from
@@ -111,6 +120,10 @@ pub const BAR_SIZE: [u8; 2] = [81, 9];
 const HEARTS_LEFT: i32 = -91;
 const HUNGER_LEFT: i32 = 10;
 const BAR_ROW: usize = 72 - 39 + 3;
+/// The place beside the hotbar, which ends 91 pixels from the middle and is 22 high.
+pub const BESIDE_SIZE: [u8; 2] = [34, 16];
+const BESIDE_LEFT: i32 = 97;
+const BESIDE_ROW: usize = 72 - 20 + 3;
 
 /// The boss bar that carries a picture over the whole screen.
 pub const FULL_BAR: Uuid = Uuid::from_u128(0xF117_B1C7_BA27_0000_0000_0000_0000_0000);
@@ -215,10 +228,10 @@ pub fn check(p: &ScreenPicture) -> Result<(), String> {
     if p.pixels.len() != n {
         return Err(format!("{}x{} is {n} pixels, not {}", p.width, p.height, p.pixels.len()));
     }
-    if on_a_bar(p) {
-        let [w, h] = BAR_SIZE.map(i32::from);
+    if let Some(room) = room(p.corner) {
+        let [w, h] = room.map(i32::from);
         if p.x < 0 || p.x > w || p.x + i32::from(p.width) > w || i32::from(p.y) + i32::from(p.height) > h {
-            return Err(format!("a picture over the hearts or the hunger bar lies within {w}x{h} pixels, not {}x{} at {} {}", p.width, p.height, p.x, p.y));
+            return Err(format!("a picture there lies within {w}x{h} pixels, not {}x{} at {} {}", p.width, p.height, p.x, p.y));
         }
     } else if p.y > DOWN {
         return Err(format!("a picture starts at most {DOWN} pixels from the top, not {}", p.y));
@@ -280,8 +293,12 @@ pub fn low_text(pictures: &[ScreenPicture], words: Option<(&Text, i32)>) -> Text
     let end = words.map_or(0, |(_, wide)| wide - wide / 2);
     let mut at = end;
     for p in pictures {
-        let left = if matches!(p.corner, ScreenCorner::Hearts) { HEARTS_LEFT } else { HUNGER_LEFT };
-        draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &p.pixels, scale: 1 }, left + p.x, BAR_ROW + p.y as usize, &mut at, &mut parts);
+        let (left, row) = match p.corner {
+            ScreenCorner::Hearts => (HEARTS_LEFT, BAR_ROW),
+            ScreenCorner::BesideHotbar => (BESIDE_LEFT, BESIDE_ROW),
+            _ => (HUNGER_LEFT, BAR_ROW),
+        };
+        draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &p.pixels, scale: 1 }, left + p.x, row + p.y as usize, &mut at, &mut parts);
     }
     let marks = line(parts, at, end);
     let Some((words, _)) = words else { return marks };
@@ -302,7 +319,7 @@ pub fn text<'a>(pictures: impl Iterator<Item = &'a ScreenPicture>) -> Text {
     for p in pictures {
         let w = p.width as i32;
         let left = match p.corner {
-            ScreenCorner::Hearts | ScreenCorner::HungerBar => continue,
+            ScreenCorner::Hearts | ScreenCorner::HungerBar | ScreenCorner::BesideHotbar => continue,
             ScreenCorner::TopLeft => -HALF + p.x.clamp(-1000, 1000),
             ScreenCorner::Top => p.x.clamp(-1000, 1000) - w / 2,
             ScreenCorner::TopRight => HALF - p.x.clamp(-1000, 1000) - w,

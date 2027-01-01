@@ -5,7 +5,7 @@
 //! another thread gets it, one picture after the other, and until then there is nothing to show. None of the game's
 //! pictures is in Flint.
 
-use super::pictures::{COLORS, solid};
+use super::pictures::{self, COLORS, solid};
 use super::{ScreenCorner, ScreenPicture, content, pictured};
 use crate::game::ItemStack;
 use crate::nbt::Tag;
@@ -144,6 +144,11 @@ impl OnScreen {
         }
         if y > DOWN {
             return Err(format!("an item is at most {DOWN} pixels from the top, not {y}"));
+        }
+        if let Some([w, h]) = pictures::room(corner)
+            && !((0..=i32::from(w) - SIDE as i32).contains(&x) && usize::from(y) + SIDE <= usize::from(h))
+        {
+            return Err(format!("an item beside the hotbar lies within {w}x{h} pixels, not at {x} {y}"));
         }
         let look = Look::of(s).ok_or("there is no picture of this item")?;
         Ok(OnScreen { look, corner, x, y, drawn: false })
@@ -343,5 +348,7 @@ mod tests {
         assert_eq!(at(ScreenCorner::Top, DOWN), None);
         assert!(at(ScreenCorner::Top, DOWN + 1).unwrap().contains("200 pixels"));
         assert!(at(ScreenCorner::Hearts, 0).is_some() && OnScreen::new(&ItemStack::EMPTY, ScreenCorner::Top, 0, 0).is_err());
+        let beside = |x, y| OnScreen::new(&stack("stick", 0), ScreenCorner::BesideHotbar, x, y).is_ok();
+        assert!(beside(0, 0) && beside(18, 0) && !beside(19, 0) && !beside(-1, 0) && !beside(0, 1));
     }
 }
