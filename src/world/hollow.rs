@@ -29,7 +29,7 @@ pub fn hollow(c: &mut Chunk) {
     // What the game does with a chunk is of no use here, and can be larger than its blocks.
     c.extra = Default::default();
     c.missing = None;
-    let Some(seen) = seen(c) else { return };
+    let Some(seen) = seen(c, true) else { return };
     let deepslate = registry().block("deepslate").map_or(STONE, |b| b.default);
     for (si, keep) in seen.chunks_exact(16).enumerate() {
         if keep.iter().flatten().all(|&r| r == !0) {
@@ -72,9 +72,30 @@ pub fn hollow(c: &mut Chunk) {
     });
 }
 
+/// Whether somebody outside can see into a block: daylight is in it, or it is water deep down with nothing but
+/// water above it until there is daylight. (Most water without any is in caves.)
+pub(super) fn open(c: &Chunk, si: usize, i: usize) -> bool {
+    let lit = |si: usize, i: usize| c.sky[si + 1].get(i) > 0;
+    let (see_through, fluid) = clear(c.sections[si].blocks.get(i));
+    if !see_through || lit(si, i) || !fluid {
+        return see_through && lit(si, i);
+    }
+    let above = (si * 16 + (i >> 8) + 1..c.sections.len() * 16).map(|y| (y >> 4, (y & 15) << 8 | i & 255));
+    for (si, i) in above {
+        if !clear(c.sections[si].blocks.get(i)).0 {
+            return false;
+        }
+        if lit(si, i) {
+            return true;
+        }
+    }
+    false
+}
+
 /// What someone outside can see of a chunk: all that daylight reaches, and what is right behind
-/// it. None: that cannot be said, as it has no daylight.
-pub(super) fn seen(c: &Chunk) -> Option<Vec<Layer>> {
+/// it. `sides`: with all that may be seen from the chunks beside it. None: that cannot be said, as it
+/// has no daylight.
+pub(super) fn seen(c: &Chunk, sides: bool) -> Option<Vec<Layer>> {
     if !c.dim.has_skylight() {
         return None;
     }
@@ -118,7 +139,7 @@ pub(super) fn seen(c: &Chunk) -> Option<Vec<Layer>> {
         let (below, above) = (if y > 0 { &open[y - 1] } else { &none }, open.get(y + 1).unwrap_or(&none));
         std::array::from_fn(|z| {
             let beside = if z > 0 { l[z - 1] } else { 0 } | if z < 15 { l[z + 1] } else { 0 };
-            let side = if y < sides_from {
+            let side = if !sides || y < sides_from {
                 0
             } else if z == 0 || z == 15 {
                 !0

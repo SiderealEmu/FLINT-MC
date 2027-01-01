@@ -221,6 +221,21 @@ impl World {
         }
     }
 
+    /// Of these places in a section of a chunk, those that lie deep in the rock: who has the chunk as it is
+    /// sees nothing of them, and need not be told of them (`Bared`). The second list are the others. None:
+    /// nothing is left out here, or not all chunks around are there.
+    pub fn deep(&self, pos: ChunkPos, c: &Chunk, si: usize, places: &[u16]) -> Option<(Vec<u16>, Vec<u16>)> {
+        if !self.buries() || self.debug {
+            return None;
+        }
+        let near = self.around(pos);
+        if near.iter().filter(|c| c.is_some()).count() < 8 {
+            return None;
+        }
+        let rows = hidden(c, si..si + 1, |dx, dz| near[((dz + 1) * 3 + dx + 1) as usize].as_deref());
+        Some(places.iter().partition(|&&i| rows[i as usize >> 8][i as usize >> 4 & 15] >> (i & 15) & 1 != 0))
+    }
+
     /// Whether a packet that was made before all chunks around it were there is better made anew.
     pub(super) fn guesses_too_much(&self, pos: ChunkPos, h: &Hiding) -> bool {
         h.guess != 0 && around(pos).all(|(_, p)| self.is_loaded(p))
@@ -651,7 +666,7 @@ fn laid_open(p: ChunkPos, c: &Chunk, plain: &Plain, n: ChunkPos, beside: Option<
 /// How far around the eyes of a player nothing is hidden, in cubes of 4x4x4 blocks: at least 12
 /// blocks. (Who digs a tunnel as fast as they run is 3 blocks on after half a second, and reaches
 /// 5 blocks farther.)
-const CLOSE: i32 = 3;
+pub const CLOSE: i32 = 3;
 
 /// What a client was told of that is hidden in its chunks.
 #[derive(Default)]

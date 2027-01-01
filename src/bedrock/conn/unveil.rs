@@ -1,14 +1,19 @@
 //! Chunks that were shown from afar become the real ones where they are, block by block
 //! (`world::reveal` says why). What can be seen from outside is told of as soon as a chunk is
 //! within the real distance. Caves follow before the player can see them: those around, and to
-//! somebody in the dark whatever lies in their sight now or in a moment. What is in the rock,
-//! most of all that differs, is told of around those who stay for a moment and could dig it out. Nearest
+//! somebody in the dark whatever lies in their sight now or in a moment. What is in the rock just behind
+//! the walls of caves is told of around those who stay for a moment and could dig it out. Nearest
 //! first, and only so much at a time, as each block is work for the client.
+//!
+//! Most that differs lies deeper in the rock. Chunks that are sent whole leave that out
+//! (`world::buried`), and the same goes for it here: it is told of when the player's eyes are near, and the
+//! world tells everybody of what is laid open.
 
 use super::*;
 use crate::world::far::FarChunk;
 use crate::world::light::LightView;
-use crate::world::reveal::{Places, SIDES, Unlike, Ways, beside, way};
+use crate::world::buried;
+use crate::world::reveal::{Places, SIDES, Unlike, Ways, beside, seen_from_beside, way};
 use rustc_hash::FxHashSet;
 use std::collections::VecDeque;
 
@@ -33,6 +38,9 @@ const AT_ONCE: usize = 1024;
 /// As many times as many when they are in the player's sight.
 const SEEN_FASTER: usize = 3;
 
+/// In place of the number of a part: what can be seen through the chunks beside.
+const SIDES_OF: usize = usize::MAX;
+
 /// In which order blocks are told of.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Turn {
@@ -51,6 +59,10 @@ struct Veiled {
     unlike: Arc<Unlike>,
     /// How many parts of `unlike.open` the client was told of.
     open: usize,
+    /// Parts of the others that can be seen through the chunks beside this one, and which places the client
+    /// was told of for that. (They come again with the others.)
+    sides: Vec<Places>,
+    told: FxHashSet<(usize, u16)>,
     /// The parts of `unlike.caves` and `unlike.buried` it was not told of.
     caves: Vec<usize>,
     buried: Vec<usize>,
@@ -61,6 +73,10 @@ pub(super) struct Unveil {
     /// What the client was shown of the chunks it has only as seen from afar.
     pub shown: FxHashMap<ChunkPos, Arc<FarChunk>>,
     veiled: FxHashMap<ChunkPos, Veiled>,
+    /// What lies deep in the rock where the client has another block, and the cube of 4x4x4 blocks the
+    /// player's eyes were in when they were last near some of it.
+    deep: FxHashMap<ChunkPos, Vec<Places>>,
+    deep_at: Option<[i32; 3]>,
     /// The ways through the chunks it was told of, or will be.
     ways: FxHashMap<ChunkPos, Ways>,
     /// The sections around the player that are open to where they are, once that was worked out.
@@ -89,6 +105,7 @@ impl Unveil {
     pub fn retain(&mut self, keep: impl Fn(&ChunkPos) -> bool) {
         self.shown.retain(|p, _| keep(p));
         self.veiled.retain(|p, _| keep(p));
+        self.deep.retain(|p, _| keep(p));
         self.ways.retain(|p, _| keep(p));
         self.in_sight.retain(|s| keep(&ChunkPos { x: s[0], z: s[2] }));
     }
@@ -96,11 +113,37 @@ impl Unveil {
     /// The chunk was sent, as it is or (`shown`) as it looks from afar.
     pub fn sent(&mut self, p: ChunkPos, shown: Option<Arc<FarChunk>>) {
         self.veiled.remove(&p);
+        self.deep.remove(&p);
         self.ways.remove(&p);
         match shown {
             Some(f) => self.shown.insert(p, f),
             None => self.shown.remove(&p),
         };
+    }
+
+    /// Take what lies deep in the rock out of these cubes of 4x4x4 blocks.
+    fn take_deep(&mut self, chunks: impl Iterator<Item = ChunkPos>, cubes: impl Fn([i32; 3]) -> bool) -> Vec<(ChunkPos, Places)> {
+        let mut out = Vec::new();
+        for p in chunks {
+            let Some(parts) = self.deep.get_mut(&p) else { continue };
+            let low = crate::world::min_y() >> 2;
+            parts.retain_mut(|(si, list)| {
+                let at = |i: u16| [p.x << 2 | i as i32 >> 2 & 3, (*si as i32) << 2 | i as i32 >> 10, p.z << 2 | i as i32 >> 6 & 3];
+                let (now, later): (Vec<u16>, Vec<u16>) = list.iter().partition(|&&i| {
+                    let [x, y, z] = at(i);
+                    cubes([x, y + low, z])
+                });
+                if !now.is_empty() {
+                    out.push((p, (*si, now.into())));
+                    *list = later.into();
+                }
+                !list.is_empty()
+            });
+            if parts.is_empty() {
+                self.deep.remove(&p);
+            }
+        }
+        out
     }
 
     /// The sections at most `reach` away that can be looked at from section `at`: from one to the
@@ -154,18 +197,84 @@ impl Conn {
         if !unlike.open.is_empty() || !unlike.caves.is_empty() || !unlike.buried.is_empty() {
             let (caves, buried) = ((0..unlike.caves.len()).collect(), (0..unlike.buried.len()).collect());
             self.unveil.ways.insert(p, unlike.ways.clone());
-            self.unveil.veiled.insert(p, Veiled { unlike, open: 0, caves, buried });
+            self.unveil.veiled.insert(p, Veiled { unlike, open: 0, sides: Vec::new(), told: Default::default(), caves, buried });
             self.unveil.around = None;
             self.unveil.done = false;
         }
+        self.unveil_sides(p);
         true
     }
 
-    /// One block as the real chunk has it, with what belongs to it.
-    fn reveal_block(&mut self, [x, y, z]: [i32; 3], state: u16, real: &crate::world::chunk::Chunk) {
-        let state = self.shown_at([x, y, z], state);
-        self.update_block(x, y, z, state, true);
-        self.reveal_actor([x, y, z], state, real);
+    /// The client has another look of this chunk now: what can be seen through it of those beside it, and
+    /// through those of it, is told of as what can be seen from outside.
+    pub(super) fn unveil_sides(&mut self, p: ChunkPos) {
+        if self.unveil.veiled.is_empty() {
+            return;
+        }
+        for to in SIDES.into_iter().filter(|s| s[1] == 0) {
+            let n = ChunkPos { x: p.x + to[0], z: p.z + to[2] };
+            for (of, through, to) in [(p, n, to), (n, p, to.map(|v| -v))] {
+                let Some(v) = self.unveil.veiled.get(&of) else { continue };
+                if !self.loaded.contains(&through) {
+                    continue;
+                }
+                let look = match self.unveil.shown.get(&through) {
+                    Some(f) => Some(f.look()),
+                    None => self.world.real_chunk(through),
+                };
+                let Some(look) = look else { continue };
+                let parts = v.caves.iter().map(|&i| &v.unlike.caves[i]).chain(v.buried.iter().map(|&i| &v.unlike.buried[i]));
+                let seen: Vec<(usize, Vec<u16>)> = parts.map(|part| (part.0, seen_from_beside(part, &look, to).collect())).collect();
+                let v = self.unveil.veiled.get_mut(&of).expect("it is there");
+                for (si, mut list) in seen {
+                    list.retain(|i| v.told.insert((si, *i)));
+                    if !list.is_empty() {
+                        v.sides.push((si, list.into()));
+                        self.unveil.done = false;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Near the player's eyes the client knows all blocks as they are.
+    fn deep_turn(&mut self) {
+        if self.unveil.deep.is_empty() {
+            return;
+        }
+        let eye = [self.pos.x, self.pos.y + EYE, self.pos.z].map(|v| v.floor() as i32 >> 2);
+        if self.unveil.deep_at.replace(eye) == Some(eye) {
+            return;
+        }
+        let chunks = (0..9).map(|i| ChunkPos { x: (eye[0] >> 2) + i % 3 - 1, z: (eye[2] >> 2) + i / 3 - 1 });
+        let near = self.unveil.take_deep(chunks, |c| (0..3).all(|a| (c[a] - eye[a]).abs() <= buried::CLOSE));
+        self.tell_deep(near);
+    }
+
+    /// The client is about to be shown these blocks, which are not there: what can be seen beside them is to
+    /// be as it is.
+    pub(super) fn unveil_beside(&mut self, shown: impl IntoIterator<Item = ([i32; 3], u16)>) {
+        if self.unveil.deep.is_empty() {
+            return;
+        }
+        let places = shown.into_iter().filter(|s| !buried::rock(s.1)).flat_map(|(p, _)| SIDES.iter().map(move |s| std::array::from_fn(|a| (p[a] + s[a]) >> 2)));
+        let cubes: FxHashSet<[i32; 3]> = places.collect();
+        let chunks: std::collections::BTreeSet<(i32, i32)> = cubes.iter().map(|c| (c[0] >> 2, c[2] >> 2)).collect();
+        let near = self.unveil.take_deep(chunks.into_iter().map(|(x, z)| ChunkPos { x, z }), |c| cubes.contains(&c));
+        self.tell_deep(near);
+    }
+
+    fn tell_deep(&mut self, list: Vec<(ChunkPos, Places)>) {
+        for (p, part) in list {
+            match self.world.real_chunk(p) {
+                Some(real) => self.reveal_part(p, &part, &[], &real),
+                None => {
+                    // (It is told when it is there again.)
+                    self.unveil.deep.entry(p).or_default().push(part);
+                    self.unveil.deep_at = None;
+                }
+            }
+        }
     }
 
     fn reveal_actor(&mut self, [x, y, z]: [i32; 3], state: u16, real: &crate::world::chunk::Chunk) {
@@ -189,6 +298,7 @@ impl Conn {
     pub(super) fn unveil_turn(&mut self) {
         if self.stage == Stage::Playing {
             self.bared_turn();
+            self.deep_turn();
         }
         if self.unveil.veiled.is_empty() || self.stage != Stage::Playing {
             self.unveil.next = None;
@@ -231,6 +341,7 @@ impl Conn {
         for (p, v) in &self.unveil.veiled {
             let flat = (p.x - at[0]).pow(2) + (p.z - at[2]).pow(2);
             todo.extend((v.open..v.unlike.open.len()).map(|i| (Turn::Open, flat, *p, i)));
+            todo.extend((!v.sides.is_empty()).then_some((Turn::Open, flat, *p, SIDES_OF)));
             let far = |part: &Places| flat + (part.0 as i32 + lowest - at[1]).pow(2);
             for &i in &v.caves {
                 let part = &v.unlike.caves[i];
@@ -266,37 +377,45 @@ impl Conn {
             let Some(real) = self.world.real_chunk(p) else { continue };
             let Some(v) = self.unveil.veiled.get_mut(&p) else { continue };
             let unlike = v.unlike.clone();
-            let part = match turn {
+            let (mut sides, mut part) = (Vec::new(), None);
+            match turn {
+                Turn::Open if i == SIDES_OF => sides = std::mem::take(&mut v.sides),
                 Turn::Open => {
                     v.open = i + 1;
-                    &unlike.open[i]
+                    part = Some(&unlike.open[i]);
                 }
                 Turn::Seen | Turn::Around | Turn::Caves => {
                     v.caves.retain(|c| *c != i);
-                    &unlike.caves[i]
+                    part = Some(&unlike.caves[i]);
                 }
                 Turn::Buried => {
                     v.buried.retain(|b| *b != i);
-                    &unlike.buried[i]
+                    part = Some(&unlike.buried[i]);
                 }
-            };
-            if v.caves.is_empty() && v.buried.is_empty() && v.open == unlike.open.len() {
+            }
+            if v.caves.is_empty() && v.buried.is_empty() && v.sides.is_empty() && v.open == unlike.open.len() {
                 self.unveil.veiled.remove(&p);
             }
-            match turn {
-                Turn::Open => {
-                    for (at, state) in places(p, part, &real) {
-                        self.reveal_block(at, state, &real);
+            for part in sides.iter().chain(part) {
+                let others = match turn {
+                    Turn::Open => None,
+                    Turn::Seen | Turn::Around | Turn::Caves => {
+                        let walls = self.outer_walls(p, part.0, &unlike);
+                        Some(part.1.iter().copied().chain(walls).collect())
                     }
-                }
-                Turn::Seen | Turn::Around | Turn::Caves => {
-                    let walls = self.outer_walls(p, part.0, &unlike);
-                    let all = part.1.iter().copied().chain(walls).collect();
-                    self.reveal_part(p, &(part.0, all), &real);
-                }
-                Turn::Buried => self.reveal_part(p, part, &real),
+                    Turn::Buried => self.world.deep(p, &real, part.0, &part.1).map(|(deep, others)| {
+                        if !deep.is_empty() {
+                            self.unveil.deep.entry(p).or_default().push((part.0, deep.into()));
+                            self.unveil.deep_at = None;
+                        }
+                        others.into()
+                    }),
+                };
+                let others = others.map(|list| (part.0, list));
+                let part = others.as_ref().unwrap_or(part);
+                self.reveal_part(p, part, &unlike.dry, &real);
+                told += part.1.len();
             }
-            told += part.1.len();
             // (What is in sight cannot wait.)
             if told >= if turn == Turn::Seen { at_once * SEEN_FASTER } else { at_once } {
                 break;
@@ -366,45 +485,57 @@ impl Conn {
         chunk.is_some_and(|c| self.world.dim.contains_y(y) && c.light(true, x & 15, y - crate::world::min_y() + 16, z & 15) == 0)
     }
 
-    /// The hidden blocks of one section, all in one packet, as Mojang's server tells of blocks
-    /// that change together.
-    fn reveal_part(&mut self, p: ChunkPos, part: &Places, real: &Arc<crate::world::chunk::Chunk>) {
-        let water = data::java_to_bedrock()[data::generated::WATER as usize];
-        let (mut blocks, mut wet) = (Vec::with_capacity(part.1.len()), Vec::new());
-        let mut actors = Vec::new();
-        for (at, state) in places(p, part, real) {
+    /// Tell of these places of a section, which are as in `real`. `dry`: where the client has water that is
+    /// not there.
+    fn reveal_part(&mut self, p: ChunkPos, part: &Places, dry: &[Places], real: &Arc<crate::world::chunk::Chunk>) {
+        let dry = dry.iter().find(|d| d.0 == part.0).map_or(&[][..], |d| &d.1);
+        let (mut blocks, mut actors) = (Vec::with_capacity(part.1.len()), Vec::new());
+        for (i, (at, state)) in part.1.iter().zip(places(p, part, real)) {
             let state = self.shown_at(at, state);
-            let hash = data::java_to_bedrock()[state as usize];
-            self.border_uncover((at[0], at[1], at[2]));
-            // An item frame shown in that block stays while the block is air.
-            if hash == data::java_to_bedrock()[0] && self.decor_block_changed((at[0], at[1], at[2])) {
-                continue;
-            }
-            blocks.push((at, hash));
-            if crate::world::encode::bedrock_water_layer(state) {
-                wet.push((at, water));
-            }
-            if real.block_entities.contains_key(&crate::world::chunk::be_key(at[0], at[1], at[2])) {
+            blocks.push((at, state, crate::world::encode::bedrock_water_layer(state) || dry.binary_search(i).is_ok()));
+            if crate::world::encode::has_bedrock_actor(state) {
                 actors.push((at, state));
             }
         }
-        let y = (part.0 as i32) * 16 + crate::world::min_y();
-        self.send(UPDATE_SUB_CHUNK_BLOCKS, |b| {
-            b.block_pos(p.x * 16, y, p.z * 16);
-            for list in [&blocks, &wet] {
-                b.uvar(list.len() as u32);
-                for &([x, y, z], hash) in list {
-                    b.block_pos(x, y, z);
-                    b.uvar(hash);
-                    b.uvar(0b11); // neighbours | network
-                    b.uvar64(0); // no falling block it comes from or becomes
-                    b.uvar(0);
-                }
-            }
-        });
+        self.blocks_of_section([p.x, part.0 as i32 + (crate::world::min_y() >> 4), p.z], blocks);
         for (at, state) in actors {
             self.reveal_actor(at, state, real);
         }
+    }
+
+    /// Show blocks of one section, all in one packet, as Mojang's server tells of blocks that change
+    /// together: where each is, what it is, and `Event::BlockChanged::layer`.
+    pub(super) fn blocks_of_section(&mut self, section: [i32; 3], mut list: Vec<([i32; 3], u16, bool)>) {
+        let hashes = data::java_to_bedrock();
+        list.retain(|&(at, state, _)| {
+            self.border_uncover((at[0], at[1], at[2]));
+            // An item frame shown in that block stays while the block is air.
+            hashes[state as usize] != hashes[0] || !self.decor_block_changed((at[0], at[1], at[2]))
+        });
+        if list.is_empty() {
+            return;
+        }
+        // (The order is free: the one that packs best, see `blocks::Shared`.)
+        list.sort_unstable_by_key(|&([x, y, z], state, _)| (hashes[state as usize], y, z, x));
+        let put = |b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32| {
+            b.block_pos(x, y, z);
+            b.uvar(hash);
+            b.uvar(0b11); // neighbours | network
+            b.uvar64(0); // no falling block it comes from or becomes
+            b.uvar(0);
+        };
+        self.send(UPDATE_SUB_CHUNK_BLOCKS, |b| {
+            let [x, y, z] = section.map(|v| v * 16);
+            b.block_pos(x, y, z);
+            b.uvar(list.len() as u32);
+            for &(at, state, _) in &list {
+                put(b, at, hashes[state as usize]);
+            }
+            b.uvar(list.iter().filter(|l| l.2).count() as u32);
+            for &(at, state, _) in list.iter().filter(|l| l.2) {
+                put(b, at, liquid(state));
+            }
+        });
     }
 }
 

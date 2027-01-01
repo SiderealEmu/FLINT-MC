@@ -66,6 +66,11 @@ impl FarChunk {
         Arc::new(FarChunk { chunk, java: RwLock::new(None), bedrock: RwLock::new(None), sent: AtomicU32::new(now), unlike: OnceLock::new(), saved })
     }
 
+    /// What it looks like.
+    pub fn look(&self) -> Arc<Chunk> {
+        self.chunk.glance()
+    }
+
     fn drop_packets(&self) {
         (*self.java.write(), *self.bedrock.write()) = (None, None);
     }

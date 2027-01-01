@@ -337,7 +337,7 @@ On by default (`[far_terrain] enabled = false` turns it off). Chunks within `rea
 
 If you set the main `view_distance` to a number, far terrain keeps to it too, so `view_distance = 10` still means nobody is sent more than 10 chunks. The Nether, the End, and flat worlds always use real chunks out to the main `view_distance`. Mobs, items, and other players are shown only on real chunks. A `flint.toml` written before far terrain was on by default has `enabled = false` in it; change that line to turn it on.
 
-Previously visited chunks show player-built structures from afar using only skylight-exposed blocks (`src/world/hollow.rs`). When a Bedrock player walks into `real_distance`, Flint sends block diffs (`src/world/reveal.rs`) instead of replacing the entire chunk, avoiding Bedrock's chunk-reload flash.
+Previously visited chunks show player-built structures from afar using only skylight-exposed blocks (`src/world/hollow.rs`). When a Bedrock player walks into `real_distance`, Flint sends block diffs (`src/world/reveal.rs`) instead of replacing the entire chunk, avoiding Bedrock's chunk-reload flash. The diffs of a section go out in one packet, as soon as the blocks can be seen, be it through the chunk beside; rock that lies deep behind other rock is told of only within 12 blocks of the player's eyes or when something lays it bare, as in whole chunks (`src/world/buried.rs`).
 
 ### Idle Chunk Pre-Generation <a id="land-made-ahead"></a>
 

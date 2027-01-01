@@ -793,6 +793,11 @@ pub fn bedrock_actor_here(x: i32, y: i32, z: i32, state: u16, be: Option<&crate:
     Some(c)
 }
 
+/// Whether a block comes with a block actor on Bedrock.
+pub fn has_bedrock_actor(state: u16) -> bool {
+    bedrock_has_actor()[registry().block_index(state) as usize]
+}
+
 /// Which blocks have a block actor on Bedrock, by block index.
 fn bedrock_has_actor() -> &'static [bool] {
     static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
