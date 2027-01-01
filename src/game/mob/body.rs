@@ -114,6 +114,8 @@ struct Told {
     to: Placed,
     start: u32,
     until: u32,
+    /// What the clients' display says: where it was sent last, and in how many ticks.
+    sent: (Placed, u32),
 }
 
 /// What all bones have in common for Java viewers.
@@ -689,7 +691,7 @@ pub fn watch(m: &mut Mob, watched: bool) {
         b.size = size(m);
         b.changed = false;
         let now = b.age;
-        b.bones = stand(m, &b, 0).into_iter().map(|p| Told { from: p, to: p, start: now, until: now }).collect();
+        b.bones = stand(m, &b, 0).into_iter().map(|p| Told { from: p, to: p, start: now, until: now, sent: (p, 0) }).collect();
     }
     b.watched = watched;
     m.body = Some(b);
@@ -736,26 +738,38 @@ impl Dress {
     }
 }
 
-const POSE: u64 = 1 << meta::DISPLAY_TRANSLATION
-    | 1 << meta::DISPLAY_LEFT_ROTATION
-    | 1 << meta::DISPLAY_SCALE
-    | 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION
-    | 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS;
-const DRESS: u64 = 1 << meta::ENTITY_SHARED_FLAGS
-    | 1 << meta::ENTITY_CUSTOM_NAME
-    | 1 << meta::ENTITY_CUSTOM_NAME_VISIBLE
-    | 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE
-    | 1 << meta::DISPLAY_VIEW_RANGE
-    | 1 << meta::ITEM_DISPLAY_ITEM_STACK
-    | 1 << meta::ITEM_DISPLAY_ITEM_DISPLAY;
+/// A glide begins with this, wherever it goes.
+const START: u64 = 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS;
+
+/// What else has a client make up anew how a bone stands.
+const AFRESH: u64 = 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE | 1 << meta::ITEM_DISPLAY_ITEM_STACK;
+
+impl Dress {
+    /// Which values of a bone are others than they were for `old`. `k`: the first one has the name;
+    /// `hand`: what it holds in that hand is all there is of it.
+    fn unlike(&self, old: &Dress, k: usize, hand: Option<usize>) -> u64 {
+        // (A hit colours the bones, and what it wears is drawn on them.)
+        let item = match hand {
+            Some(h) => self.held.get(h) != old.held.get(h),
+            None => self.hurt != old.hurt || self.wears != old.wears,
+        };
+        let name = k == 0 && self.name != old.name;
+        u64::from(self.glows != old.glows) << meta::ENTITY_SHARED_FLAGS
+            | u64::from(name) << meta::ENTITY_CUSTOM_NAME
+            | u64::from(name) << meta::ENTITY_CUSTOM_NAME_VISIBLE
+            | u64::from(self.light != old.light) << meta::DISPLAY_BRIGHTNESS_OVERRIDE
+            | u64::from(self.unseen != old.unseen) << meta::DISPLAY_VIEW_RANGE
+            | u64::from(item) << meta::ITEM_DISPLAY_ITEM_STACK
+    }
+}
 
 impl Body {
-    /// The entity data of the `k`th display, gliding there in `ticks`. Without `all` only
-    /// what `POSE` names is right.
-    fn data(&self, k: usize, ticks: u32, all: bool) -> Arc<Synced> {
+    /// The entity data of the `k`th display, as it was sent last. Without `all` only how it
+    /// stands is right.
+    fn data(&self, k: usize, all: bool) -> Arc<Synced> {
         let mut d = Data::new(id::ITEM_DISPLAY);
         super::decor::display::define(&mut d, id::ITEM_DISPLAY);
-        let to = &self.bones[k].to;
+        let (to, ticks) = self.bones[k].sent;
         d.set(meta::DISPLAY_TRANSLATION, Value::Vec3(to.at));
         d.set(meta::DISPLAY_LEFT_ROTATION, Value::Quat(to.turn));
         d.set(meta::DISPLAY_SCALE, Value::Vec3(to.size));
@@ -822,7 +836,7 @@ impl Body {
 pub fn show(m: &Mob, at: [f64; 3], out: &mut Vec<MobSpawn>) {
     let Some(b) = m.body.as_deref().filter(|b| b.watched) else { return };
     let first = first(m, Some(b));
-    let bones = (0..b.bones.len()).map(|k| (id::ITEM_DISPLAY, b.data(k, 0, true)));
+    let bones = (0..b.bones.len()).map(|k| (id::ITEM_DISPLAY, b.data(k, true)));
     let shade = b.shade().map(|(ty, data, _)| (ty, data));
     let last = b.bones.len() + SHADE - 1;
     for (k, (ty, data)) in bones.chain(shade).enumerate() {
@@ -907,7 +921,7 @@ impl Body {
         }
         let dress = Dress::of(m, self);
         let dressed = dress != self.dress;
-        self.dress = dress;
+        let was = std::mem::replace(&mut self.dress, dress);
         if dressed || self.changed {
             let shade = Shade::of(m, m.passengers.len() + self.bones.len(), self.dress.unseen);
             if shade != std::mem::replace(&mut self.shade, shade) {
@@ -939,22 +953,30 @@ impl Body {
             let mut there = false;
             if let Some(n) = glide {
                 let to = on(n);
-                there = apart(&from, &to, reach) < SAME;
+                // (Not if the client has it on its way to somewhere else.)
+                there = told.until <= now && apart(&from, &to, reach) < SAME;
                 // One that stands still is looked at again later.
                 let until = now + if there && !moves { GLIDES[0] } else { n };
-                self.bones[k] = if there { Told { from, to: from, start: now, until } } else { Told { from, to, start: now, until } };
+                self.bones[k] = Told { from, to: if there { from } else { to }, start: now, until, ..told };
             }
-            if dressed || glide.is_some() && !there {
-                let left = self.bones[k].until - now;
-                out.push(MobUpdate::Data {
-                    id: first + k as i32,
-                    data: self.data(k, left, dressed),
-                    dirty: if dressed { POSE | DRESS } else { POSE },
-                    health: 0.0,
-                    max_health: 0.0,
-                });
-                // The client begins a new glide from where it has the bone.
-                self.bones[k] = Told { from, start: now, ..self.bones[k] };
+            let mut dirty = if dressed { self.dress.unlike(&was, k, k.checked_sub(self.shape.drawn.len())) } else { 0 };
+            // `Display.tick`: with another item or brightness a client has the bone glide from where it
+            // is, but by the clock of the glide before. So they come with the start of a new one.
+            if glide.is_some() && !there || dirty & AFRESH != 0 {
+                // What is new of how it is to stand, and that a glide begins: now, from where the
+                // client has the bone.
+                let b = &mut self.bones[k];
+                (b.from, b.start) = (from, now);
+                let (old, new) = (b.sent, (b.to, b.until.saturating_sub(now)));
+                b.sent = new;
+                dirty |= START
+                    | u64::from(old.0.at != new.0.at) << meta::DISPLAY_TRANSLATION
+                    | u64::from(old.0.turn != new.0.turn) << meta::DISPLAY_LEFT_ROTATION
+                    | u64::from(old.0.size != new.0.size) << meta::DISPLAY_SCALE
+                    | u64::from(old.1 != new.1) << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION;
+            }
+            if dirty != 0 {
+                out.push(MobUpdate::Data { id: first + k as i32, data: self.data(k, dressed), dirty, health: 0.0, max_health: 0.0 });
             }
         }
     }

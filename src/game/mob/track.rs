@@ -616,6 +616,16 @@ pub fn spawn(m: &Mob) -> MobSpawn {
     }
 }
 
+/// One nobody was told of before this pass is known with all it has: that came along with its spawn.
+/// (Vanilla says it all a second time, which changes nothing.) Goes before its first `changes`, in
+/// the same pass as its spawn.
+pub fn told_at_birth(m: &mut Mob) {
+    if m.tracker.ticks == 0 {
+        m.data.take_dirty();
+        m.attrs.changed = 0;
+    }
+}
+
 /// The `scale` attribute, for Bedrock (`Synced::grown`).
 fn grown(m: &Mob) -> f32 {
     if m.t.has(MobType::LIVING) { m.attrs.get(super::types_gen::attr::SCALE) as f32 } else { 1.0 }
