@@ -3364,8 +3364,8 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
-        // (Who played a Bedrock world alone has no name in it.)
-        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
+        // (First, so that nothing of who is turned away stays here.)
+        let (language, played_on) = (self.tongue(uuid), self.game_of(uuid));
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
@@ -3419,7 +3419,6 @@ impl Sim {
         let accounts = self.cmd.admin.settings.online_mode;
         self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name && (!accounts || p.snap.edition == edition));
         let saved = self.away_back(uuid).or(saved);
-        let (language, played_on) = (self.tongue(uuid), self.game_of(uuid));
         // A resumed player keeps the entity id its client knows itself by.
         let id = match resume {
             Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
@@ -3434,6 +3433,9 @@ impl Sim {
             // of another one then, as of all the rest.)
             _ => self.alloc_id(),
         };
+        // (Who played a Bedrock world alone has no name in it. They have it only once, so nobody gets it
+        // who is turned away.)
+        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
         // Whether they were here before the update, and never left as far as anybody knows; and
         // whether their game joins anew for it.
         let stays = resume.is_some() || self.expects(uuid);

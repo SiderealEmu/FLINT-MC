@@ -74,6 +74,28 @@ fn who_may_not_come_in_hears_why() {
     assert_eq!(why, Text::key("multiplayer.disconnect.not_whitelisted"));
 }
 
+/// Who played a Bedrock world alone gets what they had there when they first come in, and it waits
+/// for them while they may not.
+#[test]
+fn what_waits_for_a_player_is_kept_until_they_are_let_in() {
+    let mut s = sim("waits");
+    let mut had = crate::nbt::Compound::new();
+    had.insert("XpLevel", crate::nbt::Tag::Int(9));
+    let mut file = crate::nbt::Compound::new();
+    file.insert("name", crate::nbt::Tag::String("Ann".into()));
+    file.insert("player", crate::nbt::Tag::Compound(had));
+    std::fs::create_dir_all(s.world.dir.join("players")).unwrap();
+    player::write_file(&s.world.dir.join("players/bedrock_owner.dat"), &file).unwrap();
+    let ann = Uuid::from_u128(5);
+    run(&mut s, "whitelist on");
+    s.handle(ToGame::Speaks { uuid: ann, language: "de_de".into() });
+    assert!(come(&mut s, ann, "Ann").0.is_err());
+    assert!(s.tongues.is_empty(), "nothing is remembered of who was turned away");
+    run(&mut s, "whitelist off");
+    let (info, _rx) = come(&mut s, ann, "Ann");
+    assert_eq!(s.players[&info.ok().unwrap().id].xp_level, 9);
+}
+
 #[test]
 fn nobody_hits_items_arrows_or_themselves() {
     let mut s = sim("cheats");
