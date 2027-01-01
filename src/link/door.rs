@@ -20,6 +20,10 @@ use tokio::sync::{Notify, mpsc, oneshot};
 const TOGETHER: Duration = Duration::from_millis(1);
 /// Chunks nobody has seen for so many seconds go.
 const UNSEEN: u32 = 15;
+const TIDY: Duration = Duration::from_secs(5);
+
+/// Worth a line in the log, for whoever looks for what takes long.
+const SLOW: Duration = Duration::from_millis(2);
 
 /// Who waits for an answer.
 enum Waits {
@@ -124,12 +128,18 @@ fn read(end: &mut End, m: Option<&[u8]>) -> Result<Down> {
 /// What the door's players do, and what land they need, on its way to the machine.
 async fn up(mut said: post::Rx<ToGame>, mut asks: mpsc::UnboundedReceiver<Ask>, desk: Arc<Desk>, out: mpsc::Sender<Vec<u8>>) {
     let mut writes = End::new(None);
+    let mut tidied = Instant::now();
     loop {
+        let gone = if tidied.elapsed() >= TIDY { writes.outlived() } else { Vec::new() };
         let mut frame = Frame::default();
         let mut put = |u: Up| match writes.write(&u) {
             Ok(b) => frame.put(&b),
             Err(e) => log::error!("something cannot be told to the machine: {e}"),
         };
+        if !gone.is_empty() {
+            put(Up::Forget(gone));
+            tidied = Instant::now();
+        }
         tokio::select! {
             m = said.recv() => match m {
                 Some(m) => put(desk.over(m)),
@@ -190,7 +200,7 @@ impl Door {
                     }
                 }
             }
-            if tidied.elapsed() >= Duration::from_secs(5) {
+            if tidied.elapsed() >= TIDY {
                 tidied = Instant::now();
                 for w in self.worlds.open() {
                     w.let_go_unseen(UNSEEN);
@@ -201,7 +211,11 @@ impl Door {
     }
 
     fn read(&mut self, m: Option<&[u8]>) -> Result<()> {
+        let begun = Instant::now();
         let d = read(&mut self.reads, m)?;
+        if begun.elapsed() > SLOW {
+            log::debug!("{:?} to read {} bytes: {}", begun.elapsed(), m.map_or(0, <[u8]>::len), d.name());
+        }
         self.take(d)
     }
 
@@ -241,6 +255,7 @@ impl Door {
                 }
                 self.batch.clear();
             }
+            Down::Forget(all) => self.reads.forget(&all),
             Down::Gone(id) => _ = self.players.remove(&id),
         }
         Ok(())

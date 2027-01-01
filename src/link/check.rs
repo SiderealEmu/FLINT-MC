@@ -58,7 +58,7 @@ fn plain(s: String) -> String {
     out
 }
 
-/// What is told again and again goes over once, as long as both ends still have it.
+/// What is told again and again goes over once, for as long as somebody has it.
 #[test]
 fn large_things_go_over_once() {
     let (mut out, mut into) = (End::new(None), End::new(None));
@@ -75,11 +75,19 @@ fn large_things_go_over_once() {
     assert!(Arc::ptr_eq(&a, &b));
     assert_eq!(a.nodes.len(), trees[0].nodes.len());
     assert_eq!(a.command("tp"), trees[0].command("tp"));
-    // More of them than are kept: the first has to go over whole again.
+    // When nobody has one any more, both ends let go of it, and only of that.
+    let mut trees = trees;
     for t in &trees[1..] {
         into.read::<Event>(&out.write(&tell(t)).unwrap()).unwrap();
     }
-    let whole = out.write(&tell(&trees[0])).unwrap();
-    assert!(whole.len() > 10_000);
-    of(into.read(&whole).unwrap());
+    assert!(out.outlived().is_empty());
+    let (gone, weak) = (trees.remove(0), Arc::downgrade(&a));
+    drop((gone, a, b));
+    let gone = out.outlived();
+    assert!(gone == [0] && weak.upgrade().is_some());
+    into.forget(&gone);
+    assert!(weak.upgrade().is_none());
+    let last = out.write(&tell(&trees[18])).unwrap();
+    assert!(last.len() < 100);
+    of(into.read(&last).unwrap());
 }

@@ -22,6 +22,8 @@ pub enum Up {
     Land(Ask),
     /// Whether a player is named in the server's list.
     Listed(i32, bool),
+    /// What is not meant any more (`End::outlived`).
+    Forget(Vec<u32>),
 }
 
 /// A machine speaks.
@@ -38,6 +40,8 @@ pub enum Down {
     To(Vec<(i32, Vec<u32>)>),
     /// The game has nothing more to say to this player.
     Gone(i32),
+    /// What is not meant any more (`End::outlived`).
+    Forget(Vec<u32>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +51,19 @@ pub enum Answer {
     Menu(Menu),
     /// The game is not there any more.
     None,
+}
+
+impl Down {
+    /// What it is, for the log.
+    pub fn name(&self) -> String {
+        match self {
+            Down::Home(..) => "the world".into(),
+            Down::Event(e) => format!("{e:?}").chars().take(70).collect(),
+            Down::Land(_) => "land".into(),
+            Down::Answer(..) => "an answer".into(),
+            _ => "the rest".into(),
+        }
+    }
 }
 
 /// What the door cannot know of the world by itself, as nothing is in its own folder.

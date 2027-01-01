@@ -9,3 +9,5 @@ pub mod words;
 
 #[cfg(test)]
 pub mod check;
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,6 @@
 # One World on Several Machines
 
-**Status: being built.** Nothing here can be used yet, and a server on one machine stays exactly as it is.
+**Status: being built.** One door in front of one server [can be tried](#trying-a-door); more than that cannot yet. A server on one machine stays exactly as it is.
 
 The goal: one world, without borders players can notice, on as many machines as it needs. Every machine ticks in step, so the whole world keeps one pace, and vanilla's rules hold everywhere. The machines stand in one data centre or one home network.
 
@@ -54,10 +54,37 @@ The mirror is the same `World` type without generator, ticks or files. The machi
 ### Steps
 
 1. Every `Event` can be written and read (`src/link`): done. Recordings leave some out; a link does not. In the tests everything that is sent to a player goes over a link on the way and has to come out as it was.
-2. The mirror, filled from a real world in the same process. The tests compare what players get.
-3. The link over TCP, with its handshake, and a program that is only a door.
+2. The mirror (`src/world/mirror.rs`): done. It asks for the chunks its players look at, and hears of every part of them that changes. What it is told is never older than the events that follow. The tests build at random and compare the packets of both editions.
+3. The link over TCP, with its handshake, and a program that is only a door (`src/link`): done, apart from what is listed [below](#trying-a-door).
 4. Several links for one door: a player's messages go to the owner of the land they stand on.
 5. A door that stays while the machine behind it is replaced. Today's [live update](live-updates.md) becomes a case of this.
+
+### Trying a Door <a id="trying-a-door"></a>
+
+An experiment, for test worlds. On the machine with the world, in `flint.toml`:
+
+```toml
+[link]
+bind = "10.0.0.11:25580"   # an address in your own network
+secret = "a long random text"
+```
+
+On the other machine, a folder with the same Flint, the same `plugins` folder, and a `flint.toml` with the same secret (`bind` stays out) and the addresses players join at. There:
+
+```
+flint --door 10.0.0.11:25580
+```
+
+Players who join there are in the world of the first machine, together with those who join it directly.
+
+- **The link is not encrypted.** Both ends prove that they know the secret, without saying it, but whoever can read your network can read what goes over it. Never open its port to the internet.
+- Both ends have to be the same build with the same blocks and items; a door that is not is refused, and says why.
+- Login, encryption, skins, resource packs and the server list are the door's, with the settings of its own `flint.toml`. The game's settings are those of the server.
+- When the server stops, its doors close. When a door stops, its players leave, as if their connections had broken.
+
+What is missing: land beyond the simulated distance ([far terrain](technical.md)), worlds that plugins make while the server runs, and blocks that data packs add if the door's folder does not have them.
+
+Measured on one machine with 4 cores: 50 walking players cost the server as much through a door as without one (about 120 ms of CPU per second), and the door about 100 ms per second.
 
 ### Later: a Door for Separate Servers
 

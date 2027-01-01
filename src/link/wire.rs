@@ -9,15 +9,12 @@
 use crate::replay::pack::{Error, Reader, Writer};
 use crate::world::Worlds;
 use crate::world::dim::Dim;
+use rustc_hash::FxHashMap;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::any::Any;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::sync::Arc;
-
-/// So many large things are kept to be named by number, at both ends the same ones.
-const KEPT: usize = 16;
 
 type Large = Arc<dyn Any + Send + Sync>;
 
@@ -26,8 +23,10 @@ type Large = Arc<dyn Any + Send + Sync>;
 pub struct End {
     /// The reader's worlds.
     worlds: Option<Arc<Worlds>>,
-    /// Large things that went over, the newest last.
-    kept: VecDeque<(u32, Large)>,
+    /// Large things that went over, to be named by number from then on.
+    kept: FxHashMap<u32, Large>,
+    /// The writer's numbers of them, by where they lie.
+    numbers: FxHashMap<usize, u32>,
     next: u32,
 }
 
@@ -63,14 +62,28 @@ impl End {
         self.with(|| Reader::new(b).take())
     }
 
-    fn keep(&mut self, t: Large) -> u32 {
-        let n = self.next;
+    fn keep(&mut self, n: u32, t: Large) {
+        self.kept.insert(n, t);
+    }
+
+    fn number(&mut self, t: Large) {
+        self.numbers.insert(Arc::as_ptr(&t).addr(), self.next);
+        self.keep(self.next, t);
         self.next = self.next.wrapping_add(1);
-        if self.kept.len() == KEPT {
-            self.kept.pop_front();
-        }
-        self.kept.push_back((n, t));
-        n
+    }
+
+    /// Lets go of what only this (the writer's) end still has. The reader has to hear of these numbers
+    /// before anything that is written later.
+    pub fn outlived(&mut self) -> Vec<u32> {
+        let gone: Vec<u32> = self.kept.iter().filter(|(_, t)| Arc::strong_count(t) == 1).map(|(n, _)| *n).collect();
+        self.forget(&gone);
+        self.numbers.retain(|_, n| self.kept.contains_key(n));
+        gone
+    }
+
+    /// The writer will not speak of these any more.
+    pub fn forget(&mut self, gone: &[u32]) {
+        gone.iter().for_each(|n| _ = self.kept.remove(n));
     }
 }
 
@@ -128,12 +141,12 @@ pub mod once {
     use super::*;
 
     pub fn serialize<T: Serialize + Any + Send + Sync, S: Serializer>(v: &Arc<T>, s: S) -> Result<S::Ok, S::Error> {
-        let known = here(|e| e.kept.iter().find(|(_, k)| std::ptr::addr_eq(Arc::as_ptr(k), Arc::as_ptr(v))).map(|k| k.0)).flatten();
+        let known = here(|e| e.numbers.get(&Arc::as_ptr(v).addr()).copied()).flatten();
         match known {
             Some(n) => (n, None::<&T>).serialize(s),
             None => {
                 let r = (here(|e| e.next).unwrap_or(0), Some(&**v)).serialize(s)?;
-                here(|e| e.keep(v.clone()));
+                here(|e| e.number(v.clone()));
                 Ok(r)
             }
         }
@@ -141,12 +154,12 @@ pub mod once {
 
     pub fn deserialize<'de, T: Deserialize<'de> + Any + Send + Sync, D: Deserializer<'de>>(d: D) -> Result<Arc<T>, D::Error> {
         match <(u32, Option<T>)>::deserialize(d)? {
-            (_, Some(v)) => {
+            (n, Some(v)) => {
                 let v = Arc::new(v);
-                here(|e| e.keep(v.clone()));
+                here(|e| e.keep(n, v.clone()));
                 Ok(v)
             }
-            (n, None) => here(|e| e.kept.iter().find(|k| k.0 == n).map(|k| k.1.clone())).flatten().and_then(|k| k.downcast().ok()).ok_or_else(|| D::Error::custom("something is meant that never came")),
+            (n, None) => here(|e| e.kept.get(&n).cloned()).flatten().and_then(|k| k.downcast().ok()).ok_or_else(|| D::Error::custom("something is meant that never came")),
         }
     }
 }

@@ -6,6 +6,7 @@
 //! Bedrock client that sees the player. A Java player's skin is turned into the same format (`from_java`);
 //! players with no skin at all get a built-in one.
 
+use crate::link::wire;
 use crate::net::buf::{DecodeError, DResult, Put, Reader};
 use crate::net::deflate::{Deflater, inflate};
 use crate::skin::flatten::Source;
@@ -448,6 +449,7 @@ impl Skin {
 #[derive(Clone)]
 pub struct SkinData(Arc<Pressed>);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Pressed {
     /// The skin up to the mark that tells a game to show it, compressed.
     pressed: Arc<[u8]>,
@@ -521,16 +523,16 @@ impl std::fmt::Debug for SkinData {
     }
 }
 
-/// Saved and handed on as it was encoded.
+/// Saved and handed on as it was encoded; to another machine of this world as it is, and only once.
 impl serde::Serialize for SkinData {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        self.encoded().serialize(s)
+        if wire::linked() { wire::once::serialize(&self.0, s) } else { self.encoded().serialize(s) }
     }
 }
 
 impl<'de> serde::Deserialize<'de> for SkinData {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<SkinData, D::Error> {
-        Ok(SkinData::new(&Vec::<u8>::deserialize(d)?))
+        if wire::linked() { wire::once::deserialize(d).map(SkinData) } else { Ok(SkinData::new(&Vec::<u8>::deserialize(d)?)) }
     }
 }
 

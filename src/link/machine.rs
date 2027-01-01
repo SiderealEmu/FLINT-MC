@@ -21,8 +21,13 @@ const IDLE: Duration = Duration::from_millis(25);
 const SOON: Duration = Duration::from_millis(4);
 /// How often it looks whether the server as a whole says something else.
 const STATE: Duration = Duration::from_millis(200);
+/// How often it looks for what nobody needs any more.
+const TIDY: Duration = Duration::from_secs(5);
 /// A frame gets no longer than this, give or take a message.
 const LONG: usize = 1 << 20;
+
+/// Worth a line in the log, for whoever looks for what takes long.
+const LARGE: usize = 50_000;
 
 /// What came of a question.
 type Done = (u64, Answer, Option<post::Rx<Arc<Event>>>);
@@ -42,6 +47,7 @@ struct Machine {
     done: mpsc::UnboundedSender<Done>,
     state: Option<State>,
     state_at: Instant,
+    tidied: Instant,
     rt: tokio::runtime::Handle,
 }
 
@@ -69,6 +75,7 @@ pub fn serve(pipe: Pipe, game: GameHandle, home: &Home, name: String) -> std::io
             done,
             state: None,
             state_at: now,
+            tidied: now,
             rt: rt.clone(),
         };
         log::info!("The door {name} is open");
@@ -138,6 +145,7 @@ impl Machine {
                     let Some(w) = self.game.worlds.opened(a.dim()) else { continue };
                     self.feeds.entry(a.dim().index()).or_insert_with(|| Feed::new(w)).ask(a);
                 }
+                Ok(Up::Forget(all)) => self.reads.forget(&all),
                 Ok(Up::Listed(id, allows)) => self.game.set_listing(id, allows),
                 Ok(Up::Say(_)) => {
                     log::warn!("A door said something that no player can say, and is shut");
@@ -176,7 +184,12 @@ impl Machine {
 
     fn put(&mut self, d: &Down) {
         match self.writes.write(d) {
-            Ok(b) => self.frame.put(&b),
+            Ok(b) => {
+                if b.len() >= LARGE {
+                    log::debug!("{} bytes for a door: {}", b.len(), d.name());
+                }
+                self.frame.put(&b)
+            }
             // (Everything that is told can be written: the tests see to that.)
             Err(e) => log::error!("something cannot be told to a door: {e}"),
         }
@@ -262,6 +275,14 @@ impl Machine {
         }
         for id in gone {
             self.put(&Down::Gone(id));
+        }
+        drop(told);
+        if self.tidied.elapsed() >= TIDY {
+            self.tidied = Instant::now();
+            let gone = self.writes.outlived();
+            if !gone.is_empty() {
+                self.put(&Down::Forget(gone));
+            }
         }
         self.flush().await?;
         Ok(more)
