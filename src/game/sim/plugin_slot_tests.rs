@@ -208,6 +208,36 @@ fn who_filled_a_stash_is_saved_with_it() {
     assert!(written, "both");
 }
 
+/// The same when a plugin moves it: it takes something from a player and puts it into a stash.
+#[test]
+fn whom_a_plugin_took_it_from_is_saved_with_it() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = rt.enter();
+    let Some((mut s, a, _rx)) = shown("slots-plugin-together") else { return };
+    let (b, _brx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let uuid = s.players[&b].snap.uuid;
+    put(&mut s, b, 0, "diamond", 5);
+    s.save_player(&s.players[&b], true);
+    let (dir, path) = (s.world.dir.clone(), player::data_path(&s.world.dir, &uuid));
+    let has = || player::read_file(&path).unwrap().list("Inventory").map_or(0, <[_]>::len);
+
+    // What is done to a player alone has nothing to do with stashes.
+    let item = s.inventory(b)[0].clone();
+    s.set_slot(b, 0, None).unwrap();
+    assert!(s.plugins.stashes.movers().is_empty());
+    s.set_stash_item("menus", "worn", 0, item).unwrap();
+    assert_eq!((has(), s.plugins.stashes.movers().into_iter().collect::<Vec<_>>()), (1, vec![uuid]));
+
+    s.handle(ToGame::Leave { id: a });
+    assert!(s.plugins.stashes.movers().is_empty());
+    let file = dir.join("data/flint/stashes/menus/worn.dat");
+    let written = (0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        file.exists() && has() == 0
+    });
+    assert!(written, "both");
+}
+
 /// Pictures for menus, of a plugin each and with a layer.
 fn pictures(of: &[(&str, &str, u8)]) -> impl Drop + use<> {
     use crate::plugin::content::{Declared, Registry, check, tests::with_content};

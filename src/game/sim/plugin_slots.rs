@@ -250,6 +250,13 @@ impl Sim {
         Ok(self.plugins.stashes.remove(&self.worlds.overworld.dir, s))
     }
 
+    /// A plugin changed what this player has: they are saved with the stashes that plugins change.
+    pub(super) fn handled(&mut self, id: i32) {
+        if let Some(p) = self.players.get(&id) {
+            self.plugins.stashes.handled(p.snap.uuid);
+        }
+    }
+
     /// Write the stashes that changed, and with them the players who moved something in or out: after a crash
     /// it must not be in both, or in neither.
     pub(super) fn save_stashes_and_movers(&mut self) {

@@ -3364,6 +3364,7 @@ impl pl::Host for Sim {
             return Err(pl::fails::NO_PLAYER.into());
         }
         self.enter_player(id);
+        self.handled(id);
         let max = proto.max_stack().max(1) as u32;
         let mut remaining = item.count as u32;
         while remaining > 0 {
@@ -3446,6 +3447,7 @@ impl pl::Host for Sim {
         let stack = slot_stack(item)?;
         let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         p.inv.set(slot as usize, stack);
+        self.handled(id);
         Ok(())
     }
 
@@ -3456,6 +3458,7 @@ impl pl::Host for Sim {
     fn set_cursor_item(&mut self, id: i32, item: Option<&pl::ItemStack>) -> Result<(), String> {
         let stack = slot_stack(item)?;
         self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?.inv.set_cursor(stack);
+        self.handled(id);
         Ok(())
     }
 
@@ -3485,11 +3488,14 @@ impl pl::Host for Sim {
         let n = p.ender.len();
         *p.ender.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
         p.ender_version = p.ender_version.wrapping_add(1);
+        self.handled(id);
         Ok(())
     }
 
     fn set_ender_chest(&mut self, id: i32, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
-        self.plug_set_ender_chest(id, items)
+        self.plug_set_ender_chest(id, items)?;
+        self.handled(id);
+        Ok(())
     }
 
     fn container(&mut self, pos: pl::BlockPos) -> Option<Vec<Option<pl::ItemStack>>> {
