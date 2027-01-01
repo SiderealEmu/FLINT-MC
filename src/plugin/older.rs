@@ -46,6 +46,10 @@ use wit_parser::{Function, InterfaceId, PackageId, Resolve, Type, TypeDefKind, T
 /// The oldest version whose plugins still run.
 pub const OLDEST: (u64, u64) = (0, 51);
 
+/// How many pages of memory a translator can have at most (3.3 GB). No other memory has just that limit: by
+/// it whoever makes the memories (`memories`) knows that there is nothing in this one between two calls.
+pub const MOST_PAGES: u64 = 51_497;
+
 /// The package all of the plugin API is in.
 const PACKAGE: (&str, &str) = ("flint", "plugin");
 
@@ -412,6 +416,7 @@ fn passed_on(translator: &[u8], from: &str, same: &BTreeMap<&str, &str>) -> Resu
 
 #[cfg(test)]
 mod tests {
+    use super::super::memories;
     use super::super::runtime::{API, API_VERSION};
     use super::*;
     use std::sync::{Arc, Mutex};
@@ -639,7 +644,9 @@ world plugin {
     }
 
     fn play_with(wasm: &[u8], names: &[&str]) -> (Store<StoreLimits>, wasmtime::component::Instance, Asked) {
-        let engine = Engine::default();
+        let mut cfg = wasmtime::Config::new();
+        memories::from_here(&mut cfg);
+        let engine = Engine::new(&cfg).unwrap();
         let code = Code::new(&engine, wasm).unwrap();
         let mut linker = Linker::<StoreLimits>::new(&engine);
         let asked = Asked::default();
@@ -679,7 +686,7 @@ world plugin {
     fn all_goes_to_an_older_plugin_and_back() {
         let (v, wasm) = carried(&echo(THEN), NOW).unwrap();
         assert_eq!(v, "0.51.0");
-        let (mut store, plugin, asked) = play(&wasm);
+        let ((mut store, plugin, asked), mut memories) = memories::of(|| play(&wasm));
         let thing = record(&[
             ("size", Val::Float64(9.0)),
             ("mood", one("red")),
@@ -765,9 +772,16 @@ world plugin {
         // An event it has never heard of.
         assert_eq!(call(&mut store, &plugin, "news", &[thing.clone()]), one("unhandled"));
 
-        // Memory is used again: a megabyte each time, 24 at most.
+        // Memory is used again: a megabyte each time, 24 at most. And nothing in it is needed between two
+        // calls: nobody writes it to the disk. (The plugin here is made as a translator is.)
         let big = with(&thing, &[("id", text(&"x".repeat(1 << 20)))]);
-        for _ in 0..100 {
+        for i in 0..100 {
+            if i % 3 == 1 {
+                // SAFETY: the plugin does not run.
+                unsafe { memories.all_away() };
+                #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+                assert_eq!((memories.own(), memories.filed()), (0, 0));
+            }
             assert_eq!(call(&mut store, &plugin, "swap", &[big.clone(), Val::Bool(true), Val::U32(1)]), seen(&"x".repeat(1 << 20)));
         }
     }
