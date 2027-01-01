@@ -276,6 +276,10 @@ enabled = false
 keep_days = 30            # 0 = keep forever
 folder = "history"
 
+[live_stats]              # /stats: live server figures in the sidebar
+who = "operators"         # who may see them: operators | everyone | nobody
+on_join = false           # show them to everyone who may see them as soon as they join
+
 [skins]                   # cross-edition skins (docs/skins.md)
 java_to_bedrock = true
 bedrock_to_java = true
@@ -284,6 +288,21 @@ geyser_lookup = true      # fallback lookup against api.geysermc.org
 offline_lookup = false    # lookup Java skins by username when online_mode = false
 cache = "cache/skins"
 ```
+
+### Live Server Stats (`/stats`) <a id="live-stats"></a>
+
+`/stats` puts the server's own figures in the sidebar of whoever types it, on Java and Bedrock, and takes them off again. They are updated once a second:
+
+| Line | What it says |
+| --- | --- |
+| TPS | Ticks per second, counted by the clock over the last 10 seconds (not worked out from how long ticks take) |
+| Tick time | How long a tick took on average over the last 10 seconds, and how long it may take |
+| Slowest tick | The longest of the last 1,200 ticks (a minute) |
+| CPU | Cores kept busy by the whole Flint process over the last 10 seconds, and how many it may use |
+| Memory | Memory the whole process has in use, as the operating system counts it |
+| Players, Entities, Chunks | Of all dimensions together; chunks are those loaded in full |
+
+Only operators (level 2) may use it at first. To let everybody on a public server see for themselves, set `who = "everyone"` under `[live_stats]`, and `on_join = true` to have the figures on their screen right away. Typed on the console, `stats` prints them once. If a plugin has a `/stats` of its own, Flint's is called `/livestats`. Code: `src/game/sim/live_stats.rs`.
 
 ### Command-Line Options <a id="options-at-the-start"></a>
 

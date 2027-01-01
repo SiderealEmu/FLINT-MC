@@ -50,6 +50,9 @@ mod backup_tests;
 mod history_tests;
 mod cross_save;
 mod source;
+mod live_stats;
+#[cfg(test)]
+mod live_stats_tests;
 #[cfg(test)]
 mod replay_tests;
 mod replays;
@@ -792,6 +795,7 @@ use levels::Players;
 #[derive(Clone, Debug)]
 pub struct Settings {
     pub replays: crate::config::ReplaysConfig,
+    pub live_stats: crate::config::LiveStatsConfig,
     pub max_players: usize,
     /// The longest chunk radius a client is sent, in worlds without surface chunks
     /// (`Sim::view_in`).
@@ -844,7 +848,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, first_tick: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
+            replays: Default::default(), live_stats: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, first_tick: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
     }
 }
 
@@ -1578,9 +1582,11 @@ impl Sim {
         let tick = self.tick;
         let of = |p: &Player| {
             let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
-            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, busy: p.busy(tick), at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
+            let busy = super::Busy { live_stats: self.sees_stats(p.snap.id), ..p.busy(tick) };
+            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, busy, at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
         };
         let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, of(p))).collect();
+        self.live_stats_rest();
         // Their games stay in the dimensions they are in.
         let in_use: Vec<Dim> = Dim::all().filter(|&d| self.players.any_in(d)).collect();
         self.finish_taking_back();
@@ -3306,6 +3312,7 @@ impl Sim {
     /// A player's connection is gone.
     fn leave(&mut self, id: i32) {
         self.cmd.ips.remove(&id);
+        self.live_stats_leave(id);
         self.cameras_forget(id);
         self.adv_leave(id);
         self.cmd.borders.forget(id);
@@ -3616,6 +3623,7 @@ impl Sim {
         self.tick_rate_sync(id);
         // (`ServerLevel.onTrackingStart`.)
         self.in_ent_level(id, |s| s.update_sleeping_list());
+        self.live_stats_join(id, resume.map(|r| r.busy.live_stats));
         self.plugin_join(id);
     }
 
@@ -3952,6 +3960,7 @@ impl Sim {
         self.flush();
         self.guard_tick();
         self.tick_replays();
+        self.tick_live_stats();
         self.light_up_in_time();
         self.tick_rate_end(started);
         self.debug.tick_done(started);

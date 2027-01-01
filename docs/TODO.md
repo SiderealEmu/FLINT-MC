@@ -1278,6 +1278,8 @@ What has been built since the list began, and the ideas that are left (see
   ([how it works](backups.md))
 - [x] A history of who changed what, and taking back one player's or one area's changes
   ([how it works](rollbacks.md))
+- [x] The server's live figures on a player's screen, on both editions: `/stats`
+  ([what it shows, and who may see it](technical.md#live-stats))
 - [x] Players on older Java versions can join, with nothing to install: 1.20 to 26.4
   ([how it looks to them](older-java.md))
 - [ ] The [future additions](../README.md#future-additions) in the README, in that order:
