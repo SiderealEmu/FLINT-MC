@@ -7,7 +7,7 @@ real devices, and Flint's own extras. Small differences from vanilla are fixed a
 A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
 always shows where Flint stands.
 
-Last updated: 30 December 2026.
+Last updated: 1 January 2027.
 
 ## Milestones
 
@@ -1223,7 +1223,7 @@ What has been built since the list began, and the ideas that are left (see
 - [x] Path finding remembers what the ground is between searches (a path costs about half)
 - [x] Skip repeated work: sections know in which layers blocks tick at random, heightmaps follow
   each change, light is worked out once a tick and only for what changed
-- [ ] SIMD noise for world generation
+- [x] Noise for world generation worked out four, eight or sixteen values at a time
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [x] Compressed storage for idle chunks, and region files read and unpacked on all cores, off
       the connections (reading the NBT in place, without a tree in between, would save at most
