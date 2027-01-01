@@ -110,7 +110,10 @@ impl Play {
 
     /// Some bodies are gone from this client: so is what was on them.
     pub(super) fn undress(&mut self, players: &[i32]) {
-        for player in players.iter().filter(|_| !(self.on_bodies.is_empty() && self.riders.is_empty())) {
+        if self.on_bodies.is_empty() && self.riders.is_empty() {
+            return;
+        }
+        for player in players {
             self.riders.remove(player);
             let worn = self.on_bodies.remove(player);
             let gone: Vec<i32> = worn.iter().flat_map(|on| &on.models).map(|m| m.id).filter(|id| self.entities.remove(id)).collect();
