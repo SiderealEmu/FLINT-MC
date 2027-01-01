@@ -88,6 +88,14 @@ pub fn entity_data(b: &mut Vec<u8>, id: i32, data: &Synced, mut mask: u64) -> bo
             b.u8(data.get(i).as_byte() & !flag::GLOWING | flag::INVISIBLE);
             continue;
         }
+        if i == meta::ITEM_DISPLAY_ITEM_STACK
+            && data.ty == types_id::ITEM_DISPLAY
+            && let Value::Item(item) = data.get(i)
+            && let Some(plain) = models::without_notes(item)
+        {
+            plain.write_java_plain(b);
+            continue;
+        }
         write_value(b, s, data.get(i));
     }
     b.u8(0xff);
@@ -571,6 +579,27 @@ mod tests {
     use super::*;
     use crate::game::mob::decor::mannequin;
     use crate::nbt::Tag;
+
+    /// Flint's notes on a model stay with the server; what others write into an item is sent.
+    #[test]
+    fn a_model_is_sent_without_notes() {
+        let sent = |note: &str| {
+            let mut item = ItemStack::new(1, 1);
+            item.set_component("item_model", Tag::String("a:b".into()));
+            let mut data = crate::nbt::Compound::new();
+            data.insert(note, Tag::String("a:b".into()));
+            item.set_component("custom_data", Tag::Compound(data));
+            let mut d = crate::game::mob::data::Data::new(types_id::ITEM_DISPLAY);
+            d.set(meta::ITEM_DISPLAY_ITEM_STACK, Value::Item(item));
+            let mut b = Vec::new();
+            assert!(entity_data(&mut b, 7, &d.snapshot(), 1 << meta::ITEM_DISPLAY_ITEM_STACK));
+            b
+        };
+        let has = |b: &[u8], what: &str| b.windows(what.len()).any(|w| w == what.as_bytes());
+        let (model, other) = (sent(models::MODEL), sent("mine"));
+        assert!(has(&model, "a:b") && !has(&model, models::MODEL));
+        assert!(has(&other, "a:b") && has(&other, "mine"));
+    }
 
     /// `VecDelta.Stepped` and `PositionPath.Stepped`: where it bounced on the way comes along.
     #[test]

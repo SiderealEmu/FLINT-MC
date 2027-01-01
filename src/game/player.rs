@@ -141,6 +141,8 @@ pub struct Player {
     /// The tick the player last moved more than a hundredth of a block in one step (0: its
     /// last step was smaller); Bedrock shows others as moving from it (stance.rs).
     pub move_tick: u64,
+    /// What there is right around them (`sim/nook.rs`).
+    pub nook: parking_lot::Mutex<super::sim::nook::Nook>,
     /// What Java viewers were last told of this player's position (vanilla `ServerEntity`).
     pub tracker: super::mob::track::PlayerTracker,
     /// What `tracker` last knew the player to do.
@@ -752,6 +754,7 @@ impl Player {
             has_look: false,
             moved: false,
             move_tick: 0,
+            nook: Default::default(),
             tracker: Default::default(),
             doing_told: Default::default(),
             inv: Inventory::default(),

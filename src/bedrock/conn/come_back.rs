@@ -44,12 +44,18 @@ fn own_port(cfg: &Config) -> u16 {
 }
 
 impl Conn {
+    /// (Whoever came through a proxy goes back to it: to this server itself they cannot go.)
+    fn way_back(&self) -> Option<(String, u16)> {
+        let near = if self.through_proxy() { IpAddr::from([0; 4]) } else { self.link.peer().ip() };
+        way_back(&self.came_by, near, own_port(&self.cfg))
+    }
+
     /// Whether the player finds back when they are sent out: a live update asks.
     pub(super) fn returns_turn(&mut self) {
         let alone = self.split.subs.iter().all(Option::is_none);
         if let Some(reg) = self.reg.as_ref().filter(|_| self.told_alone != Some(alone)) {
             self.told_alone = Some(alone);
-            reg.returns(alone && self.cfg.upgrade.bedrock_rejoin && way_back(&self.came_by, self.link.peer().ip(), own_port(&self.cfg)).is_some());
+            reg.returns(alone && self.cfg.upgrade.bedrock_rejoin && self.way_back().is_some());
         }
     }
 
@@ -57,7 +63,7 @@ impl Conn {
     /// here, and that the game knows nothing of.)
     pub(super) async fn send_out(mut self, mut rx: mpsc::Receiver<Datagram>) {
         self.game.send(ToGame::ExpectBack { uuid: self.uuid, name: self.name.clone(), patience: PATIENCE });
-        if let Some((host, port)) = way_back(&self.came_by, self.link.peer().ip(), own_port(&self.cfg)) {
+        if let Some((host, port)) = self.way_back() {
             log::info!("{}'s game joins again by itself (at {host}, port {port}): it cannot learn of what is new otherwise", self.name);
             self.transfer(&host, port);
             self.flush_batch();

@@ -343,6 +343,11 @@ impl Tuner {
         Self { limits, device, class, local, requested: 0, client_max: 0, own: None, pressure: 0, only_late: false, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
+    /// Where the player is turned out to be another place than it seemed.
+    pub fn set_local(&mut self, local: bool) {
+        self.local = local;
+    }
+
     /// The server's view distance is another one now, or a plugin has one of this player's `own`.
     /// `set`: what somebody has set it to while the server runs.
     pub fn server_view(&mut self, view: i32, own: Option<i32>, set: Option<i32>) {

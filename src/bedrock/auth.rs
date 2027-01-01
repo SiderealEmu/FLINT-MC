@@ -254,6 +254,51 @@ fn split_request(req: &[u8]) -> Option<(serde_json::Value, String)> {
 
 /// Verify a login request. `keys` = None skips token signature checks (offline mode).
 pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, String> {
+    read_login(req, keys.map_or(Voucher::Nobody, Voucher::Services)).map(|(id, _)| id)
+}
+
+/// Why a login through a proxy does not count.
+#[derive(Debug, PartialEq)]
+pub enum Unproven {
+    /// The proxy does not say where the player is (`use_login_extras` in WaterdogPE's settings).
+    NoExtras,
+    NotSignedIn,
+    Broken(String),
+}
+
+/// Who a proxy says a player is, and where they are. WaterdogPE has checked the login that the player's game sent
+/// and writes another, signed with a key of its own for this player. That anybody can do, so whoever calls this
+/// knows that it is the proxy (net/proxy.rs).
+///
+/// Who it is stands in the token. What the proxy adds to the client's own words (`Waterdog_*`) says the rest;
+/// it overwrites what a client says there itself. `online`: only who is signed in to Xbox Live.
+pub fn verify_by_proxy(req: &[u8], online: bool) -> Result<(Identity, std::net::IpAddr), Unproven> {
+    let (mut id, said) = read_login(req, Voucher::Itself).map_err(Unproven::Broken)?;
+    let address = said["Waterdog_IP"].as_str().ok_or(Unproven::NoExtras)?;
+    let address = address.split('%').next().and_then(|a| a.parse::<std::net::IpAddr>().ok()).ok_or_else(|| Unproven::Broken("the proxy names no address of the player".into()))?;
+    if online {
+        if id.xuid.is_empty() || said["Waterdog_Auth"] != true {
+            return Err(Unproven::NotSignedIn);
+        }
+        (id.authenticated, id.verified) = (true, true);
+    } else if id.xuid.is_empty() {
+        // (WaterdogPE has one UUID for all who are not signed in.)
+        id.uuid = uuid_from_xuid(&format!("offline:{}", id.name.to_lowercase()));
+    }
+    Ok((id, address.to_canonical()))
+}
+
+/// Who says that a token is true.
+enum Voucher<'a> {
+    Nobody,
+    /// Minecraft's services.
+    Services(&'a OidcKeys),
+    /// The key it names.
+    Itself,
+}
+
+/// Who a login request is from, and what the client says besides.
+fn read_login(req: &[u8], voucher: Voucher) -> Result<(Identity, serde_json::Value), String> {
     let (outer, raw) = split_request(req).ok_or("malformed login request")?;
     let chain: Vec<String> = match &outer["Certificate"] {
         serde_json::Value::String(s) => serde_json::from_str::<serde_json::Value>(s).ok().and_then(|c| c["chain"].as_array().cloned()),
@@ -268,13 +313,18 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     let mut id = if let Some(tok) = token {
         let j = parse_jwt(tok).ok_or("malformed multiplayer token")?;
         let mut authenticated = false;
-        if let Some(k) = keys {
-            k.verify(&j)?;
-            authenticated = j.claims["xid"].as_str().is_some_and(|x| !x.is_empty());
-        }
-        let verified = keys.is_some();
         let c = &j.claims;
         let key = c["cpk"].as_str().and_then(parse_key).ok_or("token without a client key")?;
+        match voucher {
+            Voucher::Nobody => {}
+            Voucher::Services(k) => {
+                k.verify(&j)?;
+                authenticated = c["xid"].as_str().is_some_and(|x| !x.is_empty());
+            }
+            Voucher::Itself if j.header["alg"] == "ES384" && verify_es384(&j, &key) && time_ok(c) => {}
+            Voucher::Itself => return Err("the login is none of the proxy's own".into()),
+        }
+        let verified = matches!(voucher, Voucher::Services(_));
         let xuid = c["xid"].as_str().unwrap_or("").to_string();
         let uuid = c["leguuid"].as_str().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or_else(|| if xuid.is_empty() { Uuid::new_v4() } else { uuid_from_xuid(&xuid) });
         Identity {
@@ -293,13 +343,15 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
             primary_playfab_id: c[PRIMARY_PLAYFAB_ID].as_str().map(str::to_string),
             device: Device::unknown(),
         }
+    } else if matches!(voucher, Voucher::Itself) {
+        return Err("login without a token".into());
     } else {
         legacy_chain(&chain)?
     };
 
     // Client data must be signed by the identity's key.
     let cd = parse_jwt(&raw).ok_or("malformed client data")?;
-    if keys.is_some() && !verify_es384(&cd, &id.key) {
+    if !matches!(voucher, Voucher::Nobody) && !verify_es384(&cd, &id.key) {
         return Err("client data is not signed by the player's key".into());
     }
     if id.name.is_empty() {
@@ -324,7 +376,7 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     if id.name.is_empty() {
         return Err("login without a name".into());
     }
-    Ok(id)
+    Ok((id, cd.claims))
 }
 
 /// The device details in the client data. Missing or out-of-range values count as not said.
@@ -649,6 +701,46 @@ mod tests {
             format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
         };
         assert!(verify_login(&request(&token(AUDIENCE, "k1"), &forged), Some(&keys)).is_err());
+    }
+
+    /// WaterdogPE signs a player's login anew, with a key of its own (its `HandshakeUtils`).
+    #[test]
+    fn a_proxy_says_who_a_player_is() {
+        let (own, other) = (SecretKey::generate(), SecretKey::generate());
+        let cpk = STANDARD.encode(own.public_key().to_public_key_der().unwrap().as_bytes());
+        let sign = |claims: serde_json::Value, key: &SecretKey| {
+            let h = serde_json::json!({ "alg": "ES384", "x5u": cpk });
+            let s = format!("{}.{}", URL_SAFE_NO_PAD.encode(h.to_string()), URL_SAFE_NO_PAD.encode(claims.to_string()));
+            let sig: Signature = SigningKey::from(key).sign(s.as_bytes());
+            format!("{s}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+        };
+        let token = |xuid: &str, name: &str| serde_json::json!({ "cpk": cpk, "leguuid": uuid_from_xuid(xuid).to_string(), "iat": now(), "exp": now() + 86400, "xname": name, "mid": "AAAA1111", "iss": "self", "aud": AUDIENCE, "xid": xuid });
+        let extras = |auth: bool| {
+            let mut c = serde_json::json!({ "ThirdPartyName": "Somebody", "Waterdog_XUID": "1", "Waterdog_IP": "203.0.113.9" });
+            if auth {
+                c["Waterdog_Auth"] = true.into();
+            }
+            c
+        };
+        let login = |t: &serde_json::Value, c: &serde_json::Value| request(&sign(t.clone(), &own), &sign(c.clone(), &own));
+        let alex = token("2535428000000000", "Alex");
+        let (id, address) = verify_by_proxy(&login(&alex, &extras(true)), true).unwrap();
+        assert!(id.authenticated && id.verified && address == std::net::IpAddr::from([203, 0, 113, 9]));
+        // The same player as without the proxy, by the token and not by what stands beside it.
+        assert_eq!((id.name.as_str(), id.xuid.as_str(), id.uuid), ("Alex", "2535428000000000", uuid_from_xuid("2535428000000000")));
+        let why = |req: &[u8], online| verify_by_proxy(req, online).map(|(id, _)| id.name).unwrap_err();
+        assert_eq!(why(&login(&alex, &extras(false)), true), Unproven::NotSignedIn);
+        assert_eq!(why(&login(&token("", "Alex"), &extras(true)), true), Unproven::NotSignedIn);
+        assert_eq!(why(&login(&alex, &serde_json::json!({ "Waterdog_Auth": true })), true), Unproven::NoExtras);
+        let broken = |req: &[u8]| matches!(why(req, false), Unproven::Broken(_));
+        assert!(broken(&request(&sign(alex.clone(), &other), &sign(extras(true), &own))));
+        assert!(broken(&request(&sign(alex.clone(), &own), &sign(extras(true), &other))));
+        assert!(broken(&login(&serde_json::json!({ "cpk": cpk, "xname": "Alex", "xid": "1", "exp": now() - 3600 }), &extras(true))));
+        // Such a login is worth nothing to a server without a proxy.
+        assert!(verify_login(&login(&alex, &extras(true)), Some(&OidcKeys::new("1.26.70"))).is_err());
+        // Offline: everybody is somebody else, and the same one again.
+        let who = |name: &str| verify_by_proxy(&login(&token("", name), &extras(false)), false).map(|(id, _)| (id.uuid, id.authenticated)).unwrap();
+        assert!(who("Alex") == who("alex") && who("Alex") != who("Steve") && !who("Alex").1);
     }
 
     /// Split screen in online mode: a sub-client's login must be signed and name the

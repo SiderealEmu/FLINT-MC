@@ -42,6 +42,8 @@ impl Cipher {
 #[serde(default)]
 pub struct Record {
     peer: String,
+    /// The player's own address, where a proxy told it.
+    address: Option<std::net::IpAddr>,
     /// The address its player joined at (come_back.rs).
     came_by: String,
     uuid: String,
@@ -316,7 +318,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     let (tx, events) = crate::game::post::post();
     let skin = c.java_skin();
     c.say_language();
-    let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, skin, c.profile.clone(), None, Some(peer.ip()), Some(resume_game), tx).await;
+    let join = c.game.join_as(c.uuid, c.name.clone(), Edition::Bedrock, skin, c.profile.clone(), None, Some(c.ip()), Some(resume_game), tx).await;
     let ok = match join {
         Ok(join) => c.resume_game(join, events, &rec),
         Err(reason) => {
@@ -355,6 +357,8 @@ impl Conn {
         self.own_id = rec.own_id.as_deref().and_then(|u| Uuid::parse_str(u).ok()).unwrap_or(uuid);
         self.name = rec.name.as_str().into();
         self.came_by = rec.came_by.clone();
+        self.address = rec.address;
+        self.tune.tuner.set_local(crate::net::tune::is_local(self.ip()));
         self.profile = rec.profile.as_ref().map(|p| {
             Arc::new(BedrockProfile { xuid: p.xuid.clone(), skin: SkinData::new(&STANDARD_NO_PAD.decode(&p.skin).unwrap_or_default()), platform: p.platform, device_id: p.device_id.clone(), sub: p.sub })
         });
@@ -451,6 +455,7 @@ impl Conn {
         let (objectives, boss) = self.shown_by_commands();
         Record {
             peer: self.link.peer().to_string(),
+            address: self.address,
             came_by: self.came_by.clone(),
             uuid: self.uuid.to_string(),
             own_id: (self.own_id != self.uuid).then(|| self.own_id.to_string()),

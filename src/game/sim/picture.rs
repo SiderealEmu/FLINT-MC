@@ -27,6 +27,14 @@ pub struct Kept {
     read: [Mark; 3],
 }
 
+/// What a picture has besides the entities.
+struct SmallParts {
+    teams: Teams,
+    /// How players move, and those who carry them; what riders press.
+    moves: Option<(Vec<(i32, [f64; 3])>, Vec<mob::steer::RideInput>)>,
+    raids: Vec<mob::raid::RaidInfo>,
+}
+
 fn item(id: i32, e: &Entity) -> Option<ItemEnt> {
     match &e.body {
         Body::Item { stack, pickup_delay } if !stack.is_empty() => Some(ItemEnt { id, pos: e.pos, stack: stack.clone(), delayed: *pickup_delay > 0 }),
@@ -48,8 +56,9 @@ impl Sim {
         for m in self.mobs.list.values().filter(|m| !m.removed) {
             s.put_kin(m.id, Some(m));
         }
-        self.picture_items(&mut s);
-        self.finish_picture(&mut s, true);
+        s.set_items(self.picture_items());
+        let parts = self.small_parts(true);
+        self.finish_picture(&mut s, parts);
         // (They move when all the turns are over.)
         s.set_ships(self.ships());
         s
@@ -75,35 +84,54 @@ impl Sim {
     }
 
     /// Dropped items, for the mobs that pick things up.
-    fn picture_items(&self, s: &mut Scene) {
-        s.set_items(self.entities.iter().filter_map(|(&id, e)| item(id, e)).collect());
+    fn picture_items(&self) -> Vec<ItemEnt> {
+        let mut items: Vec<ItemEnt> = self.entities.iter().filter_map(|(&id, e)| item(id, e)).collect();
+        items.sort_unstable_by_key(|i| i.id);
+        items
     }
 
     /// The small parts, looked up each time; `moved`: how players move, and those who carry
     /// them, may have changed too.
-    fn finish_picture(&self, s: &mut Scene, moved: bool) {
-        s.set_teams(self.scene_teams());
-        if s.sequences.is_none() {
-            s.sequences = Some(self.sequences.clone());
-        }
-        s.set_open(self.openers.keys().copied());
-        if moved {
+    fn small_parts(&self, moved: bool) -> SmallParts {
+        let moves = moved.then(|| {
             // `handleClientTickEnd`: a client that sent no move in its last tick stands still.
             let steered = self.players.values().filter_map(|p| p.vehicle).filter(|v| self.mobs.list.get(v).is_some_and(|m| m.controller.is_some()));
             let mut moves: Vec<_> = steered.map(|v| (v, self.known_motion(v))).collect();
             moves.extend(self.players.keys().map(|&p| (p, self.known_motion(p))).filter(|m| m.1 != [0.0; 3]));
             moves.sort_unstable_by_key(|m| m.0);
             moves.dedup_by_key(|m| m.0);
-            s.set_moves(moves);
             let riders = self
                 .players
                 .values()
                 .filter(|p| p.vehicle.is_some())
                 .map(|p| mob::steer::RideInput { player: p.snap.id, keys: p.ride_keys, stick: p.ride_stick, server: p.server_steers })
                 .collect();
+            (moves, riders)
+        });
+        SmallParts { teams: self.scene_teams(), moves, raids: self.raid_infos() }
+    }
+
+    fn finish_picture(&self, s: &mut Scene, parts: SmallParts) {
+        s.set_teams(parts.teams);
+        if s.sequences.is_none() {
+            s.sequences = Some(self.sequences.clone());
+        }
+        s.set_open(self.openers.keys().copied());
+        if let Some((moves, riders)) = parts.moves {
+            s.set_moves(moves);
             s.set_riders(riders);
         }
-        s.set_raids(self.raid_infos());
+        s.set_raids(parts.raids);
+    }
+
+    /// Whether a picture has the small parts as they are now.
+    fn is_finished(&self, s: &Scene, parts: &SmallParts) -> bool {
+        let (now, raids, _) = s.moves_and_more();
+        *s.teams() == parts.teams
+            && s.sequences.is_some()
+            && self.openers.keys().eq(s.open())
+            && parts.moves.as_ref().is_none_or(|(moves, riders)| now == moves && s.riders() == riders)
+            && raids == parts.raids
     }
 
     /// The teams and who is on them.
@@ -158,7 +186,8 @@ impl Sim {
     /// `carried`: a player rides the one who moved last.
     pub(super) fn keep_picture(&mut self, mut k: Kept, carried: bool) {
         if carried {
-            self.finish_picture(Arc::make_mut(&mut k.scene), true);
+            let parts = self.small_parts(true);
+            self.finish_picture(Arc::make_mut(&mut k.scene), parts);
         }
         k.read = self.picture_marks();
         self.mobs.kept = Some(k);
@@ -221,6 +250,40 @@ impl Sim {
             return None;
         }
         let now = self.world.game_time();
+        let players: Cow<[i32]> = players.map_or_else(|| self.players.keys().copied().collect(), Into::into);
+        let mut moved = new_tick || !players.is_empty() || lights.is_none();
+        // Most of what was touched looks as it did.
+        let (mut other, mut gone) = (Vec::new(), Vec::new());
+        for &id in &*players {
+            let old = k.scene.get(id);
+            match self.players.get_here(&id).filter(|p| !p.body_gone()) {
+                // Players come before all mobs, in the list's own order.
+                Some(_) if !k.scene.knows(id) => return None,
+                Some(p) => {
+                    let e = player_ent(p, now);
+                    // Tamed animals go by their owner's team.
+                    if teams && old.is_some_and(|old| old.team != e.team) {
+                        return None;
+                    }
+                    if old != Some(&e) {
+                        other.push(e);
+                    }
+                }
+                // (Who asks for a player by the id of a mob is in the log too.)
+                None if old.is_some_and(|e| e.player) => gone.push(id),
+                None => {}
+            }
+        }
+        let items = if lights.is_none() { Some(self.picture_items()).filter(|i| i != k.scene.moves_and_more().2) } else { None };
+        let lights = lights.unwrap_or_default();
+        if !new_tick && mobs.is_empty() && other.is_empty() && gone.is_empty() && items.is_none() && lights.is_empty() {
+            let parts = self.small_parts(moved);
+            if self.is_finished(&k.scene, &parts) {
+                // (Mobs may go on being thought ahead by it.)
+                k.read = self.picture_marks();
+                return Some(k);
+            }
+        }
         // (Copied if somebody up the stack still reads the last one.)
         if let Some(loans) = self.mobs.loans.as_ref().filter(|_| Arc::strong_count(&k.scene) > 1) {
             loans.recall();
@@ -238,24 +301,10 @@ impl Sim {
         if new_tick || mobs.iter().any(|id| self.mobs.moving.contains_key(id) || s.has_ship(*id)) {
             s.set_ships(self.ships());
         }
-        let players: Cow<[i32]> = players.map_or_else(|| self.players.keys().copied().collect(), Into::into);
-        let mut moved = new_tick || !players.is_empty() || lights.is_none();
-        for &id in &*players {
-            match self.players.get_here(&id).filter(|p| !p.body_gone()) {
-                // Players come before all mobs, in the list's own order.
-                Some(_) if !s.knows(id) => return None,
-                Some(p) => {
-                    let e = player_ent(p, now);
-                    // Tamed animals go by their owner's team.
-                    if teams && s.get(id).is_some_and(|old| old.team != e.team) {
-                        return None;
-                    }
-                    s.put(e);
-                }
-                // (Who asks for a player by the id of a mob is in the log too.)
-                None if s.get(id).is_some_and(|e| e.player) => s.take_out(id),
-                None => {}
-            }
+        other.into_iter().for_each(|e| s.put(e));
+        gone.into_iter().for_each(|id| s.take_out(id));
+        if let Some(items) = items {
+            s.set_items(items);
         }
         let mut put = |id: i32| {
             let m = self.mobs.list.get(&id).filter(|m| !m.removed);
@@ -296,10 +345,11 @@ impl Sim {
                 None => s.item(*id).is_none(),
             }
         };
-        if !lights.is_some_and(|l| l.iter().all(told)) {
-            self.picture_items(s);
+        if !lights.iter().all(told) {
+            s.set_items(self.picture_items());
         }
-        self.finish_picture(s, moved);
+        let parts = self.small_parts(moved);
+        self.finish_picture(s, parts);
         (k.read, k.of) = (self.picture_marks(), self.picture_tick());
         Some(k)
     }

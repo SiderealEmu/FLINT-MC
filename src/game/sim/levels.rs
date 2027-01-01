@@ -139,6 +139,13 @@ impl Players {
         self.names.take();
         self.map.get_mut(id)
     }
+    /// The same, for what concerns nobody else: their age, how long they are protected, whom they have been
+    /// shown. The log does not tell of it, so nobody looks at them anew for it: neither the picture mobs
+    /// think with (`picture.rs`) nor what is kept of selectors (`roster.rs`) may read what is changed here.
+    #[inline]
+    pub fn get_mut_aside(&mut self, id: &i32) -> Option<&mut Player> {
+        self.map.get_mut(id)
+    }
     #[inline]
     #[track_caller]
     pub fn contains_key(&self, id: &i32) -> bool {

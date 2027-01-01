@@ -89,6 +89,9 @@ pub(super) struct Waiting {
     /// A world spawn with nothing safe right around it, and the nearest safe place, if any
     /// (`Sim::find_spawn`).
     refuge: std::cell::Cell<Option<(Dim, P, Option<P>)>>,
+    /// The chunks that were there in this tick, from one to another corner: players stand together, and each is
+    /// asked for several times.
+    there: std::cell::RefCell<(u64, rustc_hash::FxHashSet<(Dim, [i32; 4])>)>,
     /// The land each player needs for the world around them to run, whatever their client is
     /// shown of it.
     views: HashMap<i32, Viewer>,
@@ -161,7 +164,22 @@ fn block(v: f64) -> i32 {
 impl Sim {
     /// Whether the land around a place is there. It is on its way otherwise.
     fn land_there(&self, d: Dim, x: f64, z: f64) -> bool {
-        self.worlds.get(d).ready(near_column(block(x), block(z), REACH))
+        let (x, z) = (block(x), block(z));
+        let these = (d, [(x - REACH) >> 4, (z - REACH) >> 4, (x + REACH) >> 4, (z + REACH) >> 4]);
+        let mut known = self.land.there.borrow_mut();
+        if known.0 != self.tick {
+            known.0 = self.tick;
+            known.1.clear();
+        }
+        if known.1.contains(&these) {
+            return true;
+        }
+        let there = self.worlds.get(d).ready(near_column(x, z, REACH));
+        // (Chunks somebody has just asked for stay for much longer than a tick.)
+        if there {
+            known.1.insert(these);
+        }
+        there
     }
 
     /// Whether things in a chunk of the active level move: its neighbours are there.
