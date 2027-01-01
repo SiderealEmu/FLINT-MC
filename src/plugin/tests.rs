@@ -82,6 +82,29 @@ fn world_files_are_collected() {
     assert_eq!(rt.content().world_files, []);
 }
 
+/// What a plugin's memory holds from a step of its start takes none of the server's own once that step
+/// is done: at once while nobody is on, else in the next ticks.
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+#[test]
+fn what_the_start_took_makes_way() {
+    let Some(dir) = folder("start-memory", &["flood"]) else { return };
+    for players in [vec![], vec![player(1, "Ana", Edition::Java)]] {
+        let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
+        rt.content();
+        assert_eq!(rt.own_memory(), 0);
+        let mut host = Mock { players, ..Default::default() };
+        let alone = host.players.is_empty();
+        rt.enable_all(&mut host);
+        assert_eq!(rt.own_memory() == 0, alone);
+        for _ in 0..200 {
+            rt.put_away();
+        }
+        assert_eq!(rt.own_memory(), 0);
+        // And they still know all they knew.
+        assert_eq!(rt.content().world_files.len(), 1);
+    }
+}
+
 fn player(id: i32, name: &str, edition: Edition) -> Player {
     Player {
         id,

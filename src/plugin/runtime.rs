@@ -1262,6 +1262,8 @@ impl Runtime {
             let from = pack.as_ref().and_then(|p| p.source());
             let told = call(p, &mut NoServer, For::Itself, None, |b, s| b.call_content(s));
             p.store.data_mut().timeout = usual;
+            // SAFETY: its `store` is here, so it does not run.
+            unsafe { p.memories.step_done() };
             let (packed, rest) = pack.map_or_else(Default::default, |pack| {
                 pack.close();
                 (pack.packed(), pack.rest())
@@ -1392,6 +1394,8 @@ impl Runtime {
     /// Call every plugin's `enable` (once, after loading), what they need first. Those that run
     /// already just go on.
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
+        // (With players on, nobody is to feel it.)
+        let alone = host.players().is_empty();
         for i in self.start.clone() {
             if self.plugins.at(i).enabled {
                 continue;
@@ -1441,6 +1445,12 @@ impl Runtime {
                     p.why = Some(format!("it did not start: {e}"));
                 }
                 None => {}
+            }
+            if alone {
+                // SAFETY: its `store` is here, so it does not run.
+                unsafe { p.memories.step_done() };
+            } else {
+                p.memories.step_done_slowly();
             }
             if p.store.data().commands_dirty {
                 self.commands_dirty = true;
@@ -1787,6 +1797,12 @@ impl Runtime {
     pub fn all_away(&mut self) {
         // SAFETY: as above.
         self.plugins.iter_mut().for_each(|mut p| unsafe { p.memories.all_away() });
+    }
+
+    /// How much of the plugins' memory is the server's own now.
+    #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
+    pub fn own_memory(&self) -> usize {
+        self.plugins.iter_mut().map(|p| p.memories.own()).sum()
     }
 
     /// A tick begins, for the clocks that say how much of it the plugins take.

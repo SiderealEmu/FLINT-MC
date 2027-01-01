@@ -565,12 +565,13 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
                         memory::settle();
                         // (Of the program's own code, too, the start needed most.)
                         let _ = std::env::current_exe().and_then(|exe| memory::let_go(&exe, false));
+                        plugin::let_go_of_code(false);
                     }
                     if n % 4 == 0 {
                         world::worldgen::structure::template::tidy();
                         memory::release();
                     }
-                    // (A minute after the start, and now and then for what a reload brought.)
+                    // (Once more a minute after the start, and now and then for what a reload brought.)
                     if n % 120 == 12 {
                         plugin::let_go_of_code(false);
                     }
