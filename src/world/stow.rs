@@ -198,6 +198,17 @@ impl Keep {
         }
     }
 
+    /// What is left of it in memory if it lies on the disk, and that is all there is to it.
+    pub(super) fn left(&self) -> Option<Left> {
+        match &*self.what.read() {
+            What::Stowed(s) if s.missing.is_none() && s.fresh.is_none() => match &*s.body.0.body.read() {
+                Body::Away(c) if c.is_light() => Some(Left { body: c.clone(), dim: s.dim, sections: s.body.0.sections, filled: s.filled }),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// To be called every five seconds. For how many times the chunk was stowed away and nobody had
     /// looked into it since the time before (up to `RESTED`).
     pub fn rests(&self) -> u8 {
@@ -467,6 +478,22 @@ fn unquick(body: &[u8], len: u32) -> Vec<u8> {
 /// How many sections there are up to the highest with a block in it.
 fn filled(c: &Chunk) -> usize {
     c.highest_non_empty_section().map_or(0, |s| s + 1)
+}
+
+/// Where a chunk lies on the disk that nobody needs now: a twentieth of what even one that is packed
+/// tightly takes of the memory.
+pub(super) struct Left {
+    body: Cold,
+    dim: Dim,
+    sections: u8,
+    filled: u8,
+}
+
+impl Left {
+    pub fn stowed(&self) -> Stowed {
+        let body = Small(Arc::new(Piece { body: RwLock::new(Body::Away(self.body.clone())), sections: self.sections, rests: AtomicU8::new(0) }));
+        Stowed { body, dim: self.dim, filled: self.filled, missing: None, fresh: None }
+    }
 }
 
 /// A chunk written down in one piece.
