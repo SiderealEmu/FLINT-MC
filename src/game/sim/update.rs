@@ -399,6 +399,11 @@ impl Sim {
         if crate::game::container::keeps_block_entity(r.block_of(old).name, r.block_of(new).name) {
             return None;
         }
+        if kind::of(old) == Kind::MovingPiston {
+            // (A block on its way holds nothing, and what is known of it need not be spelled out.)
+            self.leave_block_entity(p);
+            return None;
+        }
         self.take_block_entity(p)
     }
 

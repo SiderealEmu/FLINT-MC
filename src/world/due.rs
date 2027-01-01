@@ -14,7 +14,7 @@
 
 use super::chunk::Chunk;
 use super::light::{self, LightView, Queues};
-use super::{ChunkPos, LiveChunk, World, chunk, owed, registry, relight};
+use super::{ChunkPos, LiveChunk, World, chunk, min_y, owed, registry, relight};
 use crate::data::generated as ids;
 use parking_lot::{MappedRwLockWriteGuard, Mutex};
 use std::sync::{Arc, OnceLock};
@@ -151,7 +151,7 @@ impl Cells {
 }
 
 /// Whether a block asks for light as soon as something beside it changes: crops, which go without it.
-fn needs_light_to_stay(state: u16) -> bool {
+pub(super) fn needs_light_to_stay(state: u16) -> bool {
     static CROPS: OnceLock<Vec<bool>> = OnceLock::new();
     let crops = CROPS.get_or_init(|| {
         let of = |b: usize| crate::data::items::block_extra(b as u16).class;
@@ -271,7 +271,19 @@ impl World {
     /// A block that shines or shades is about to change: vanilla works light out between the ticks, so
     /// a crop beside it is asked whether it can stay while the light is as it was. (It stays where a torch
     /// is taken away, until something beside it changes again.)
-    pub(super) fn keep_light_of_crops(&self, [x, y, z]: [i32; 3]) {
+    /// (`live`: the chunk it is in. Nearly everywhere no crop is near, and the chunks know that.)
+    pub(super) fn keep_light_of_crops(&self, live: &LiveChunk, [x, y, z]: [i32; 3]) {
+        let bit = |y: i32| 1u64 << ((y - min_y()).max(0) >> 4).min(63);
+        let beside = |v: i32| match v & 15 {
+            0 => -1,
+            15 => 1,
+            _ => 0,
+        };
+        let sown = |dx: i32, dz: i32| self.loaded(ChunkPos::of_block(x + dx, z + dz)).is_some_and(|l| l.may_be_sown(bit(y)));
+        let (dx, dz) = (beside(x), beside(z));
+        if !(live.may_be_sown(bit(y - 1) | bit(y) | bit(y + 1)) || dx != 0 && sown(dx, 0) || dz != 0 && sown(0, dz)) {
+            return;
+        }
         for [dx, dy, dz] in [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]] {
             let p = [x + dx, y + dy, z + dz];
             if !self.loaded_block(p[0], p[1], p[2]).is_some_and(needs_light_to_stay) {
@@ -597,6 +609,50 @@ mod tests {
 
     fn around(r: Range<i32>) -> impl Iterator<Item = ChunkPos> {
         r.clone().flat_map(move |z| r.clone().map(move |x| ChunkPos { x, z }))
+    }
+
+    /// A crop has the light from before a change beside it, on whichever side of a chunk or a section it stands and
+    /// however it came there; and where none is near nobody looks for one.
+    #[test]
+    fn crops_are_found_wherever_they_stand() {
+        let (w, dir) = world("sown");
+        let st = |name: &str| registry().state(name, |_| None).unwrap();
+        let (wheat, lamp) = (st("wheat"), st("glowstone"));
+        let plain = vec![true; registry().state_count()];
+        let mut rng = fastrand::Rng::with_seed(8);
+        let sides = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
+        let knows = |p: [i32; 3]| w.at(ChunkPos::of_block(p[0], p[2])).due.before.lock().contains_key(&p);
+        for round in 0..300 {
+            // (Mostly at the edge of a chunk or a section.)
+            let edge = |rng: &mut fastrand::Rng, of: Range<i32>| rng.i32(of) * 16 + *rng.choice(&[0, 15, 15, 0, 7]).unwrap();
+            let p = [edge(&mut rng, -1..2), edge(&mut rng, -3..8), edge(&mut rng, -1..2)];
+            if round % 3 == 0 {
+                // (A whole section at once.)
+                let mut new = [super::super::bulk::KEEP; 4096];
+                new[((p[1] & 15) << 8 | (p[2] & 15) << 4 | p[0] & 15) as usize] = wheat;
+                w.set_section(ChunkPos::of_block(p[0], p[2]), p[1] >> 4, &new, &plain);
+            } else {
+                w.set_block(p[0], p[1], p[2], wheat);
+            }
+            assert_eq!(w.get_block(p[0], p[1], p[2]), wheat);
+            let d = sides[round % 6];
+            let q = [p[0] + d[0], p[1] + d[1], p[2] + d[2]];
+            w.set_block(q[0], q[1], q[2], ids::AIR);
+            w.light_of_the_next_tick();
+            let light = w.raw_brightness(p[0], p[1], p[2], 0);
+            w.set_block(q[0], q[1], q[2], lamp);
+            assert!(knows(p), "round {round}: {p:?} beside {q:?}");
+            assert_eq!(w.light_before(p[0], p[1], p[2]), light, "round {round}");
+            assert!(w.raw_brightness(p[0], p[1], p[2], 0) >= 14, "round {round}");
+            w.set_block(q[0], q[1], q[2], ids::AIR);
+            w.set_block(p[0], p[1], p[2], ids::AIR);
+        }
+        let live = w.live(ChunkPos { x: 3, z: 3 });
+        assert!(!live.may_be_sown(u64::MAX));
+        w.set_block(50, 20, 50, wheat);
+        assert!(live.may_be_sown(1 << 5) && !live.may_be_sown(!(1 << 5)));
+        drop((live, w));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// What shines, what shades, and what does so on some sides only.
