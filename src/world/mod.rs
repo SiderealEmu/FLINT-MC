@@ -2634,7 +2634,7 @@ impl World {
             cur
         };
         if light_differs(cur, state) {
-            self.keep_light_of_crops([x, y, z]);
+            self.keep_light_of_crops(&live, [x, y, z]);
         }
         let mut g = live.chunk.write();
         let c = Arc::make_mut(&mut *g);

@@ -5458,6 +5458,13 @@ impl Sim {
     /// A block entity about to be removed with its block: open screens on it close (their
     /// changes written back) and its saved data is returned.
     fn take_block_entity(&mut self, pos: [i32; 3]) -> Option<crate::nbt::Compound> {
+        self.leave_block_entity(pos);
+        let [x, y, z] = pos;
+        self.world.block_entity(x, y, z)
+    }
+
+    /// The same for one whose data nobody wants.
+    fn leave_block_entity(&mut self, pos: [i32; 3]) {
         // Its lid falls with it: no closing animation or sound (vanilla `stopOpen`'s `remove`).
         self.openers.remove(&pos);
         let viewers: Vec<i32> = self.players.values().filter(|p| p.menu.block == Some(pos) || p.menu.sources.contains(&Store::Block(pos))).map(|p| p.snap.id).collect();
@@ -5466,8 +5473,6 @@ impl Sim {
         }
         self.store_container(pos, true);
         self.flush_spawner(pos);
-        let [x, y, z] = pos;
-        self.world.block_entity(x, y, z)
     }
 
     /// Vanilla `Containers.dropContents`: each stack spills in random clumps of 10 to 30.
