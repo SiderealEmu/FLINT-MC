@@ -427,6 +427,63 @@ fn dispensers_use_bone_meal() {
     assert_eq!(s.count_of([0, -60, 0], "bone_meal"), 2);
 }
 
+/// Which chunks live is found by looking around the players, and is what going through all chunks in memory finds;
+/// one that comes far away from all of them changes nothing.
+#[test]
+fn chunks_that_live_are_found_around_the_players() {
+    use crate::world::ChunkPos;
+    let mut s = sim("livingchunks");
+    let bring = |s: &TestSim, x: i32, z: i32| {
+        while !s.world.load_if_ready(ChunkPos { x, z }) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    // (With holes here and there, near the players too.)
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))).filter(|&(x, z)| (x * 7 + z * 3) % 41 != 5) {
+        bring(&s, x, z);
+    }
+    (s.eng.tick_all, s.s.simulation_distance) = (false, 3);
+    let mut ids = Vec::new();
+    for at in [[-130.5, -50.0, -130.5], [40.5, -50.0, 8.5]] {
+        ids.push(super::environment_tests::join(&mut s, at));
+    }
+    s.console_command("forceload add 150 -150", false);
+    s.console_command("forceload add -100 100 -60 120", false);
+    let slow = |s: &TestSim| {
+        let mut all: Vec<ChunkPos> = s.world.loaded_positions();
+        let there: std::collections::HashSet<(i32, i32)> = all.iter().map(|c| (c.x, c.z)).collect();
+        let near = s.kept_going();
+        all.retain(|c| {
+            let goes_on = near.iter().any(|p| (p.0 - c.x).abs() <= 3 && (p.1 - c.z).abs() <= 3) || s.forced.entities_tick((c.x, c.z));
+            goes_on && (-1..=1).all(|dx| (-1..=1).all(|dz| there.contains(&(c.x + dx, c.z + dz))))
+        });
+        all.sort_by_key(|c| (c.x, c.z));
+        all.iter().map(|c| (c.x, c.z)).collect::<Vec<_>>()
+    };
+    let mut rng = fastrand::Rng::with_seed(3);
+    for _ in 0..40 {
+        let found: Vec<(i32, i32)> = s.chunks_that_live().at.iter().map(|c| (c.x, c.z)).collect();
+        assert!(found.len() > 20, "{} chunks live", found.len());
+        assert_eq!(found, slow(&s));
+        for (id, _) in &ids {
+            let p = &mut s.players.get_mut(id).unwrap().snap.pos;
+            (p.x, p.z) = (rng.i32(-180..180) as f64, rng.i32(-180..180) as f64);
+        }
+    }
+    let before = s.chunks_that_live();
+    bring(&s, 60, 60);
+    assert!(Arc::ptr_eq(&before, &s.chunks_that_live()), "a chunk came that is none of these");
+    // A hole beside a player that is filled.
+    let hole = (-14..14i32).flat_map(|x| (-14..14i32).map(move |z| (x, z))).find(|&(x, z)| (x * 7 + z * 3) % 41 == 5 && x.abs() < 10 && z.abs() < 10).unwrap();
+    let p = &mut s.players.get_mut(&ids[0].0).unwrap().snap.pos;
+    (p.x, p.z) = (hole.0 as f64 * 16.0 + 8.0, hole.1 as f64 * 16.0 + 8.0);
+    let lives = |s: &mut TestSim| s.chunks_that_live().at.iter().any(|c| (c.x, c.z) == hole);
+    assert!(!lives(&mut s));
+    bring(&s, hole.0, hole.1);
+    assert!(lives(&mut s));
+    assert_eq!(s.chunks_that_live().at.iter().map(|c| (c.x, c.z)).collect::<Vec<_>>(), slow(&s));
+}
+
 /// A small wild world where much grows, and mobs turn up at night, while blocks change and players
 /// walk and jump about: what it comes to, tick by tick.
 fn wilds(name: &str, seed: u64, never: bool) -> (Vec<(String, Vec<u16>)>, usize) {
