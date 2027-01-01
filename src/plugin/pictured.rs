@@ -69,6 +69,12 @@ pub fn sprite(item: &str) -> Option<String> {
     is.then(|| of_the_game(item).0.trim_start_matches("minecraft:").to_string())
 }
 
+/// The same, and the colour it is drawn in (`a06540`) if that is not its own.
+pub fn drawn_as(item: &str) -> Option<(String, Option<u32>)> {
+    let colour = of_the_game(item).1.and_then(|c| u32::from_str_radix(c, 16).ok());
+    Some((sprite(item).filter(|_| item != "air")?, colour))
+}
+
 /// The game's items (by number) that a sprite of Java's stands for, `block/stone`.
 pub fn shown_by(sprite: &str) -> &'static [u16] {
     static ITEMS: OnceLock<HashMap<String, Vec<u16>>> = OnceLock::new();

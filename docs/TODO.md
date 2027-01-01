@@ -1127,6 +1127,8 @@ side ([guide](../plugin-sdk/README.md), in chapters).
   any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] Plugins draw a form's whole screen for Java themselves, with buttons anywhere and items over it (`button-form.drawn`, `item-board`,
   API 0.156, [guide](../plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
+- [x] Plugins put items on a player's screen with the bar of how worn they are, and know how much an item takes (`show-item`,
+  `item-durability`, API 0.160, [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
   ([guide](../plugin-sdk/js/README.md#keeping-things))

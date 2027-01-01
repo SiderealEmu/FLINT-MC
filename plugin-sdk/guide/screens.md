@@ -701,6 +701,13 @@ server::give_item(p.id, &item)?;
   `can_show_pictures` says who has it (from a moment after joining on). The corners are
   those of a 16:9 window at the GUI scale the game picks by itself; in a wider window the
   picture stands a little further in.
+- **Items:** `server::show_item(p.id, "helmet", &item, ScreenCorner::TopRight, 3, 82)` puts an item there as a slot shows it, 16x16
+  pixels, with the bar of how worn it is, the game's and every plugin's. `hide_picture` takes it away. At most twelve a player, which do
+  not count among the four, and down to 200 pixels from the top. The game's own pictures come from Mojang the first time, so an item
+  may turn up a moment later. Leather has its colour, and a block shows one of its sides; armour trims, the gleam
+  of enchantments, the faces of heads and the number of a stack are not drawn. `server::item_durability(&item)` says how much an item
+  takes before it breaks, to write beside it what is left: that less `item.damage`. Draw again when `on_inventory_change` tells of
+  something, and not in every tick.
 - **Over the hearts and the hunger bar:** `ScreenCorner::Hearts` and `ScreenCorner::HungerBar` put a picture of
   at most 81x9 exactly over these rows, to say more with them (what a food would fill, a poison to come). Signs are 8
   apart, hearts from the left and drumsticks from the right, and each row takes two pictures. They do not count

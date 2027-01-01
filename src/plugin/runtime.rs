@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.159.0";
+pub const API_VERSION: &str = "0.160.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -5768,6 +5768,12 @@ impl server::Host for State {
         Ok(())
     }
 
+    fn show_item(&mut self, player: i32, id: String, item: ItemStack, corner: ScreenCorner, x: i32, y: u8) -> Result<(), Error> {
+        let item = super::item_pictures::OnScreen::new(&crate::game::game_stack(&item)?, corner, x, y)?;
+        let plugin = self.id.clone();
+        Ok(self.meeting(player).show_item(&plugin, player, &id, item)?)
+    }
+
     fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), Error> {
         let plugin = self.id.clone();
         Ok(self.meeting(player).show_full_picture(&plugin, player, picture)?)
@@ -5814,6 +5820,11 @@ impl server::Host for State {
 
     fn items(&mut self) -> Vec<ItemInfo> {
         if self.host.there() { super::lists::items() } else { Vec::new() }
+    }
+
+    fn item_durability(&mut self, item: ItemStack) -> Option<u32> {
+        let s = crate::game::game_stack(&item).ok()?;
+        s.is_damageable().then(|| s.max_damage().into())
     }
 
     fn recipes_for(&mut self, item: String) -> Vec<RecipeInfo> {
