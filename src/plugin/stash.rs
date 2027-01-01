@@ -23,6 +23,8 @@ struct Stash {
     changed: bool,
     /// The players who moved something in or out since its file was written.
     moved_by: BTreeSet<Uuid>,
+    /// Whether a plugin changed it itself since then.
+    by_plugin: bool,
 }
 
 impl Stash {
@@ -46,6 +48,9 @@ pub struct Stashes {
     writing: Arc<Writing>,
     /// They were to be written while others still were.
     late: bool,
+    /// The players whose things a plugin changed since a stash that one changed was written. What it puts into
+    /// a stash may have been theirs, and the other way around.
+    handled: BTreeSet<Uuid>,
 }
 
 /// The thread that writes stashes, while there is one.
@@ -99,7 +104,7 @@ impl Stashes {
             vec![ItemStack::EMPTY; SLOTS]
         };
         self.last += 1;
-        self.list.insert(self.last, Stash { plugin: plugin.into(), name: name.into(), items, changed: false, moved_by: BTreeSet::new() });
+        self.list.insert(self.last, Stash { plugin: plugin.into(), name: name.into(), items, changed: false, moved_by: BTreeSet::new(), by_plugin: false });
         Ok(self.last)
     }
 
@@ -114,6 +119,7 @@ impl Stashes {
         {
             *old = item;
             s.changed = true;
+            s.by_plugin = true;
         }
     }
 
@@ -128,9 +134,16 @@ impl Stashes {
         }
     }
 
-    /// Who moved something in or out that no file has yet.
+    /// A plugin changed what this player has.
+    pub fn handled(&mut self, player: Uuid) {
+        self.handled.insert(player);
+    }
+
+    /// Who moved something in or out that no file has yet, or may have had it moved by a plugin.
     pub fn movers(&self) -> BTreeSet<Uuid> {
-        self.list.values().filter(|s| s.changed).flat_map(|s| s.moved_by.iter().copied()).collect()
+        let changed = || self.list.values().filter(|s| s.changed);
+        let handled = self.handled.iter().filter(|_| changed().any(|s| s.by_plugin));
+        changed().flat_map(|s| &s.moved_by).chain(handled).copied().collect()
     }
 
     /// Whether there is something to write that had to wait, and it can be written now.
@@ -151,6 +164,7 @@ impl Stashes {
                 old.count += n;
                 item.shrink(n);
                 s.changed = true;
+                s.by_plugin = true;
             }
             if item.is_empty() {
                 return ItemStack::EMPTY;
@@ -160,6 +174,7 @@ impl Stashes {
             let n = item.max_stack().min(item.count);
             *old = item.split(n);
             s.changed = true;
+            s.by_plugin = true;
             if item.is_empty() {
                 return ItemStack::EMPTY;
             }
@@ -208,6 +223,9 @@ impl Stashes {
         for (&n, s) in self.list.iter_mut().filter(|(_, s)| s.changed) {
             s.changed = false;
             s.moved_by.clear();
+            if std::mem::take(&mut s.by_plugin) {
+                self.handled.clear();
+            }
             work.push((n, file(world, &s.plugin, &s.name), s.to_nbt()));
         }
         if work.is_empty() {
