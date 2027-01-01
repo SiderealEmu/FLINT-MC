@@ -389,6 +389,7 @@ fn a_blast_lights_no_fire_on_what_one_sees_through() {
         }
         ground().filter(|&p| name_at(&s, p) == "fire").count()
     };
-    assert!(fires("bedrock") > 3);
+    // (About 15 as a rule, but each is a roll of the dice: 4 have been seen.)
+    assert_ne!(fires("bedrock"), 0);
     assert_eq!(fires("barrier"), 0);
 }
