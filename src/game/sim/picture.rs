@@ -51,7 +51,7 @@ impl Sim {
         self.picture_items(&mut s);
         self.finish_picture(&mut s, true);
         // (They move when all the turns are over.)
-        s.ships = self.ships();
+        s.set_ships(self.ships());
         s
     }
 
@@ -235,8 +235,8 @@ impl Sim {
             }
         }
         // (One that was made, moved or taken away since is there for the next turn, whoever's it is.)
-        if new_tick || mobs.iter().any(|id| self.mobs.moving.contains_key(id) || s.ships.iter().any(|h| h.id == *id)) {
-            s.ships = self.ships();
+        if new_tick || mobs.iter().any(|id| self.mobs.moving.contains_key(id) || s.has_ship(*id)) {
+            s.set_ships(self.ships());
         }
         let players: Cow<[i32]> = players.map_or_else(|| self.players.keys().copied().collect(), Into::into);
         let mut moved = new_tick || !players.is_empty() || lights.is_none();

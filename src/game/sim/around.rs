@@ -49,7 +49,7 @@ impl Sim {
         ids.dedup();
         ents.extend(ids.iter().filter_map(|id| self.mobs.list.get(id)).map(|m| mobs::mob_ent(m)));
         let mut scene = Scene::new(ents);
-        scene.ships = self.ships();
+        scene.set_ships(self.ships());
         scene
     }
 }

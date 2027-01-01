@@ -158,16 +158,17 @@ impl Navigation {
 
     /// The moving structure whose own blocks the mob's ways lead over: the one it stands on.
     fn deck<'a>(&self, m: &Mob, cx: &'a Cx) -> Option<&'a Ship> {
-        if cx.scene.ships.is_empty() || !m.on_ground || !matches!(self.kind, NavKind::Ground | NavKind::WallClimber) {
+        if !m.on_ground || !matches!(self.kind, NavKind::Ground | NavKind::WallClimber) {
             return None;
         }
-        cx.scene.ships.iter().find(|s| s.is_level() && s.is_under(&m.bb()))
+        // (`is_under` looks a little below its feet.)
+        cx.scene.ships_in(&m.bb().inflate(0.5, 0.5, 0.5)).iter().find(|s| s.is_level() && s.is_under(&m.bb()))
     }
 
     /// The one its way leads over, if it does over any.
     fn ship<'a>(&self, cx: &'a Cx) -> Option<&'a Ship> {
         let id = self.path.as_ref()?.deck.as_ref()?.ship;
-        cx.scene.ships.iter().find(|s| s.id == id)
+        cx.scene.ships().iter().find(|s| s.id == id)
     }
 
     /// `createPath(Set<BlockPos>, radiusOffset, above, reachRange)`.
@@ -465,7 +466,7 @@ impl Navigation {
     /// on another one than it leads over, or on land, or has less room as the structure turns.
     fn sail(&mut self, m: &Mob, cx: &Cx) {
         let of = self.path.as_ref().and_then(|p| p.deck.as_ref()).map(|d| d.ship);
-        if self.done() || of.is_none() && cx.scene.ships.is_empty() {
+        if self.done() || of.is_none() && cx.scene.ships_in(&m.bb()).is_empty() {
             return;
         }
         if of.is_some() {
