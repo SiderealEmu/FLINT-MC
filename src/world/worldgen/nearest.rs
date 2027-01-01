@@ -152,21 +152,24 @@ fn nearest(near: &[Near], t: &[i64; 5]) -> Best {
 }
 
 impl RTree {
-    /// The biomes of columns with `heights` cells each: the first cell of every column, then the
-    /// second of every column, and so on. `climates` has the six values, column by column, and
-    /// `columns` says in which order those are asked for.
-    pub fn find_columns(&self, climates: &[Vec<f32>], columns: &[usize], heights: usize, out: &mut [BiomeId]) {
+    /// The biomes of columns with `heights` cells each. `climates` has the six values, column by
+    /// column. `out` gets the first cell of every column, then the second of every column, and so on,
+    /// the columns as `columns` has them. `order` has every cell once, as its place in `columns` and
+    /// its height: of two biomes that fit equally well, a cell gets the one the cell before it got.
+    pub fn find_columns(&self, climates: &[Vec<f32>], columns: &[usize], heights: usize, order: impl Iterator<Item = (usize, usize)> + Clone, out: &mut [BiomeId]) {
         use super::biome::quantize;
-        let at = |c: usize, y: usize| -> [i64; 6] { std::array::from_fn(|k| quantize(climates[k][c * heights + y])) };
-        if !self.by_depth(climates, columns, heights, out) {
-            let cells = (0..heights).flat_map(|y| columns.iter().map(move |&c| at(c, y)));
-            let mut out = out.iter_mut();
-            self.find_each(cells, |b| *out.next().unwrap() = b);
+        if !self.by_depth(climates, columns, heights, order.clone(), out) {
+            let targets = order.clone().map(|(c, y)| std::array::from_fn(|k| quantize(climates[k][columns[c] * heights + y])));
+            let mut order = order;
+            self.find_each(targets, |b| {
+                let (c, y) = order.next().unwrap();
+                out[y * columns.len() + c] = b;
+            });
         }
     }
 
     /// `find_columns` by the points' depths. False: this climate is not of that kind.
-    fn by_depth(&self, climates: &[Vec<f32>], columns: &[usize], heights: usize, out: &mut [BiomeId]) -> bool {
+    fn by_depth(&self, climates: &[Vec<f32>], columns: &[usize], heights: usize, order: impl Iterator<Item = (usize, usize)>, out: &mut [BiomeId]) -> bool {
         use super::biome::quantize;
         let Some(Depths(groups)) = self.depths() else { return false };
         let mut flat: Vec<[i64; 5]> = Vec::with_capacity(columns.len());
@@ -196,27 +199,25 @@ impl RTree {
             best.extend(flat.iter().map(|t| nearest(&near, t)));
         }
         let mut last = self.last();
-        for (y, row) in out.chunks_exact_mut(columns.len()).enumerate() {
-            for (c, b) in row.iter_mut().enumerate() {
-                let depth = quantize(depths[columns[c] * heights + y]);
-                let (mut least, mut place, mut id) = (i64::MAX, 0, 0);
-                for (g, group) in groups.iter().enumerate() {
-                    let b = &best[g * columns.len() + c];
-                    let d = b.distance + square(group.depth, depth);
-                    if d < least || d == least && b.place < place {
-                        (least, place, id) = (d, b.place, b.id as usize);
-                    }
+        for (c, y) in order {
+            let depth = quantize(depths[columns[c] * heights + y]);
+            let (mut least, mut place, mut id) = (i64::MAX, 0, 0);
+            for (g, group) in groups.iter().enumerate() {
+                let b = &best[g * columns.len() + c];
+                let d = b.distance + square(group.depth, depth);
+                if d < least || d == least && b.place < place {
+                    (least, place, id) = (d, b.place, b.id as usize);
                 }
-                // Where the last answer is as near, it stays.
-                if let Some(l) = last.filter(|l| *l != id) {
-                    let t = &flat[c];
-                    if distance(&self.points()[l].0, &[t[0], t[1], t[2], t[3], depth, t[4], 0]) == least {
-                        id = l;
-                    }
-                }
-                last = Some(id);
-                *b = self.points()[id].1;
             }
+            // Where the last answer is as near, it stays.
+            if let Some(l) = last.filter(|l| *l != id) {
+                let t = &flat[c];
+                if distance(&self.points()[l].0, &[t[0], t[1], t[2], t[3], depth, t[4], 0]) == least {
+                    id = l;
+                }
+            }
+            last = Some(id);
+            out[y * columns.len() + c] = self.points()[id].1;
         }
         self.set_last(last);
         true
@@ -272,19 +273,19 @@ mod tests {
                     1 => climates[r.usize(..6)][0] = [f32::NAN, 1e9, -1e30][r.usize(..3)],
                     _ => {}
                 }
-                let mut want = Vec::new();
-                let mut order: Vec<usize> = (0..columns).collect();
+                let mut places: Vec<usize> = (0..columns).collect();
+                r.shuffle(&mut places);
+                let mut order: Vec<(usize, usize)> = (0..heights).flat_map(|y| (0..columns).map(move |c| (c, y))).collect();
                 r.shuffle(&mut order);
-                for y in 0..heights {
-                    for &c in &order {
-                        want.push(one.find(std::array::from_fn(|k| super::super::biome::quantize(climates[k][c * heights + y]))));
-                    }
+                let mut want = vec![0; columns * heights];
+                for &(c, y) in &order {
+                    want[y * columns + c] = one.find(std::array::from_fn(|k| super::super::biome::quantize(climates[k][places[c] * heights + y])));
                 }
                 let mut got = vec![0; columns * heights];
-                all.find_columns(&climates, &order, heights, &mut got);
+                all.find_columns(&climates, &places, heights, order.iter().copied(), &mut got);
                 assert!(got == want, "round {round}");
                 let mut again = vec![0; columns * heights];
-                *(if all.by_depth(&climates, &order, heights, &mut again) { &mut by_depth } else { &mut by_tree }) += 1;
+                *(if all.by_depth(&climates, &places, heights, order.iter().copied(), &mut again) { &mut by_depth } else { &mut by_tree }) += 1;
                 // (Both go on from the same last answer.)
                 all.set_last(one.last());
             }
