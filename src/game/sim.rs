@@ -3927,6 +3927,7 @@ impl Sim {
             self.sequences.save(&self.world.dir);
             self.save_time();
             self.save_stashes(false);
+            self.plugins.stashes.all_saved();
             self.stats_save_all();
             self.adv_save_all();
             self.save_beside();

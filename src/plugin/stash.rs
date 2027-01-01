@@ -139,6 +139,13 @@ impl Stashes {
         self.handled.insert(player);
     }
 
+    /// All players were written just now, and the stashes with them.
+    pub fn all_saved(&mut self) {
+        if !self.late {
+            self.handled.clear();
+        }
+    }
+
     /// Who moved something in or out that no file has yet, or may have had it moved by a plugin.
     pub fn movers(&self) -> BTreeSet<Uuid> {
         let changed = || self.list.values().filter(|s| s.changed);
@@ -182,15 +189,16 @@ impl Stashes {
         item
     }
 
-    /// Throw one away with everything in it. False when there was nothing.
-    pub fn remove(&mut self, world: &Path, stash: u32) -> bool {
-        let Some(s) = self.list.remove(&stash) else { return false };
-        // (Else a file that is being written came back.)
-        self.writing.wait();
-        if let Err(e) = delete(&file(world, &s.plugin, &s.name)) {
-            log::error!("removing the stash {} of {} failed: {e}", s.name, s.plugin);
+    /// Throw one away with everything in it. False when there was nothing. (Its file goes when those that
+    /// changed are written: what was in it may be a player's now, and is in no file of theirs yet.)
+    pub fn remove(&mut self, stash: u32) -> bool {
+        let Some(s) = self.list.get_mut(&stash) else { return false };
+        let some = s.items.iter().any(|i| !i.is_empty());
+        if some {
+            s.items.fill(ItemStack::EMPTY);
+            (s.changed, s.by_plugin) = (true, true);
         }
-        s.items.iter().any(|i| !i.is_empty())
+        some
     }
 
     /// The names of a plugin's stashes that hold something.
