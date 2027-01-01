@@ -741,9 +741,9 @@ mod tests {
         let mut r = fastrand::Rng::with_seed(9);
         let mut ties = 0;
         for _ in 0..30_000 {
-            // (Few places, so that many are equally far.)
-            let far = [3, 12, 22][r.usize(0..3)];
-            let at: [[i32; 3]; 12] = std::array::from_fn(|_| [r.i32(-far..far), r.i32(-far..far), r.i32(-far..far)]);
+            // (Few places, so that many are equally far, and none further than they are in the grid.)
+            let far = [3, 12, 20][r.usize(0..3)];
+            let at: [[i32; 3]; 12] = std::array::from_fn(|_| [r.i32(-far..=far), r.i32(-far..=far).clamp(-11, 21), r.i32(-far..=far)]);
             let (x, z, low) = (r.i32(0..4), r.i32(0..4), r.i32(-80..80));
             let of = |i: usize| at.map(|p| p[i] as i16);
             let all = Twelve { x: of(0).map(|v| v + x as i16), y: of(1), z: of(2).map(|v| v + z as i16), centre: std::array::from_fn(|i| i + 100) };
