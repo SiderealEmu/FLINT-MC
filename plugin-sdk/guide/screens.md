@@ -480,7 +480,8 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   ```
 
   Plants that plugins add (`CustomBlock::plant`) bend with them, unless they are drawn with a model or their
-  pictures move in a way of their own (`moves`). They bend alike everywhere, in a storm too; only the shaders of the
+  pictures move in a way of their own (`moves`). So do the game's own where a pack or a plugin gives them another model,
+  such as several flowers on one block, as long as it shows the game's picture. They bend alike everywhere, in a storm too; only the shaders of the
   [companion mod](../../companion/README.md) bend them further then.
 - **Lava that glows** for Bedrock players with Vibrant Visuals. By itself its surface does not shine there.
   Any of the game's own pictures of blocks can, by its name in Bedrock's pack; the brighter parts of the
