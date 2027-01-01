@@ -1830,10 +1830,11 @@ Alex clicks slot 5
 Alex clicks slot 0
 Alex has 4 minecraft:oak_planks
 Alex clicks slot 0
+Alex closes
 Alex has 8 minecraft:oak_planks
 Alex has no minecraft:oak_log
 
-test a new name
+test a mended sword
 Alex joins
 console runs /setblock 1 -60 1 minecraft:anvil
 console runs /xp add Alex 30 levels
@@ -1845,6 +1846,7 @@ Alex clicks slot 0
 Alex clicks minecraft:iron_ingot in the inventory
 Alex clicks slot 1
 Alex clicks slot 2
+Alex closes
 Alex has 1 minecraft:iron_sword
 Alex has no minecraft:iron_ingot
 check entity @a[name=Alex,level=..29]
