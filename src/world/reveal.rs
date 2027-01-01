@@ -9,6 +9,7 @@
 //! (`bedrock/conn/unveil.rs`, with `Ways`).
 
 use super::chunk::Chunk;
+use super::encode::bedrock_water_layer;
 use super::far::FarChunk;
 use super::{ChunkPos, LiveChunk, World, hollow, packing};
 use std::sync::Arc;
@@ -93,45 +94,56 @@ fn ways(c: &Chunk) -> Ways {
 
 /// Where the real chunk holds another block than what was shown from afar.
 pub struct Unlike {
-    /// What can be seen from outside.
+    /// What can be seen from outside, but for what can only be seen through a chunk beside this one
+    /// (`seen_from_beside`).
     pub open: Vec<Places>,
-    /// What can be seen in caves: their air, water and walls.
+    /// What can be seen in caves: their air, water and walls. (And what was shown as no rock.)
     pub caves: Vec<Places>,
     /// What is in the rock, with nothing but rock around it.
     pub buried: Vec<Places>,
+    /// Where the block that was shown has water in it, and the real one has none. (These are among the
+    /// others.)
+    pub dry: Vec<Places>,
     /// The ways through the real chunk.
     pub ways: Ways,
 }
 
 impl Unlike {
     fn new(shown: &Chunk, real: &Chunk) -> Unlike {
-        let (seen_then, seen_now) = (hollow::seen(shown), hollow::seen(real));
-        let mut out = Unlike { open: Vec::new(), caves: Vec::new(), buried: Vec::new(), ways: ways(real) };
+        let (seen_then, seen_now) = (hollow::seen(shown, false), hollow::seen(real, false));
+        let mut out = Unlike { open: Vec::new(), caves: Vec::new(), buried: Vec::new(), dry: Vec::new(), ways: ways(real) };
         for (si, (a, b)) in shown.sections.iter().zip(real.sections.iter()).enumerate() {
             let (pa, ia) = a.blocks.compact();
             let (pb, ib) = b.blocks.compact();
             if ia.is_none() && ib.is_none() && pa == pb {
                 continue;
             }
-            let (mut open, mut caves, mut buried) = (Vec::new(), Vec::new(), Vec::new());
+            let (mut open, mut caves, mut buried, mut dry) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+            let wet = |pal: &[u16]| -> Vec<bool> { pal.iter().map(|&v| bedrock_water_layer(v)).collect() };
+            let (wet_then, wet_now) = (wet(&pa), wet(&pb));
+            let rock_then: Vec<bool> = pa.iter().map(|&v| super::buried::rock(v)).collect();
             let clear: Vec<bool> = pb.iter().map(|&v| clear(v)).collect();
             // (What is beside it in the next chunk or section is not looked at: see `beside`.)
             let clear = |i: usize| clear[ib.as_ref().map_or(0, |v| v[i]) as usize];
             for i in 0..4096 {
-                if pa[ia.as_ref().map_or(0, |v| v[i]) as usize] == pb[ib.as_ref().map_or(0, |v| v[i]) as usize] {
+                let (a, b) = (ia.as_ref().map_or(0, |v| v[i]) as usize, ib.as_ref().map_or(0, |v| v[i]) as usize);
+                if pa[a] == pb[b] {
                     continue;
+                }
+                if wet_then[a] && !wet_now[b] {
+                    dry.push(i as u16);
                 }
                 let seen = |l: &Option<Vec<hollow::Layer>>| l.as_ref().is_none_or(|l| l[si * 16 + (i >> 8)][i >> 4 & 15] >> (i & 15) & 1 != 0);
                 let list = if seen(&seen_then) || seen(&seen_now) {
                     &mut open
-                } else if clear(i) || SIDES.iter().any(|&s| beside(i, s).is_some_and(clear)) {
+                } else if clear(i) || !rock_then[a] || SIDES.iter().any(|&s| beside(i, s).is_some_and(clear)) {
                     &mut caves
                 } else {
                     &mut buried
                 };
                 list.push(i as u16);
             }
-            for (list, to) in [(open, &mut out.open), (caves, &mut out.caves), (buried, &mut out.buried)] {
+            for (list, to) in [(open, &mut out.open), (caves, &mut out.caves), (buried, &mut out.buried), (dry, &mut out.dry)] {
                 if !list.is_empty() {
                     to.push((si, list.into()));
                 }
@@ -139,6 +151,16 @@ impl Unlike {
         }
         out
     }
+}
+
+/// Which of these places of a chunk can be seen from outside through the chunk beside it that lies in
+/// direction `to` and looks like `beside`.
+pub fn seen_from_beside(list: &Places, beside: &Chunk, to: [i32; 3]) -> impl Iterator<Item = u16> {
+    let [x, _, z] = to;
+    // (One step over the side is 15 steps back in the other chunk.)
+    let at_the_side = move |i: usize| self::beside(i, to).is_none();
+    let over = move |i: usize| self::beside(i, [-15 * x, 0, -15 * z]).expect("it is at the side");
+    list.1.iter().copied().filter(move |&i| at_the_side(i as usize) && hollow::open(beside, list.0, over(i as usize)))
 }
 
 impl World {
@@ -241,6 +263,43 @@ mod tests {
         assert_eq!((near.get(4, 66, 4), near.get(6, 66, 4), near.get(8, 20, 8)), (0, log, STONE));
         let all = told(&shown, &real, &[&u.open, &u.caves, &u.buried]);
         assert!((0..100 * 256).all(|i| all.get(i & 15, i >> 8, i >> 4 & 15) == real.get(i & 15, i >> 8, i >> 4 & 15)));
+    }
+
+    /// What lies at the side of a chunk is seen from outside only where the chunk beside it is open to
+    /// daylight, and water that is no more is told of.
+    #[test]
+    fn sides_are_seen_through_the_chunk_beside() {
+        let state = |n: &str| registry().block(n).expect("a block").default;
+        let (ore, grass) = (state("iron_ore"), state("seagrass"));
+        let mut shown = Chunk::empty(0);
+        for i in 0..64 * 256 {
+            shown.set(i & 15, i >> 8, i >> 4 & 15, STONE);
+        }
+        let mut real = shown.clone();
+        let mut west = shown.clone();
+        // A valley in the chunk to the west, and a cave in it.
+        (40 * 256..64 * 256).for_each(|i| _ = west.set(i & 15, i >> 8, i >> 4 & 15, 0));
+        west.set(15, 20, 8, 0);
+        for (x, y) in [(0, 20), (0, 39), (0, 40), (0, 50), (1, 50), (15, 50)] {
+            real.set(x, y, 8, ore);
+        }
+        shown.set(5, 30, 5, grass);
+        for c in [&mut shown, &mut real, &mut west] {
+            c.recompute_heightmaps();
+            light::relight_chunk_standalone(c);
+        }
+        let u = Unlike::new(&shown, &real);
+        assert!(u.open.is_empty());
+        let seen = |to| -> Vec<[usize; 3]> {
+            let parts = u.caves.iter().chain(&u.buried);
+            let places = parts.flat_map(|p| seen_from_beside(p, &west, to).map(|i| (p.0, i as usize)).collect::<Vec<_>>());
+            places.map(|(si, i)| [i & 15, si * 16 + (i >> 8), i >> 4 & 15]).collect()
+        };
+        assert_eq!(seen([-1, 0, 0]), [[0, 40, 8], [0, 50, 8]]);
+        assert_eq!(seen([1, 0, 0]), [[15, 50, 8]]);
+        assert_eq!(u.dry.len(), 1);
+        assert_eq!((u.dry[0].0, &u.dry[0].1[..]), (1, &[14 << 8 | 5 << 4 | 5][..]));
+        assert!(u.caves.iter().any(|c| c.0 == 1 && c.1.contains(&(14 << 8 | 5 << 4 | 5))), "it was shown as no rock");
     }
 
     /// A tunnel through a section is a way between the sides it ends at, and no other.

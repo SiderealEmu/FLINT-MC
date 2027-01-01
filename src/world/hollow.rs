@@ -29,7 +29,7 @@ pub fn hollow(c: &mut Chunk) {
     // What the game does with a chunk is of no use here, and can be larger than its blocks.
     c.extra = Default::default();
     c.missing = None;
-    let Some(seen) = seen(c) else { return };
+    let Some(seen) = seen(c, true) else { return };
     let deepslate = registry().block("deepslate").map_or(STONE, |b| b.default);
     for (si, keep) in seen.chunks_exact(16).enumerate() {
         if keep.iter().flatten().all(|&r| r == !0) {
@@ -72,9 +72,17 @@ pub fn hollow(c: &mut Chunk) {
     });
 }
 
+/// Whether somebody outside can see into a block: daylight is in it, or it is under water. (Not all
+/// water that says so of: it may be in a cave.)
+pub(super) fn open(c: &Chunk, si: usize, i: usize) -> bool {
+    let (clear, fluid) = clear(c.sections[si].blocks.get(i));
+    clear && (fluid || c.sky[si + 1].get(i) > 0)
+}
+
 /// What someone outside can see of a chunk: all that daylight reaches, and what is right behind
-/// it. None: that cannot be said, as it has no daylight.
-pub(super) fn seen(c: &Chunk) -> Option<Vec<Layer>> {
+/// it. `sides`: with all that may be seen from the chunks beside it. None: that cannot be said, as it
+/// has no daylight.
+pub(super) fn seen(c: &Chunk, sides: bool) -> Option<Vec<Layer>> {
     if !c.dim.has_skylight() {
         return None;
     }
@@ -118,7 +126,7 @@ pub(super) fn seen(c: &Chunk) -> Option<Vec<Layer>> {
         let (below, above) = (if y > 0 { &open[y - 1] } else { &none }, open.get(y + 1).unwrap_or(&none));
         std::array::from_fn(|z| {
             let beside = if z > 0 { l[z - 1] } else { 0 } | if z < 15 { l[z + 1] } else { 0 };
-            let side = if y < sides_from {
+            let side = if !sides || y < sides_from {
                 0
             } else if z == 0 || z == 15 {
                 !0

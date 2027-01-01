@@ -3378,12 +3378,19 @@ impl Conn {
         }
     }
 
-    /// Tell of what the client's chunks leave out.
-    fn tell_bared(&mut self, mut list: Vec<crate::game::SectionChange>) {
-        let hashes = data::java_to_bedrock();
-        for s in &mut list {
-            s.blocks.sort_by_key(|b| (hashes[b.1 as usize], b.0));
-            self.blocks_changed(s);
+    /// Tell of what the client's chunks leave out. (It is all plain rock.)
+    fn tell_bared(&mut self, list: Vec<crate::game::SectionChange>) {
+        for s in list {
+            // (Something else may be shown in its place.)
+            let (own, rock): (Vec<_>, Vec<_>) = s.blocks.iter().map(|b| (s.pos(b.0), b.1, b.2)).partition(|&(at, state, layer)| {
+                layer || self.shown_at(at, state) != state || self.mirages.lights.contains_key(&at) || self.falls.contains_key(&at)
+            });
+            for (at, state, layer) in own {
+                self.block_changed(at, state, layer);
+            }
+            if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+                self.blocks_of_section(s.section, rock);
+            }
         }
     }
 
@@ -3793,6 +3800,7 @@ impl Conn {
     fn chunks_there(&mut self, list: &[ChunkPos]) {
         self.border_chunks_sent(list);
         for p in list {
+            self.unveil_sides(*p);
             let (open, again) = self.bared.meet(&self.world, *p, |p| self.loaded.contains(p));
             self.tell_bared(open);
             for p in again {
@@ -3808,6 +3816,7 @@ impl Conn {
             self.show_mirages(&mut sea, &Default::default());
             if !self.mirages.is_empty() {
                 let near: Vec<_> = self.mirages.beside_chunk(*p).collect();
+                self.unveil_beside(near.iter().copied());
                 let bare = self.bared.beside(&self.world, near);
                 self.tell_bared(bare);
             }
@@ -3831,6 +3840,7 @@ impl Conn {
     /// (With `Event::BlockChanged::layer`.) `prompt`: the cubes of 16 blocks to draw at once.
     fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)], prompt: &std::collections::HashSet<[i32; 3]>) {
         // (What can be seen beside them is to be there.)
+        self.unveil_beside(list.iter().map(|b| (b.0, b.1)));
         let bare = self.bared.beside(&self.world, list.iter().map(|b| (b.0, b.1)));
         self.tell_bared(bare);
         // (In the order that packs best, as with real ones: `blocks::Shared`.)
