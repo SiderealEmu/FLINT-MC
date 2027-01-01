@@ -29,7 +29,7 @@ use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure;
 use rustc_hash::FxHashMap;
 use std::cell::RefCell;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
 /// Chunks one player counts for in the caps (17 x 17).
@@ -48,62 +48,7 @@ struct State<'a> {
     /// Non-spectator players (those that can make mobs spawn).
     players: &'a Nearby,
     /// Mob counts near each of `players`.
-    local: Locals,
-}
-
-/// How many mobs of each kind are near each player (`LocalMobCapCalculator`). They are only counted
-/// for whom somebody asks: nearly always one player with room for more is enough to know, and
-/// where many stand together that is the first one.
-#[derive(Clone)]
-struct Locals {
-    /// The chunks with such mobs, by the 8x8 chunk tile they are in (its z before its x).
-    there: Vec<((i32, i32), [i32; 8])>,
-    of: Vec<OnceLock<[i32; 8]>>,
-}
-
-impl Locals {
-    fn new(mut there: Vec<((i32, i32), [i32; 8])>, players: usize) -> Locals {
-        there.sort_unstable_by_key(|t| Self::place(t.0));
-        Locals { there, of: vec![OnceLock::new(); players] }
-    }
-
-    fn place(c: (i32, i32)) -> (i32, i32, (i32, i32)) {
-        (c.1 >> 3, c.0 >> 3, c)
-    }
-
-    /// Those near player `i`, who is at `p`.
-    #[inline]
-    fn near(&self, i: usize, p: [f64; 3]) -> &[i32; 8] {
-        self.of[i].get_or_init(|| {
-            let (x, z) = ((p[0].floor() as i32) >> 7, (p[2].floor() as i32) >> 7);
-            let mut n = [0; 8];
-            // (A chunk whose middle is within 128 blocks is in the same tile or in one beside it.)
-            for z in z - 1..=z + 1 {
-                let from = self.there.partition_point(|t| (t.0.1 >> 3, t.0.0 >> 3) < (z, x - 1));
-                for (_, there) in self.there[from..].iter().take_while(|t| (t.0.1 >> 3, t.0.0 >> 3) <= (z, x + 1)).filter(|t| State::euclid_sqr(t.0, p) < 16384.0) {
-                    n.iter_mut().zip(there).for_each(|(n, more)| *n += more);
-                }
-            }
-            n
-        })
-    }
-
-    /// One more is in chunk `c`.
-    fn add(&mut self, players: &Nearby, c: (i32, i32), cat: Category) {
-        match self.there.binary_search_by_key(&Self::place(c), |t| Self::place(t.0)) {
-            Ok(at) => self.there[at].1[cat.index()] += 1,
-            Err(at) => {
-                let mut one = [0; 8];
-                one[cat.index()] = 1;
-                self.there.insert(at, (c, one));
-            }
-        }
-        for i in players.by_chunk(c).filter(|&i| State::euclid_sqr(c, players.all[i]) < 16384.0) {
-            if let Some(n) = self.of[i].get_mut() {
-                n[cat.index()] += 1;
-            }
-        }
-    }
+    local: Vec<[i32; 8]>,
 }
 
 /// Where mobs may turn up at all: nothing of it changes while a tick's mobs are added.
@@ -156,15 +101,23 @@ impl State<'_> {
         let (x, z) = ((c.0 * 16 + 8) as f64, (c.1 * 16 + 8) as f64);
         (x - p[0]) * (x - p[0]) + (z - p[2]) * (z - p[2])
     }
+    /// `ChunkMap.getPlayersCloseForSpawning`: players within 128 blocks of the chunk's
+    /// middle (their own chunk is then within 8 of it, so `by_chunk` has them all).
+    fn players_near<'a>(players: &'a Nearby, c: (i32, i32)) -> impl Iterator<Item = usize> + 'a {
+        players.by_chunk(c).filter(move |&i| Self::euclid_sqr(c, players.all[i]) < 16384.0)
+    }
+    fn add_local(&mut self, c: (i32, i32), cat: Category) {
+        for i in Self::players_near(self.players, c) {
+            self.local[i][cat.index()] += 1;
+        }
+    }
     /// The level has fewer of them than its chunks allow (`SpawnState.canSpawnForCategoryGlobal`).
     fn room_for(&self, cat: Category) -> bool {
         (self.counts[cat.index()] as i64) < self.most[cat.index()] as i64 * self.chunk_count as i64 / MAGIC_NUMBER as i64
     }
-    /// `LocalMobCapCalculator.canSpawn`: a player within 128 blocks of the chunk's middle
-    /// (`ChunkMap.getPlayersCloseForSpawning`; their own chunk is then within 8 of it, so
-    /// `by_chunk` has them all) has room for one more.
+    /// `LocalMobCapCalculator.canSpawn`.
     fn local_ok(&self, cat: Category, c: (i32, i32)) -> bool {
-        self.players.by_chunk(c).any(|i| Self::euclid_sqr(c, self.players.all[i]) < 16384.0 && self.local.near(i, self.players.all[i])[cat.index()] < self.most[cat.index()])
+        self.players.by_chunk(c).any(|i| self.local[i][cat.index()] < self.most[cat.index()] && Self::euclid_sqr(c, self.players.all[i]) < 16384.0)
     }
     /// `SpawnState.canSpawn`: the spawn potential at the spot stays within the type's budget.
     fn potential_ok(&self, cost: Option<spawn::Cost>, p: [i32; 3]) -> bool {
@@ -278,7 +231,7 @@ impl Sim {
             most: spawning.map(|s| s.most),
             charges: Vec::new(),
             players: &players,
-            local: Locals::new(Vec::new(), 0),
+            local: vec![[0; 8]; n],
         };
         let biomes = spawn::biome_settings(self.dim(), Some(&self.now()));
         let world = self.world.clone();
@@ -303,6 +256,7 @@ impl Sim {
             };
             counted.push((m.t.category, p, charge));
         });
+        // (Who is near is asked once for all mobs of a chunk.)
         let mut by_chunk: FxHashMap<(i32, i32), [i32; 8]> = FxHashMap::default();
         for (cat, p, charge) in counted_mobs {
             if let Some(charge) = charge {
@@ -311,7 +265,11 @@ impl Sim {
             by_chunk.entry((p[0] >> 4, p[2] >> 4)).or_default()[cat.index()] += 1;
             st.counts[cat.index()] += 1;
         }
-        st.local = Locals::new(by_chunk.into_iter().collect(), n);
+        for (c, there) in by_chunk {
+            for i in State::players_near(&players, c) {
+                st.local[i].iter_mut().zip(there).for_each(|(n, more)| *n += more);
+            }
+        }
         // The whole level has one limit, whichever area they are in (areas.rs).
         self.mobs.counted = Census { mobs: st.counts, chunks: st.chunk_count };
         let others = self.mobs.census;
@@ -443,7 +401,7 @@ impl Sim {
         // `SpawnState.afterSpawn`.
         st.add_charge(bp, if bp == p { cost.map_or(0.0, |c| c.charge) } else { biomes[region.biome(bp[0], bp[1], bp[2]) as usize].cost(m.ty).map_or(0.0, |c| c.charge) });
         st.counts[t.category.index()] += 1;
-        st.local.add(st.players, (bp[0] >> 4, bp[2] >> 4), t.category);
+        st.add_local((bp[0] >> 4, bp[2] >> 4), t.category);
         drop(cx);
         self.add_mob(m);
         then
@@ -871,7 +829,7 @@ impl Early {
                         continue;
                     };
                     // (Where there is no room now there will hardly be any then.)
-                    let room = players.by_chunk(c).any(|i| State::euclid_sqr(c, players.all[i]) < 129.0 * 129.0 && local.near(i, players.all[i])[cat.index()] < most[cat.index()]);
+                    let room = players.by_chunk(c).any(|i| local[i][cat.index()] < most[cat.index()] && State::euclid_sqr(c, players.all[i]) < 129.0 * 129.0);
                     if !room {
                         continue;
                     }
@@ -981,42 +939,6 @@ fn top_non_colliding(t: &MobType, v: &dyn BlockView, x: i32, z: i32, dim: Dim) -
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Whoever asks first, and whatever comes in between: a player has as many near as if all
-    /// had been counted for everybody.
-    #[test]
-    fn mobs_near_a_player_are_counted_when_somebody_asks() {
-        let mut rng = Rng::seeded(11);
-        for round in 0..200 {
-            // (Near a corner of the tiles, and on both sides of zero.)
-            let spread = [40, 300, 900][round % 3];
-            let at = |rng: &mut Rng| rng.int(spread) as f64 - spread as f64 / 2.0 + rng.int(16) as f64 / 16.0;
-            let players = Nearby::new((0..1 + rng.int(30)).map(|_| [at(&mut rng), 64.0, at(&mut rng)]).collect());
-            let mut mobs: FxHashMap<(i32, i32), [i32; 8]> = FxHashMap::default();
-            let mut mob = |rng: &mut Rng, mobs: &mut FxHashMap<(i32, i32), [i32; 8]>| {
-                let c = ((at(rng) as i32) >> 4, (at(rng) as i32) >> 4);
-                let cat = Category::SPAWNING[rng.int(Category::SPAWNING.len() as i32) as usize];
-                mobs.entry(c).or_default()[cat.index()] += 1;
-                (c, cat)
-            };
-            for _ in 0..rng.int(120) {
-                mob(&mut rng, &mut mobs);
-            }
-            let mut local = Locals::new(mobs.iter().map(|(c, n)| (*c, *n)).collect(), players.all.len());
-            for _ in 0..60 {
-                if rng.int(4) == 0 {
-                    let (c, cat) = mob(&mut rng, &mut mobs);
-                    local.add(&players, c, cat);
-                }
-                let i = rng.int(players.all.len() as i32) as usize;
-                let mut all = [0; 8];
-                for (_, n) in mobs.iter().filter(|m| State::euclid_sqr(*m.0, players.all[i]) < 16384.0) {
-                    all.iter_mut().zip(n).for_each(|(a, n)| *a += n);
-                }
-                assert_eq!(*local.near(i, players.all[i]), all, "round {round}, player at {:?}", players.all[i]);
-            }
-        }
-    }
 
     /// Below the Nether's roof animals look for the first ground (striders: lava) under the air.
     #[test]
