@@ -27,6 +27,7 @@ use crate::world::dim::Dim;
 use crate::world::ready::{near_column, without_waiting};
 use crate::world::view::Viewer;
 use std::collections::VecDeque;
+use std::ops::Range;
 
 /// How many blocks around a player the land must be there: further than anything they do in a
 /// tick reaches.
@@ -35,6 +36,45 @@ const REACH: i32 = 8;
 const MOST_MAIL: usize = 4096;
 /// A move further than this is refused anyway (`player_moves.rs`): nothing is made for it.
 const FAR_MOVE: f64 = 64.0;
+
+/// The land around players is looked after in this many turns, and a player is part of one of them.
+const TURNS: u64 = 20;
+
+/// Whose land is looked after when: everybody's every five seconds (`Sim::keep_land`), but not that of all at the
+/// same moment. With many on their way that took all cores for a quarter of a second, and the tick waited.
+pub(super) struct Turns {
+    since: std::time::Instant,
+    /// So many turns are over.
+    done: u64,
+}
+
+impl Turns {
+    /// So much time is between two of them.
+    pub const EVERY: std::time::Duration = std::time::Duration::from_millis(5000 / TURNS);
+
+    pub fn begin() -> Turns {
+        Turns { since: std::time::Instant::now(), done: 0 }
+    }
+
+    /// Those that are due, late ones too. (Nobody has two of them at once.)
+    pub fn due(&mut self) -> Range<u64> {
+        self.due_after(self.since.elapsed())
+    }
+
+    pub fn due_after(&mut self, time: std::time::Duration) -> Range<u64> {
+        let now = (time.as_millis() / Turns::EVERY.as_millis()) as u64 + 1;
+        std::mem::replace(&mut self.done, now).max(now.saturating_sub(TURNS))..now
+    }
+
+    /// Whether everything that has no turn of its own is due with these.
+    pub fn whole(due: &Range<u64>) -> bool {
+        due.clone().any(|t| t % TURNS == 0)
+    }
+
+    pub fn of(id: i32, due: &Range<u64>) -> bool {
+        due.clone().any(|t| t % TURNS == id.rem_euclid(TURNS as i32) as u64)
+    }
+}
 
 /// Who waits for land.
 #[derive(Default)]
@@ -320,11 +360,16 @@ impl Sim {
     /// that ticks around them (block entities one chunk further out than entities) with its
     /// neighbours, even where the client sees less far.
     pub(super) fn keep_land(&mut self) {
+        self.keep_land_of(0..TURNS);
+    }
+
+    /// The same for those whose turn it is.
+    pub(super) fn keep_land_of(&mut self, due: Range<u64>) {
         let runs = self.s.simulation_distance.min(self.view_in(&self.worlds.get(Dim::Overworld))) + 2;
         Dim::every().filter_map(|d| self.worlds.opened(d)).for_each(|w| w.goes_on_within(runs));
         let (players, land) = (&self.players, &mut self.land);
         land.views.retain(|id, _| players.contains_key(id));
-        for p in players.all() {
+        for p in players.all().filter(|p| Turns::of(p.snap.id, &due)) {
             let Some(w) = self.worlds.opened(p.snap.dim) else { continue };
             let c = ChunkPos::of_block(block(p.snap.pos.x), block(p.snap.pos.z));
             let view = w.far_options().map_or(self.s.view_distance, |o| o.real_distance);

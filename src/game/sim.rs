@@ -1192,7 +1192,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     let mut period = sim.tick_period();
     sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     // Keeps the chunks around players loaded (everything else unloads when idle).
-    let mut keep = tokio::time::interval(Duration::from_secs(5));
+    let mut turns = land::Turns::begin();
+    let mut keep = tokio::time::interval(land::Turns::EVERY);
+    keep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Whether the land is there for those who want to join.
     let mut door = tokio::time::interval(Duration::from_millis(5));
     door.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1340,10 +1342,11 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             }
             Turn::Keep => {
                 sim.cmd.control.begin();
-                sim.keep_land();
+                let due = turns.due();
+                sim.keep_land_of(due.clone());
                 // Each dimension's force-loaded chunks.
                 let here = sim.place();
-                for d in Dim::all() {
+                for d in Dim::all().filter(|_| land::Turns::whole(&due)) {
                     if sim.any_forced(d) {
                         sim.in_each_area(d, |s| s.keep_forced_loaded());
                     }

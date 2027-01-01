@@ -31,6 +31,39 @@ fn new_world_of(seed: &str, threads: usize, name: &str) -> Option<redstone_tests
     Some(t)
 }
 
+/// Everybody's land is looked after once in five seconds, a few players at a time. Turns that were missed are made up
+/// for, and nobody has two of them at once.
+#[test]
+fn land_is_looked_after_in_turns() {
+    use super::land::Turns;
+    let ms = std::time::Duration::from_millis;
+    let (mut turns, mut rng) = (Turns::begin(), fastrand::Rng::with_seed(7));
+    let (mut at, mut whole) = (0, Vec::new());
+    let mut looked: Vec<Vec<u64>> = vec![Vec::new(); 60];
+    while at < 60_000 {
+        let due = turns.due_after(ms(at));
+        let mut now = 0;
+        for (_, l) in looked.iter_mut().enumerate().filter(|(id, _)| Turns::of(*id as i32, &due)) {
+            l.push(at);
+            now += 1;
+        }
+        assert!(now <= 9, "{now} of 60 at once");
+        if Turns::whole(&due) {
+            whole.push(at);
+        }
+        at += 250 + rng.u64(0..200);
+    }
+    for l in looked.iter().chain([&whole]) {
+        assert!(l[0] <= 5_000 && (11..=12).contains(&l.len()), "{l:?}");
+        assert!(l.windows(2).all(|w| (4_400..=5_600).contains(&(w[1] - w[0]))), "{l:?}");
+    }
+    // Nobody was there for an hour.
+    let due = turns.due_after(ms(3_600_000));
+    assert!(due.end - due.start == 20 && Turns::whole(&due) && (-30..30).all(|id| Turns::of(id, &due)));
+    assert_eq!(turns.due_after(ms(3_600_249)).count(), 0);
+    assert_eq!(turns.due_after(ms(3_600_250)).count(), 1);
+}
+
 /// Ticks until `done`, and says how many ticks that took. Nothing may wait in them.
 fn until(t: &mut Sim, what: &str, mut done: impl FnMut(&Sim) -> bool) -> u32 {
     let (began, waits) = (std::time::Instant::now(), waits(t));
