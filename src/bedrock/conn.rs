@@ -460,6 +460,7 @@ struct Conn {
     /// The same of plugins' models on them (`on_body`).
     on_bodies: HashMap<i32, on_body::Shown>,
     my_on_body: Option<Arc<crate::game::on_body::OnBody>>,
+    own_models: crate::game::on_body::Own,
     /// Seat links held back a moment (due time, rider actor, SetActorLink body).
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
     /// Displays whose animations are played again, and when (`flush_replays`).
@@ -872,6 +873,7 @@ impl Conn {
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
             my_on_body: None,
+            own_models: Default::default(),
             on_bodies: HashMap::new(),
             delayed_links: Vec::new(),
             replays: Vec::new(),
@@ -3325,6 +3327,7 @@ impl Conn {
         if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
             let near = (pos.x - self.pos.x).abs().max((pos.z - self.pos.z).abs()) <= crate::game::LONGEST_MOVE;
             self.pos = pos;
+            self.sees_own();
             let tick = self.clock.moves();
             self.tell_clock(tick);
             self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed, turns: false });

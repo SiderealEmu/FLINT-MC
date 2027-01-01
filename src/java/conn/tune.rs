@@ -222,6 +222,7 @@ impl Play {
 
     /// The client says where it is.
     pub(super) fn moves_to(&mut self, turns: bool) {
+        self.sees_own();
         self.tell_blind();
         let tick = self.clock.moves();
         self.tell_clock(tick);

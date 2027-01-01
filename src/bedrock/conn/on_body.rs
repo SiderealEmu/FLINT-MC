@@ -4,7 +4,7 @@
 use super::super::mobs;
 use super::super::packets::*;
 use super::{Conn, Pos};
-use crate::game::on_body::{Model, OnBody};
+use crate::game::on_body::{Model, OnBody, Own};
 use crate::net::buf::Put;
 use crate::plugin::content;
 use std::sync::Arc;
@@ -17,6 +17,9 @@ impl Conn {
     /// What a player wears is this from now on (`delay`: the player is new to this client, which
     /// needs a moment before the seat link).
     pub(super) fn dress(&mut self, player: i32, on: Option<&Arc<OnBody>>, pos: Pos, delay: bool) {
+        if player == self.id {
+            self.own_models = Own::of(on.map(|on| &**on), self.pos.pitch);
+        }
         if on.is_none() && !self.on_bodies.contains_key(&player) {
             return;
         }
@@ -25,14 +28,15 @@ impl Conn {
         let mut now = Shown::new();
         for m in on.iter().flat_map(|on| &on.models) {
             let (Some(on), Some(model)) = (on, c.and_then(|c| c.model(&m.model))) else { continue };
+            let hidden = player == self.id && self.own_models.hides(m.id);
             match old.iter().position(|o| o.id == m.id) {
                 Some(i) => {
                     old.swap_remove(i);
-                    let data = mobs::on_body_moves(on, m, model);
+                    let data = mobs::on_body_moves(on, m, model, hidden);
                     self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&data));
                 }
                 None => {
-                    let (add, link) = mobs::add_on_body(player, on, m, model, [pos.x as f32, pos.y as f32, pos.z as f32]);
+                    let (add, link) = mobs::add_on_body(player, on, m, model, [pos.x as f32, pos.y as f32, pos.z as f32], hidden);
                     self.send(ADD_ACTOR, |b| b.extend_from_slice(&add));
                     if delay {
                         self.delayed_links.push((Instant::now() + Duration::from_millis(500), m.id, link));
@@ -46,6 +50,20 @@ impl Conn {
         self.take_off(old);
         if !now.is_empty() {
             self.on_bodies.insert(player, now);
+        }
+    }
+
+    /// The client's own player looks up or down: what they would see from inside goes, or comes back.
+    pub(super) fn sees_own(&mut self) {
+        if self.own_models.looks(self.pos.pitch)
+            && let Some(on) = &self.my_on_body
+            && let Some(shown) = self.on_bodies.get(&self.id)
+        {
+            let c = content::get();
+            let all = shown.iter().filter_map(|m| Some(mobs::on_body_moves(on, m, c?.model(&m.model)?, self.own_models.hides(m.id))));
+            for data in all.collect::<Vec<_>>() {
+                self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&data));
+            }
         }
     }
 

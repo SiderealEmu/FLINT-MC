@@ -72,7 +72,8 @@ impl Plugin for Masks {
             .worn(&[])
             .wings(include_bytes!("../assets/paper_wings_worn.png"));
         // (`worn(&[])`: no armour is drawn on them.)
-        let shell = ArmourSpec::new(ArmourPiece::Chestplate, ArmourLook::Leather).protection(5).durability(300).worn(&[]);
+        // (All clear: what is seen is the model on their back.)
+        let shell = ArmourSpec::new(ArmourPiece::Chestplate, ArmourLook::Leather).protection(5).durability(300).worn(include_bytes!("../assets/nothing_worn.png"));
         Content::new()
             .item(CustomItem::new("paper_wings", "Paper Wings", include_bytes!("../assets/paper_wings.png")).armour(wings))
             .model(

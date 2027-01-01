@@ -1809,6 +1809,7 @@ struct Play {
     /// wears while there is no body.
     on_bodies: FxHashMap<i32, Arc<crate::game::on_body::OnBody>>,
     my_on_body: Option<Arc<crate::game::on_body::OnBody>>,
+    own_models: crate::game::on_body::Own,
     /// Who else rides those players.
     riders: FxHashMap<i32, Vec<i32>>,
     /// The look of each player this client was last sent (`look` sends what changed).
@@ -1993,6 +1994,7 @@ impl Play {
             // The client makes its own player with full health (20) and default data.
             on_bodies: Default::default(),
             my_on_body: None,
+            own_models: Default::default(),
             riders: Default::default(),
             looks: FxHashMap::from_iter([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
             mobs: Default::default(),

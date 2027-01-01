@@ -166,6 +166,20 @@ pub struct Model {
     pub reach: u32,
 }
 
+impl Model {
+    /// The corners of its elements, in sixteenths.
+    pub fn corners(&self) -> impl Iterator<Item = [f32; 3]> + '_ {
+        self.elements.iter().flat_map(|e| {
+            (0..8).map(move |n| {
+                let p: [f32; 3] = std::array::from_fn(|i| if n >> i & 1 == 0 { e.from[i] } else { e.to[i] });
+                let Some((axis, deg, round)) = e.rotation else { return p };
+                let t = super::shapes::turned(turn(axis, deg), std::array::from_fn(|i| p[i] - round[i]));
+                std::array::from_fn(|i| t[i] + round[i])
+            })
+        })
+    }
+}
+
 /// How many blocks a model's JSON says it reaches from its place (`"flint:reach"`).
 fn reach(model: &str) -> u32 {
     let v: Json = serde_json::from_str(model).unwrap_or_default();

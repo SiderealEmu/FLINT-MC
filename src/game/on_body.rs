@@ -62,7 +62,7 @@ pub struct OnBody {
     pub held: Held,
     /// Their size (the attribute).
     pub size: f32,
-    /// Which way their body faces. (Not told again for it: `OnBody::same`.)
+    /// Which way their body faces. (Java clients hear of a turn on its own, Bedrock's turn it by themselves.)
     pub yaw: f32,
 }
 
@@ -119,11 +119,6 @@ impl Held {
 }
 
 impl OnBody {
-    /// Whether clients have nothing to be told of it but a turn of the body.
-    pub fn same(&self, other: &OnBody) -> bool {
-        (self.held, self.size) == (other.held, other.size) && self.models == other.models
-    }
-
     /// Where the middle of a model is: left, up and ahead of the feet, in blocks.
     pub fn middle(&self, m: &Model) -> [f64; 3] {
         // The trunk is 4 to 12, 0 to 12 and 6 to 10 of the model's sixteenths, and north is ahead.
@@ -131,9 +126,63 @@ impl OnBody {
         self.held.takes([-x, y + 20.0 * PIXEL, -z]).map(|v| v * self.size as f64)
     }
 
+    /// How far down whoever wears a model has to look to see it in front of their own eyes, in
+    /// degrees from straight ahead, or None: never. `boxes`: its elements' corners, in the
+    /// model's sixteenths. (The camera in the head would be between the straps of a backpack, or
+    /// inside of it. A server does not know whose camera is behind them.)
+    pub fn in_own_view(&self, m: &Model, points: impl Iterator<Item = [f32; 3]>) -> Option<f32> {
+        // (Who swims or glides looks where the head is, and has all of it behind.)
+        let eyes = self.size as f64
+            * match self.held {
+                Held::Up => 1.62,
+                Held::Sneaking => 1.27,
+                Held::Flat { .. } => return None,
+            };
+        let turn = crate::plugin::models::left_rotation(m.pose, 1, 0.0);
+        let down = |p: [f32; 3]| {
+            let p = crate::plugin::shapes::turned(turn, p.map(|v| (v - 8.0) / 16.0 * m.scale));
+            let offset = std::array::from_fn(|i| m.offset[i] + p[i]);
+            let [left, up, ahead] = self.middle(&Model { offset, ..m.clone() });
+            // The head turns by up to 50 degrees before the body does.
+            let aside = (left.atan2(ahead).to_degrees().abs() - 50.0).max(0.0);
+            let ahead = left.hypot(ahead) * aside.to_radians().cos();
+            (eyes - up).atan2(ahead).to_degrees()
+        };
+        let first = points.map(down).filter(|d| *d >= 0.0).fold(f64::MAX, f64::min);
+        // Half of what the usual view shows, from top to bottom.
+        // (Who looks straight ahead sees all of them from outside: it comes back a little before.)
+        Some(first - 35.0).filter(|d| *d < 90.0).map(|d| d.max(5.0) as f32)
+    }
+
     /// How large a model is drawn.
     pub fn scale(&self, m: &Model) -> f32 {
         m.scale * self.size * 0.9375
+    }
+}
+
+/// The models that a player wears themself, for their own client: from which look down on it does
+/// not show them, and whether it does not now.
+#[derive(Default)]
+pub struct Own(Vec<(i32, f32, bool)>);
+
+impl Own {
+    pub fn of(on: Option<&OnBody>, pitch: f32) -> Own {
+        let Some((on, c)) = on.zip(crate::plugin::content::get()) else { return Own::default() };
+        let from = |m: &Model| on.in_own_view(m, c.model(&m.model)?.corners());
+        Own(on.models.iter().filter_map(|m| from(m).map(|at| (m.id, at, pitch > at))).collect())
+    }
+
+    pub fn hides(&self, id: i32) -> bool {
+        self.0.iter().any(|m| m.0 == id && m.2)
+    }
+
+    /// They look up or down. Whether that hides or shows one.
+    pub fn looks(&mut self, pitch: f32) -> bool {
+        self.0.iter_mut().fold(false, |any, (_, at, hidden)| {
+            // (Not to and fro with each small move.)
+            let now = pitch > if *hidden { *at - 3.0 } else { *at };
+            std::mem::replace(hidden, now) != now || any
+        })
     }
 }
 
@@ -210,6 +259,15 @@ mod tests {
         assert!(near(worn(Held::Up, [0.5, 0.0, 1.0], 2.0), [-0.9375, 2.3437, -1.875]));
         // Who sneaks leans ahead from the neck, so the middle of the trunk goes down and back.
         assert!(near(worn(Held::Sneaking, [0.0; 3], 1.0), [0.0, 0.888, -0.1124]), "{:?}", worn(Held::Sneaking, [0.0; 3], 1.0));
+        // What is on the chest is seen soon, what is on the back only by who looks far down, and
+        // what is over the head, or on who lies, never.
+        let seen = |held, points: [[f32; 3]; 1]| OnBody { models: vec![], held, size: 1.0, yaw: 0.0 }.in_own_view(&pack(), points.into_iter());
+        let (chest, back, collar) = ([8.0, 11.0, 5.0], [12.0, 1.0, 11.0], [8.0, 11.0, 14.0]);
+        assert!(seen(Held::Up, [chest]).unwrap() < 30.0);
+        assert!((30.0..80.0).contains(&seen(Held::Up, [back]).unwrap()), "{:?}", seen(Held::Up, [back]));
+        assert!(seen(Held::Up, [[8.0, 30.0, 14.0]]).is_none() && seen(Held::Up, [collar]).is_none() && seen(Held::Flat { ahead: 90.0, low: true }, [chest]).is_none());
+        let mut own = Own(vec![(1, 40.0, false)]);
+        assert!(!own.looks(39.0) && !own.hides(1) && own.looks(41.0) && own.hides(1) && !own.looks(38.0) && own.looks(36.0) && !own.hides(1));
         // Who swims straight on lies on their belly: what is on their back is up.
         let on_back = worn(Held::Flat { ahead: 90.0, low: true }, [0.0, 0.0, 0.25], 1.0);
         assert!(near(on_back, [0.0, 0.3 + 0.2344, 0.1719]), "{on_back:?}");

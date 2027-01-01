@@ -2521,12 +2521,12 @@ fn on_body(on: &OnBody, m: &crate::game::on_body::Model, skin: usize) -> ([f32; 
 
 /// One of them as an actor of its own, and the link that has the player carry it as they do a
 /// parrot (`shoulder_parrot`): it turns with them.
-pub fn add_on_body(player: i32, on: &OnBody, m: &crate::game::on_body::Model, model: &crate::plugin::models::Model, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
+pub fn add_on_body(player: i32, on: &OnBody, m: &crate::game::on_body::Model, model: &crate::plugin::models::Model, pos: [f32; 3], hidden: bool) -> (Vec<u8>, Vec<u8>) {
     let (seat, told) = on_body(on, m, model.skin);
     let mut meta = metadata(&crate::game::mob::data::Data::new(ty::ITEM_DISPLAY).snapshot(), m.id, [0.0; 2]);
     const OWN: [u32; 3] = [key::SCALE, key::WIDTH, key::HEIGHT];
     meta.entries.retain(|e| !OWN.contains(&e.0));
-    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(on.scale(m)));
+    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(if hidden { 0.0 } else { on.scale(m) }));
     meta.put(key::WIDTH, META_T_F32, |b| b.f32_le(0.0));
     meta.put(key::HEIGHT, META_T_F32, |b| b.f32_le(0.0));
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
@@ -2549,10 +2549,10 @@ pub fn add_on_body(player: i32, on: &OnBody, m: &crate::game::on_body::Model, mo
 }
 
 /// SetActorData for one that lies another way than before.
-pub fn on_body_moves(on: &OnBody, m: &crate::game::on_body::Model, model: &crate::plugin::models::Model) -> Vec<u8> {
+pub fn on_body_moves(on: &OnBody, m: &crate::game::on_body::Model, model: &crate::plugin::models::Model, hidden: bool) -> Vec<u8> {
     let (seat, told) = on_body(on, m, model.skin);
     let mut meta = Meta { entries: Vec::new(), values: Vec::new() };
-    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(on.scale(m)));
+    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(if hidden { 0.0 } else { on.scale(m) }));
     meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
     let mut b = Vec::with_capacity(96);
     b.uvar64(m.id as u64);

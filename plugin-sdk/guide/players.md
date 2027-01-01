@@ -505,6 +505,10 @@ player.worn_models(); // what this plugin has them wear, by its names
   fills the box from 4, 0, 6 to 12, 12, 10 of it. What they have on their back begins behind 10, or behind 11
   where it should clear a chestplate. `moved` goes by blocks: to their right, up, and behind them.
 - It turns, leans and lies down as their body does when they sneak, swim, crawl, glide and ride.
+- **Before their own eyes** it would be in the way, so a player who looks down that far does not see their own.
+  Flint works out for each model how far that is: soon for what is ahead of the eyes, such as straps, and only far
+  down for what is on the back. Make the two models of their own, so that one doesn't take the other with
+  it. (A server doesn't know who looks at themself from outside: it is gone there too while they look down.)
 - It is a look and nothing else: it takes no slot, nobody can hit it, and it is no entity that
   another call would find. What is in a backpack is up to you (a stash, say, as [item menus](screens.md#item-menus) show them).
 - It can't be seen on somebody who is invisible, [disguised](#disguises), a spectator, asleep or dead.

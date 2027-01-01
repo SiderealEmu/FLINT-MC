@@ -8,7 +8,7 @@
 use super::Play;
 use super::sparks::{put_floats, put_int};
 use crate::game::mob::types_gen::{id, meta, ser};
-use crate::game::on_body::{Held, Model, OnBody};
+use crate::game::on_body::{Model, OnBody, Own};
 use crate::java::packets::{JavaPut, angle, cb};
 use crate::net::buf::Put;
 use crate::plugin::{content, models};
@@ -38,6 +38,7 @@ impl Play {
     pub(super) fn dress(&mut self, player: i32, on: Option<&Arc<OnBody>>) {
         if player == self.id {
             self.my_on_body = on.cloned();
+            self.own_models = Own::of(on.map(|on| &**on), self.pos.pitch);
         }
         let on = on.filter(|_| self.has_body(player));
         let Some(c) = content::get().filter(|_| on.is_some() || self.on_bodies.contains_key(&player)) else { return };
@@ -48,6 +49,8 @@ impl Play {
         self.forget_entities(gone);
         let Some(on) = on else { return };
         let mut came = false;
+        let none = Own::default();
+        let own = if player == self.id { &self.own_models } else { &none };
         for m in new {
             let was = old.iter().find(|o| o.id == m.id);
             let first = self.entities.insert(m.id);
@@ -78,7 +81,7 @@ impl Play {
                 put_int(b, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION, if first { 0 } else { GLIDES });
                 put_int(b, meta::DISPLAY_POS_ROT_INTERPOLATION_DURATION, GLIDES);
                 put_floats(b, meta::DISPLAY_TRANSLATION, ser::VECTOR3, &at);
-                put_floats(b, meta::DISPLAY_SCALE, ser::VECTOR3, &[on.scale(m); 3]);
+                put_floats(b, meta::DISPLAY_SCALE, ser::VECTOR3, &[if own.hides(m.id) { 0.0 } else { on.scale(m) }; 3]);
                 put_floats(b, meta::DISPLAY_LEFT_ROTATION, ser::QUATERNION, &turn);
                 put_floats(b, meta::DISPLAY_RIGHT_ROTATION, ser::QUATERNION, &models::RIGHT_ROTATION);
                 if let Some(stack) = &stack {
@@ -92,6 +95,25 @@ impl Play {
         self.on_bodies.insert(player, on.clone());
         if came {
             self.seat_all(player);
+        }
+    }
+
+    /// The client's own player looks up or down: what they would see from inside goes, or comes back.
+    pub(super) fn sees_own(&mut self) {
+        if !self.own_models.looks(self.pos.pitch) {
+            return;
+        }
+        let Some(on) = self.on_bodies.get(&self.id) else { return };
+        for m in &on.models {
+            let scale = if self.own_models.hides(m.id) { 0.0 } else { on.scale(m) };
+            self.c.send(cb::SET_ENTITY_DATA, |b| {
+                b.var(m.id);
+                // (At once.)
+                put_int(b, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS, 0);
+                put_int(b, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION, 0);
+                put_floats(b, meta::DISPLAY_SCALE, ser::VECTOR3, &[scale; 3]);
+                b.u8(0xff);
+            });
         }
     }
 
@@ -134,6 +156,7 @@ impl Play {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::game::on_body::Held;
 
     #[test]
     fn a_model_has_its_north_ahead() {
