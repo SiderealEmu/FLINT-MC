@@ -849,20 +849,22 @@ impl Light {
             Lit::Bricks(b) => (1..256).all(|i| b.get(i) == b.get(0)).then(|| b.get(0) as u8),
         }
     }
-    /// Those of layer `y` along a side of the section (its face: 5 and 4 are the last and first
-    /// in x, 3 and 2 those in z), four bits each.
+    /// Those along a side of the section (its face: 5 and 4 are the last and first in x, 3 and 2
+    /// those in z), four bits each: a row for each layer.
     #[inline]
-    pub fn edge(&self, y: usize, side: usize) -> u64 {
-        match (self.look(), side) {
-            (Lit::One(v), _) => v as u64 * 0x1111_1111_1111_1111,
-            (Lit::Array(a), 2 | 3) => u64::from_le_bytes(*a.as_chunks::<8>().0[y * 16 + (side & 1) * 15..].first().expect("a row")),
-            (Lit::Array(a), _) => {
+    pub fn side(&self, side: usize) -> [u64; 16] {
+        let last = side & 1;
+        match self.look() {
+            Lit::One(v) => [v as u64 * 0x1111_1111_1111_1111; 16],
+            Lit::Array(a) => {
+                let rows = a.as_chunks::<8>().0;
+                if side < 4 {
+                    return std::array::from_fn(|y| u64::from_le_bytes(rows[y * 16 + last * 15]));
+                }
                 // (The first or the last of each row's eight bytes.)
-                let sh = (side & 1) * 4;
-                a[y * 128..][..128].as_chunks::<8>().0.iter().rev().fold(0, |all, row| all << 4 | (row[(side & 1) * 7] >> sh & 15) as u64)
+                std::array::from_fn(|y| rows[y * 16..][..16].iter().rev().fold(0, |all, row| all << 4 | (row[last * 7] >> (last * 4) & 15) as u64))
             }
-            (Lit::Bricks(b), 2 | 3) => b.line(y << 8 | (side & 1) * 0xf0, true),
-            (Lit::Bricks(b), _) => b.line(y << 8 | (side & 1) * 15, false),
+            Lit::Bricks(b) => b.side(side >= 4, last == 1),
         }
     }
     /// All of them, two in a byte.
