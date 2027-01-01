@@ -1552,6 +1552,7 @@ impl Play<'_> {
         }
         // A Bedrock game says what its click moves, and an empty slot has nothing to move.
         let (stack, theirs) = &slots[slot];
+        let made = if theirs.is_none() && !stack.is_empty() { made_in(&p.menu, slot, &slots)? } else { None };
         let place = |n: usize| slots[n].1.map_or(ReqSlot::Menu(n as u8), |own| ReqSlot::Slot(own as u8));
         let (from, held) = (place(slot), &p.inv.cursor);
         let action = match button {
@@ -1569,7 +1570,13 @@ impl Play<'_> {
             Button::Left => StackAction::Move { count: stack.count, from, to: ReqSlot::Cursor },
             Button::Right => StackAction::Move { count: stack.count.div_ceil(2), from, to: ReqSlot::Cursor },
         };
-        self.request(id, vec![action]);
+        let mut actions = made.clone().unwrap_or_default();
+        actions.push(match action {
+            StackAction::Move { to, .. } if made.is_some() && button == Button::Shift => StackAction::Move { count: stack.count, from: ReqSlot::Created, to },
+            _ if made.is_some() => StackAction::Move { count: stack.count, from: ReqSlot::Created, to: ReqSlot::Cursor },
+            other => other,
+        });
+        self.request(id, actions);
         Ok(())
     }
 
@@ -1642,6 +1649,30 @@ impl Play<'_> {
         self.request(id, actions);
         Ok(())
     }
+}
+
+/// What is made in this slot of a screen, a Bedrock game does not move out of it. It says how it is made and
+/// what of, which is this, and then has it from where all that is made comes from. None: nothing is made there.
+fn made_in(menu: &menu::Menu, slot: usize, slots: &[(ItemStack, Option<usize>)]) -> Result<Option<Vec<StackAction>>, String> {
+    let grid = menu.kind == MenuKind::Crafting && slot == 0;
+    if !grid && menu::result_slot(menu.kind) != Some(slot) {
+        return Ok(None);
+    }
+    let how = match menu.kind {
+        MenuKind::Crafting => StackAction::Craft { recipe: None, times: 1, auto: false },
+        MenuKind::Anvil => StackAction::Work(WorkReq::Anvil(menu.work.name.clone())),
+        MenuKind::Grindstone => StackAction::Work(WorkReq::Grindstone),
+        MenuKind::Cartography => StackAction::Work(WorkReq::Cartography),
+        MenuKind::Smithing => {
+            let recipe = menu::smithing(&slots[0].0, &slots[1].0, &slots[2].0).map(|r| r.0);
+            StackAction::Craft { recipe, times: 1, auto: false }
+        }
+        MenuKind::Merchant => return Err("a Bedrock game buys what a merchant sells: \"Alex buys minecraft:apple\"".into()),
+        _ => return Ok(None),
+    };
+    let of = if grid { 1..10 } else { 0..slot };
+    let used = of.filter(|&n| !slots[n].0.is_empty()).map(|n| StackAction::Consume { count: 1, from: ReqSlot::Menu(n as u8) });
+    Ok(Some(std::iter::once(how).chain(used).collect()))
 }
 
 /// What a form has to press or to fill in.
@@ -1782,6 +1813,45 @@ mod tests {
             let good = crate::playtest::test(vec![file], |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));
             assert!(good, "{script}:\n{}", said.join("\n"));
         }
+    }
+
+    /// Who takes something out of the slot where it is made pays for it, on both editions.
+    #[test]
+    fn what_is_made_is_paid_for() {
+        let Some(dir) = own_process(module_path!(), "what_is_made_is_paid_for") else { return };
+        let file = dir.join("made.test");
+        let text = "test planks
+Alex joins
+console runs /setblock 1 -60 1 minecraft:crafting_table
+console runs /give Alex minecraft:oak_log 2
+Alex uses 1 -60 1
+Alex clicks minecraft:oak_log in the inventory
+Alex clicks slot 5
+Alex clicks slot 0
+Alex has 4 minecraft:oak_planks
+Alex clicks slot 0
+Alex has 8 minecraft:oak_planks
+Alex has no minecraft:oak_log
+
+test a new name
+Alex joins
+console runs /setblock 1 -60 1 minecraft:anvil
+console runs /xp add Alex 30 levels
+console runs /give Alex minecraft:iron_sword[damage=200]
+console runs /give Alex minecraft:iron_ingot
+Alex uses 1 -60 1
+Alex clicks minecraft:iron_sword in the inventory
+Alex clicks slot 0
+Alex clicks minecraft:iron_ingot in the inventory
+Alex clicks slot 1
+Alex clicks slot 2
+Alex has 1 minecraft:iron_sword
+Alex has no minecraft:iron_ingot
+check entity @a[name=Alex,level=..29]
+";
+        std::fs::write(&file, text).unwrap();
+        let Some((good, said)) = tested("hello", &file) else { return };
+        assert!(good, "{said:?}");
     }
 
     /// A test that fails says on which line, and what there was instead.

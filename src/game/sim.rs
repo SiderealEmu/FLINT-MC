@@ -2209,7 +2209,7 @@ impl Sim {
                     continue;
                 }
                 Store::Stash(s) => {
-                    buf.iter().enumerate().for_each(|(i, item)| self.plugins.stashes.set(s, i, item.clone()));
+                    self.plugins.stashes.moved(s, &buf, p.snap.uuid);
                     continue;
                 }
                 Store::Mount(id) => {
@@ -3353,7 +3353,7 @@ impl Sim {
             let data = self.save_player(&p, false);
             self.away_from_now(p.snap.uuid, data);
             // (What they took out of a stash is in their own file now.)
-            self.save_stashes(false);
+            self.save_stashes_and_movers();
             self.maps_forget(id);
             if !self.parking {
                 self.cmd.control.notify().send("players/left", || crate::management::player_json(p.snap.uuid, &p.snap.name));
@@ -3932,6 +3932,9 @@ impl Sim {
             self.save_beside();
             // (All of one tick, so that what went from a chest to a player is in one of them.)
             self.cmd.control.save_chunks.notify_one();
+        } else if self.plugins.stashes.were_late() {
+            self.all_whole();
+            self.save_stashes_and_movers();
         }
         // (With nobody left the game may stand still from here on.)
         let last = self.players.nobody() && !self.awake_while_empty();

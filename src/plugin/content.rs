@@ -2053,9 +2053,10 @@ impl Registry {
         // (Before Bedrock's looks are made of them.)
         let lent = plants.as_ref().map_or_else(Vec::new, |p| p.in_packs(&mut extra.java));
         let block_looks = block_looks::make(&mut extra, FIRST_BLOCK_ID + blocks.len() as i32);
-        lent.iter().for_each(|path| drop(extra.java.remove(path)));
         let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && views.is_empty() && extra.bedrock.is_empty());
         let item_looks = item_looks::make(&mut extra, &skins, first_bedrock_id as i32 + items.len() as i32, sent);
+        // (Until here: an item can be drawn as such a block is.)
+        lent.iter().for_each(|path| drop(extra.java.remove(path)));
         if bare && views.is_empty() && item_looks.is_none() && extra.is_empty() {
             return None;
         }
@@ -6220,5 +6221,22 @@ pub mod tests {
             holds_problem(&BlockHolds { slots: 9, opens: true, takes: None, gives: Some(vec![9]) }).unwrap(),
             "it names slot 9, and its 9 slots are counted from 0"
         );
+    }
+
+    /// A plant that bends in the wind is so in models of packs as well, and Bedrock still finds its picture for an
+    /// item that is drawn as such a block is.
+    #[test]
+    fn an_item_drawn_as_a_block_with_plants_has_its_look() {
+        let ferns = r##"{"textures":{"a":"minecraft:block/poppy"},"elements":[{"from":[1,0,8],"to":[15,16,8],"faces":{"north":{"texture":"#a"},"south":{"texture":"#a"}}}]}"##;
+        let file = |path: &str, contents: &str| ("t".to_string(), super::super::PackFile { edition: super::super::PackEdition::Java, path: path.into(), contents: contents.into() });
+        let pack_files = vec![file("t/models/block/ferns.json", ferns), file("t/models/item/ferns.json", r#"{"parent":"t:block/ferns"}"#), file("t/items/ferns.json", r#"{"model":{"type":"model","model":"t:item/ferns"}}"#)];
+        let mut checked = check(Declared { pack_files, ..Default::default() });
+        checked.plants = Some(Arc::new(super::super::plants::tests::made()));
+        let _content = with_content(Registry::build(checked, 900).unwrap());
+        let content = get().unwrap();
+        assert!(content.item_looks.is_some(), "the picture is found");
+        let java = BTreeMap::from_iter(super::super::zip::read(&content.java.zip));
+        assert!(String::from_utf8_lossy(&java["assets/t/models/block/ferns.json"]).contains("flint:block/plant/poppy"));
+        assert!(java.contains_key("assets/flint/textures/block/plant/poppy.png"));
     }
 }

@@ -860,6 +860,10 @@ mod tests {
         files.push(("minecraft/models/block/stone.json", stone));
         let (looks, notes, into) = found(&files, &[]);
         assert!(looks.blocks.is_empty() && notes.is_empty() && into.is_empty(), "{notes:?} {:?}", into.keys());
+        // Nor does a plant that was pointed at the picture that bends in the wind: the game's own does so there.
+        let bends = stone.replace("minecraft:block/stone", "flint:block/plant/stone");
+        *files.last_mut().unwrap() = ("minecraft/models/block/stone.json", &bends);
+        assert!(found(&files, &[("flint/textures/block/plant/stone.png", png([90, 90, 90, 255]))]).0.blocks.is_empty());
         let turned = r#"{"variants":{"":[{"model":"gems:block/other"},{"model":"block/stone","weight":3},{"model":"block/stone","y":90}]}}"#;
         assert!(found(&[("minecraft/blockstates/stone.json", turned)], &[]).0.blocks.is_empty());
     }
