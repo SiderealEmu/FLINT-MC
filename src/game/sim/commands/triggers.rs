@@ -204,6 +204,8 @@ pub(in crate::game::sim) struct Crit {
     player: Option<Box<Cond>>,
     /// Its condition asks for nothing but the player's own advancements.
     by_progress: bool,
+    /// The same for the biome and the dimension the player is in.
+    by_biome: bool,
     f: Vec<(&'static str, F)>,
 }
 
@@ -379,7 +381,8 @@ fn parse_crit(place: usize, trigger: &str, asked: Option<&serde_json::Value>) ->
         }
     }
     let by_progress = player.as_ref().is_some_and(|c| c.only_advancements());
-    Ok(Crit { adv: 0, place, number: 0, player, by_progress, f: exact(f) })
+    let by_biome = player.as_ref().is_some_and(|c| c.only_biomes());
+    Ok(Crit { adv: 0, place, number: 0, player, by_progress, by_biome, f: exact(f) })
 }
 
 // ---------------------------------------------------------------- watching
@@ -403,6 +406,8 @@ pub(in crate::game::sim) struct Track {
     /// How far the player's advancements were when the criteria of a trigger that comes over and
     /// over (`tick`, `location`) were last asked (`Advancements::changes`).
     pub asked: [Option<u64>; 2],
+    /// The biome they were in when those of `location` were.
+    pub asked_in: Option<(crate::world::dim::Dim, u8)>,
 }
 
 /// Where the player's file keeps the last blast that hit them, and where they entered the Nether.
@@ -495,10 +500,15 @@ impl Sim {
         let due: Vec<usize> = self.in_ent_level(id, |s| {
             let Some(pos) = place(s) else { return Vec::new() };
             let ctx = LootCtx { this: Some(id), origin: Some(pos), ..Default::default() };
+            // (There is one criterion for nearly every biome.)
+            let same_biome = t == kind::LOCATION && known && {
+                let now = s.biome_around(pos).map(|b| (s.dim(), b));
+                s.cmd.adv.track(id).is_some_and(|track| std::mem::replace(&mut track.asked_in, now) == now) && now.is_some()
+            };
             let mut out = Vec::new();
             let mut check = |n: usize| {
                 let c = &list[n];
-                if again && c.by_progress {
+                if again && (c.by_progress || same_biome && c.by_biome) {
                     #[cfg(test)]
                     assert!(!got.listening(c.adv, c.number) || !s.test_cond(c.player.as_ref().unwrap(), &ctx, 0), "a criterion came true and nobody asked");
                     return;
@@ -646,6 +656,10 @@ impl Sim {
 
     /// `ServerPlayer.resetFallDistance`: a fall is over.
     fn adv_landed(&mut self, id: i32) {
+        // (Who is not touched is not looked at anew: `Touched`.)
+        if self.players.get(&id).is_none_or(|p| p.fell.is_none() && p.began.fall.is_none()) {
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(fell) = p.fell.take().or((p.fall_distance <= 0.0).then_some(0.0)) else { return };
         let health = p.health;
@@ -667,7 +681,9 @@ impl Sim {
             self.adv_levitation(id, start, ticks);
         }
         let Some(pos) = at(self) else { return };
-        if let Some(p) = self.players.get_mut(&id).filter(|p| p.fall_distance > 0.0 && p.began.fall.is_none()) {
+        if self.players.get(&id).is_some_and(|p| p.fall_distance > 0.0 && p.began.fall.is_none())
+            && let Some(p) = self.players.get_mut(&id)
+        {
             p.began.fall = Some(pos);
             let (known, saved) = (p.began.explosion.take(), kept(p, IMPACT));
             let blast = known.or_else(|| saved.map(|at| Box::new(Impact { at, trig: self.adv_known(id).1.clone(), causes: Vec::new() })));
@@ -677,6 +693,9 @@ impl Sim {
         }
         let vehicle = self.players.get(&id).and_then(|p| p.vehicle);
         let in_lava = vehicle.is_some_and(|v| self.mob_in_lava(v));
+        if !in_lava && self.players.get(&id).is_none_or(|p| p.began.lava.is_none()) {
+            return;
+        }
         let (pos, Some(p)) = (at(self), self.players.get_mut(&id)) else { return };
         let since = std::mem::replace(&mut p.began.lava, None).filter(|_| in_lava);
         p.began.lava = since.or(pos.filter(|_| in_lava));
