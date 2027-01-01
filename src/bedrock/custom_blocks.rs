@@ -622,8 +622,8 @@ pub fn write_definitions(b: &mut Vec<u8>, vanilla: &[u8]) {
 }
 
 /// The definition of the block that a state of the game's own is to Bedrock's players where a resource pack gives it a look
-/// of its own (`plugin::block_looks`): as hard, as bright and as large as that state is. `number`: the block's.
-pub fn look(state: u16, d: &block_looks::Drawn, number: i32) -> Compound {
+/// of its own (`plugin::block_looks`): as hard, as bright and as large as that state is. (Its number comes with `numbered`.)
+pub fn look(state: u16, d: &block_looks::Drawn) -> Compound {
     let r = registry();
     // (Water that stands in it is a block of its own there, and takes its own light.)
     let state = if r.prop(state, "waterlogged").is_some() { r.with_prop(state, "waterlogged", "false") } else { state };
@@ -679,7 +679,7 @@ pub fn look(state: u16, d: &block_looks::Drawn, number: i32) -> Compound {
         components.push(("minecraft:selection_box", selection));
     }
 
-    let mut vanilla = vec![("block_id", Tag::Int(number)), ("material", text(if walked.is_empty() { "plant" } else { "solid" }))];
+    let mut vanilla = vec![("block_id", Tag::Int(0)), ("material", text(if walked.is_empty() { "plant" } else { "solid" }))];
     if info.has(state_flag::REQUIRES_TOOL) {
         vanilla.push(("requires_correct_tool_for_drops", flag(true)));
     }
@@ -695,6 +695,60 @@ pub fn look(state: u16, d: &block_looks::Drawn, number: i32) -> Compound {
     root.insert("molangVersion", Tag::Int(13));
     root.insert("vanilla_block_data", compound(vanilla));
     root
+}
+
+/// The same definition with a block's number.
+pub fn numbered(says: &Compound, number: i32) -> Compound {
+    let mut out = says.clone();
+    if let Some(Tag::Compound(vanilla)) = out.get_mut("vanilla_block_data") {
+        vanilla.insert("block_id", Tag::Int(number));
+    }
+    out
+}
+
+/// The property that says which look a block with several has.
+pub const LOOK: &str = "flint:look";
+
+/// Several looks of one of the game's blocks as one block with a property, `LOOK`, whose values are their places here. None:
+/// they are not alike enough for that.
+pub fn in_one(looks: &[&Compound]) -> Option<Compound> {
+    let (first, others) = looks.split_first()?;
+    let rest = |c: &Compound| {
+        let mut c = c.clone();
+        c.remove("components");
+        c
+    };
+    if others.iter().any(|c| rest(c) != rest(first)) {
+        return None;
+    }
+    let all: Vec<&Compound> = looks.iter().filter_map(|c| c.compound("components")).collect();
+    // The block itself has what all have, and is else like the first; each look says what is another in it.
+    let mut shared = Compound::new();
+    for (name, says) in all.first()?.0.iter().filter(|(name, _)| all.iter().all(|c| c.get(name).is_some())) {
+        shared.insert(name.clone(), says.clone());
+    }
+    let mut ways = Vec::new();
+    for (n, components) in all.iter().enumerate() {
+        let mut own = Compound::new();
+        for (name, says) in components.0.iter().filter(|(name, says)| shared.get(name) != Some(says)) {
+            own.insert(name.clone(), says.clone());
+        }
+        if !own.0.is_empty() {
+            ways.push(compound(vec![("components", Tag::Compound(own)), ("condition", text(&format!("query.block_state('{LOOK}') == '{n}'")))]));
+        }
+    }
+    let values = (0..looks.len()).map(|n| text(&n.to_string())).collect();
+    let mut out = Compound::new();
+    for (name, says) in first.0.iter() {
+        if name == "vanilla_block_data" {
+            out.insert("permutations", Tag::List(10, std::mem::take(&mut ways)));
+            out.insert("properties", Tag::List(10, vec![compound(vec![("enum", Tag::List(8, values)), ("name", text(LOOK))])]));
+            out.insert(name.clone(), says.clone());
+            break;
+        }
+        out.insert(name.clone(), if name == "components" { Tag::Compound(shared.clone()) } else { says.clone() });
+    }
+    Some(out)
 }
 
 /// More boxes than these a block cannot have to walk against.

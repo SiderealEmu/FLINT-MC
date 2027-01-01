@@ -22,6 +22,8 @@ use std::rc::Rc;
 
 /// Bedrock's players are told of so many looks at most: each is a block that their game has to keep.
 const MOST: usize = 4096;
+/// So many looks at most are in one block: a property has no more values there.
+const MOST_IN_ONE: usize = 16;
 /// What the blocks are called, each with its number behind it.
 const NAME: &str = "flint:block_look_";
 /// The picture of what is not to be seen, among the others.
@@ -33,6 +35,8 @@ pub struct Drawn {
     pub geometry: String,
     /// Which of its faces a neighbour hides, by the name of that file in the pack. Empty: none.
     pub culling: String,
+    /// Whether some of it goes beside the same block, whichever look that has: then all looks of a block are one there.
+    pub joins: bool,
     /// Its pictures by the name that its boxes have for them (`*`: all others): which one of the block atlas, and by what of the
     /// place it stands at it is coloured.
     pub pictures: Vec<(String, String, &'static str)>,
@@ -188,7 +192,7 @@ fn find(
     let mut atlas = Atlas::default();
     let mut drawn: HashMap<(Vec<Stands>, Vec<Colour>, bool), Option<Drawn>> = HashMap::new();
     let mut looks = Looks { blocks: Vec::new(), ids: crate::data::bedrock_blocks().to_vec() };
-    let mut known: HashMap<(Vec<u8>, &'static str), Option<u32>> = HashMap::new();
+    let mut known: HashMap<(Vec<u8>, &'static str), Option<String>> = HashMap::new();
     let mut heard: BTreeMap<String, &'static BlockSounds> = BTreeMap::new();
     let mut named = Map::new();
     let (mut notes, mut stay, mut too_many) = (BTreeSet::new(), BTreeSet::new(), 0);
@@ -197,6 +201,8 @@ fn find(
         let read = |text: &[u8]| serde_json::from_slice::<Json>(text).ok();
         let Some(own) = blocks.get(block.name).and_then(|text| read(text.as_bytes())) else { continue };
         let new = packs.get(&format!("assets/minecraft/blockstates/{}.json", block.name)).and_then(|bytes| read(bytes));
+        // The looks that it has, and which one each of its states has.
+        let (mut has, mut shown): (Vec<(crate::nbt::Compound, bool)>, Vec<(u16, usize)>) = (Vec::new(), Vec::new());
         for state in block.base..block.base + block.state_count() {
             if r.info(state).has(flag::AIR) {
                 continue;
@@ -233,15 +239,27 @@ fn find(
                 made.map_err(|why| notes.extend((!why.is_empty()).then(|| format!("{}: {why}", block.name)))).ok()
             });
             let Some(look) = look else { continue };
+            // (What is the same but for its number is the same look.)
+            let says = crate::bedrock::block_look(state, look);
+            let n = has.iter().position(|(have, _)| *have == says).unwrap_or_else(|| {
+                has.push((says, look.joins));
+                has.len() - 1
+            });
+            shown.push((state, n));
+        }
+        // One block for each look, or one for all of them if some of it goes beside the same block: a pane that ends is the same
+        // as one that goes on.
+        let one = (2..=MOST_IN_ONE).contains(&has.len()) && has.iter().any(|(_, joins)| *joins);
+        let one = one.then(|| crate::bedrock::block_looks_in_one(&has.iter().map(|(says, _)| says).collect::<Vec<_>>())).flatten();
+        for (state, n) in shown {
             let sound = block_sounds(state).filter(|_| !r.info(state).has(flag::LIQUID));
             let sounds_like = sound.map_or("", |s| s.name);
-            // (What is the same but for its number is the same block.)
             let define = |number: i32| {
                 let mut out = Vec::new();
-                crate::nbt::write_bedrock_network(&crate::bedrock::block_look(state, look, number), &mut out);
+                crate::nbt::write_bedrock_network(&crate::bedrock::block_numbered(one.as_ref().unwrap_or(&has[n].0), number), &mut out);
                 out
             };
-            let id = known.entry((define(0), sounds_like)).or_insert_with(|| {
+            let name = known.entry((define(0), sounds_like)).or_insert_with(|| {
                 let n = looks.blocks.len();
                 if n >= MOST {
                     return None;
@@ -252,12 +270,12 @@ fn find(
                     named.insert(name.clone(), json!({ "sound": group }));
                     heard.insert(group, sound);
                 }
-                let id = crate::data::bedrock_block_hash(&name);
-                looks.blocks.push((name, define(first + n as i32)));
-                Some(id)
+                looks.blocks.push((name.clone(), define(first + n as i32)));
+                Some(name)
             });
-            match *id {
-                Some(id) => looks.ids[state as usize] = id,
+            match name {
+                Some(name) if one.is_some() => looks.ids[state as usize] = crate::data::bedrock_state_hash(name, &[(crate::bedrock::LOOK, &n.to_string())]),
+                Some(name) => looks.ids[state as usize] = crate::data::bedrock_block_hash(name),
                 None => too_many += 1,
             }
         }
@@ -595,7 +613,7 @@ impl Atlas {
         let Some((_, first, by)) = pictures.first().cloned() else {
             let (tile, _) = self.tile(NOTHING, None, files)?;
             let bits = boxes.bits.as_ref().and_then(|id| self.tile(id, None, files).ok()).map_or_else(|| tile.clone(), |t| t.0);
-            return Ok(Drawn { geometry: FULL_CUBE.into(), pictures: vec![("*".into(), tile, "none")], culling: String::new(), render: HOLES, corners: false, bits: (bits, "none") });
+            return Ok(Drawn { geometry: FULL_CUBE.into(), pictures: vec![("*".into(), tile, "none")], culling: String::new(), joins: false, render: HOLES, corners: false, bits: (bits, "none") });
         };
         let render = match clear {
             [_, true] => "blend",
@@ -612,7 +630,7 @@ impl Atlas {
         let picture = |key: usize| pictures.iter().find(|p| p.0 == key).map(|(_, tile, by)| (tile.clone(), *by));
         if let Some(faces) = plain_cube(&boxes.parts) {
             told.extend(faces.into_iter().filter_map(|(face, key)| picture(key).map(|(tile, by)| (face.java().to_string(), tile, by))));
-            return Ok(Drawn { geometry: FULL_CUBE.into(), culling: String::new(), pictures: told, render, corners: boxes.corners, bits });
+            return Ok(Drawn { geometry: FULL_CUBE.into(), culling: String::new(), joins: false, pictures: told, render, corners: boxes.corners, bits });
         }
         let (lo, hi) = reach(&boxes.parts);
         // (A plate or a leaf on a wall that is thinner than a pixel stands that much off it: Bedrock's game takes no shape of
@@ -632,7 +650,8 @@ impl Atlas {
         });
         let geometry = format!("geometry.{name}");
         let culling = self.culling(&parts, alike, n);
-        Ok(Drawn { geometry, culling, pictures: told, render, corners: boxes.corners, bits })
+        let joins = !culling.is_empty() && (alike || parts.iter().any(|p| p.beside.is_some()));
+        Ok(Drawn { geometry, culling, joins, pictures: told, render, corners: boxes.corners, bits })
     }
 }
 
@@ -663,7 +682,8 @@ fn culling(name: &str, parts: &[Part], alike: bool) -> Option<Json> {
 }
 
 /// Whether a face of a block is hidden beside another of the same kind: that is so for full blocks that one cannot see
-/// through, and Java's game does it for glass, grates, ice, slime and honey (`HalfTransparentBlock`) and for powder snow.
+/// through, and Java's game does it for glass, grates, ice, slime and honey (`HalfTransparentBlock`), for powder snow, and for
+/// panes and bars (`IronBarsBlock`) where they go on.
 fn hides_its_kind(r: &Registry, state: u16) -> bool {
     let (info, name) = (r.info(state), r.block_of(state).name);
     let whole = info.has(flag::SOLID_RENDER) && info.has(flag::CAN_OCCLUDE);
@@ -671,6 +691,9 @@ fn hides_its_kind(r: &Registry, state: u16) -> bool {
         || matches!(name, "glass" | "tinted_glass" | "ice" | "frosted_ice" | "slime_block" | "honey_block" | "powder_snow")
         || name.ends_with("_stained_glass")
         || name.ends_with("copper_grate")
+        || name.ends_with("glass_pane")
+        || name == "iron_bars"
+        || name.ends_with("copper_bars")
 }
 
 /// The picture on each side of what is one full cube with whole pictures that are not turned: the game has a shape for that.
@@ -723,7 +746,8 @@ mod tests {
 
     fn says(looks: &Looks, state: u16) -> Compound {
         let id = looks.ids[state as usize];
-        let (name, bytes) = looks.blocks.iter().find(|(name, _)| crate::data::bedrock_block_hash(name) == id).expect("it has a look");
+        let is = |name: &str| crate::data::bedrock_block_hash(name) == id || (0..MOST_IN_ONE).any(|n| crate::data::bedrock_state_hash(name, &[(crate::bedrock::LOOK, &n.to_string())]) == id);
+        let (name, bytes) = looks.blocks.iter().find(|(name, _)| is(name)).expect("it has a look");
         assert!(name.starts_with(NAME));
         let mut r = crate::net::buf::Reader::new(bytes);
         assert_eq!((r.u8().unwrap(), r.str(8).unwrap()), (10, ""));
@@ -902,10 +926,40 @@ mod tests {
         };
         assert_eq!(rules(state("stone", &[])), json!([alike(rule("north", 0, "north")), alike(rule("east", 1, "north"))]));
         let kinds = ["glass", "red_stained_glass", "ice", "honey_block", "powder_snow", "waxed_copper_grate", "oak_leaves", "glass_pane", "oak_fence"];
-        assert_eq!(kinds.map(|name| hides_its_kind(registry(), state(name, &[]))), [true, true, true, true, true, true, false, false, false]);
+        assert_eq!(kinds.map(|name| hides_its_kind(registry(), state(name, &[]))), [true, true, true, true, true, true, false, true, false]);
         // Stairs are not full: only what is behind them hides a face, not others like them.
         let stairs = state("oak_stairs", &[("facing", "east"), ("half", "bottom"), ("shape", "straight")]);
         assert_eq!(rules(stairs), json!([rule("east", 0, "east"), rule("south", 1, "east")]));
+    }
+
+    /// Panes that are not made from the same parts are one block, so that what goes beside the same block goes between them.
+    #[test]
+    fn all_looks_of_a_pane_are_one_block() {
+        let part = |x: [u8; 2], more: &str| format!(r##"{{"textures":{{"a":"block/stone"}},"elements":[{{"from":[{},0,7],"to":[{},16,9],"faces":{{"north":{{"texture":"#a"}},"up":{{"texture":"#a","cullface":"up"}}}}}}]{more}}}"##, x[0], x[1]);
+        let edge = r##","flint:edges":[{"beside":"up","from":[0,15,7],"to":[7,16,7],"faces":{"north":{"texture":"#a"}}}]"##;
+        let pane = r#"{"multipart":[{"apply":{"model":"t:block/post"}},{"when":{"west":"true"},"apply":{"model":"t:block/arm"}}]}"#;
+        let (post, arm) = (part([7, 9], ""), part([0, 7], edge));
+        let mut own = blocks();
+        own.insert("glass_pane".into(), r#"{"variants":{"":{"model":"block/stone"}}}"#.into());
+        let files = [("minecraft/blockstates/glass_pane.json", pane), ("t/models/block/post.json", &post), ("t/models/block/arm.json", &arm)];
+        let packs = files.iter().map(|(path, text)| (format!("assets/{path}"), text.as_bytes().to_vec())).collect();
+        let (looks, notes) = find(&packs, &games, &own, 10_000, &mut BTreeMap::new());
+        assert!(notes.is_empty(), "{notes:?}");
+        assert_eq!(looks.blocks.len(), 1);
+        let of = |sides: &[(&str, &str)]| looks.ids[state("glass_pane", sides) as usize];
+        // (The boxes one walks against are those of the game, and are another for each way.)
+        let ids: BTreeSet<u32> = (0..16).map(|i| of(&["north", "east", "south", "west"].map(|side| (side, if "nesw".find(&side[..1]).is_some_and(|at| i >> at & 1 == 1) { "true" } else { "false" })))).collect();
+        assert_eq!(ids.len(), 16);
+        assert_eq!(of(&[("west", "true"), ("waterlogged", "true")]), of(&[("west", "true")]));
+        let all = says(&looks, state("glass_pane", &[("west", "true")]));
+        let Some(Tag::List(_, properties)) = all.get("properties") else { panic!("no property") };
+        let Some(Tag::List(_, values)) = properties[0].as_compound().unwrap().get("enum") else { panic!("no values") };
+        assert_eq!(values.len(), 16);
+        let Some(Tag::List(_, ways)) = all.get("permutations") else { panic!("no ways") };
+        assert_eq!(ways.len(), 15, "the first look is that of the block itself");
+        let shapes: BTreeSet<&str> = ways.iter().filter_map(|w| w.as_compound()?.compound("components")?.compound("minecraft:geometry")?.str("identifier")).collect();
+        assert_eq!(shapes.len(), 1, "that with an arm: {shapes:?}");
+        assert!(ways.iter().all(|w| w.as_compound().unwrap().compound("components").unwrap().get("minecraft:destructible_by_mining").is_none()), "what is the same is said once");
     }
 
     /// An edge that a plain Java game reads over is there for Bedrock, and goes with what is before its face or beside it.
