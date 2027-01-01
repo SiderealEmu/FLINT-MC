@@ -3803,7 +3803,8 @@ impl Sim {
         // Vanilla `MinecraftServer.tickChildren`: functions (`#minecraft:load` after a reload,
         // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
         // level ticks (the overworld's moves the game time on).
-        self.enter_lightly(Dim::Overworld);
+        // (In the first of its areas, if it is in any: that has the level's own dice.)
+        self.go_back((Dim::Overworld, 0));
         let first = self.prepare_levels();
         self.give_bonus_chest();
         if runs {
@@ -4149,6 +4150,9 @@ impl Sim {
         self.tell_places();
         self.scene_rests();
         self.flush();
+        // (Whoever has walked into another section was there before those who come between two ticks.)
+        self.mobs.list.settle();
+        self.entities.settle();
     }
 
     /// After a tick: light what has waited long enough for it, where it is much on a thread that helps,

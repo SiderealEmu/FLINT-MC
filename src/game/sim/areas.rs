@@ -12,6 +12,8 @@
 //! Each area is a `Level` of its own over the same land (`world::areas`): its mobs and items, its
 //! machines, its scheduled ticks. When players come near each other their areas become one before
 //! the next tick, and what leaves an area's land goes to whoever has the land it came to.
+//! Whoever walks on gets other land now and then, also between two ticks. Only the areas whose land
+//! changes by that trade what is in them (`Sim::trade`), and the others stay as they are.
 
 use super::levels::Level;
 use super::*;
@@ -67,6 +69,9 @@ impl Deal<'_> {
             let a = whose(&k).expect("it goes");
             there(here(to, a)).insert(k, v);
         }
+        // (One of them may have got the room that all had together, in exchange for its own.)
+        fit(from);
+        to.iter_mut().flatten().for_each(|l| fit(there(l)));
     }
 
     pub fn tree<V>(&self, from: &mut BTreeMap<P, V>, to: &mut Levels, there: fn(&mut Level) -> &mut BTreeMap<P, V>) {
@@ -98,6 +103,13 @@ impl Deal<'_> {
     }
 }
 
+/// A table with much more room than it needs gives it back.
+fn fit<K: Eq + Hash, V, S: BuildHasher>(t: &mut HashMap<K, V, S>) {
+    if t.capacity() > 64 + 4 * t.len() {
+        t.shrink_to(t.len() + t.len() / 2);
+    }
+}
+
 pub(super) fn here(to: &mut Levels, a: usize) -> &mut Level {
     to[a].as_mut().expect("it is here")
 }
@@ -105,8 +117,9 @@ pub(super) fn here(to: &mut Levels, a: usize) -> &mut Level {
 impl Level {
     /// Everything on land that others have from now on, and everybody there, goes to them. `land`
     /// says who has a chunk; `players` are those who go along, with where they go. `all`: nothing
-    /// stays here, and that is where it goes.
-    pub(super) fn hand_over(&mut self, land: &dyn Fn((i32, i32)) -> Option<usize>, players: &[(i32, usize)], all: Option<usize>, to: &mut Levels) {
+    /// stays here, and that is where it goes. `gets`: whose land is another from now on (nothing changes
+    /// for the others, and what they have worked out still holds).
+    pub(super) fn hand_over(&mut self, land: &dyn Fn((i32, i32)) -> Option<usize>, players: &[(i32, usize)], all: Option<usize>, to: &mut Levels, gets: &dyn Fn(usize) -> bool) {
         let mut deal = Deal { land, who: players.iter().copied().collect(), all };
         match all {
             Some(a) => {
@@ -130,7 +143,9 @@ impl Level {
         {
             here(to, a).fight = self.fight.take();
         }
-        for l in to.iter_mut().flatten() {
+        // (Something may stand on land of others already.)
+        let came: Vec<usize> = if all.is_none() { deal.who.values().copied().collect::<std::collections::BTreeSet<_>>().into_iter().collect() } else { Vec::new() };
+        for l in to.iter_mut().enumerate().filter(|(a, _)| gets(*a) || came.binary_search(a).is_ok()).filter_map(|(_, l)| l.as_mut()) {
             l.any_moved |= self.any_moved;
             l.look_again();
         }
@@ -188,7 +203,13 @@ impl Level {
         self.mobs.look_again();
     }
 
-    /// A level for one of the areas of this one. (Its dice are thrown by this thread's.)
+    /// The dice of a new area. (Thrown by this thread's.)
+    fn new_dice(&mut self) {
+        self.dice = fastrand::u64(..);
+        self.mobs.rng = mob::Rng::seeded(fastrand::u64(..));
+    }
+
+    /// A level for one of the areas of this one. (`new_dice` come with the next tick.)
     fn beside(&self, world: Arc<World>) -> Level {
         let mut l = Level::new(world, fastrand::u64(..));
         l.mobs = self.mobs.beside();
@@ -299,6 +320,9 @@ struct Seen {
     tickets: u64,
 }
 
+/// The land each player had, and how the level was split.
+type Before = (BTreeMap<i32, Tiles>, Arc<Split>);
+
 /// How a level is split.
 pub(super) struct Areas {
     /// The level's own world, and those of all areas, that of what is in none of them first.
@@ -317,6 +341,12 @@ pub(super) struct Areas {
     /// The land each player has (a little more than they need, so that not every step counts).
     lands: BTreeMap<i32, Tiles>,
     seen: Seen,
+    /// `lands` and `split` as they were in the last tick, if somebody has left theirs since then. (Which
+    /// areas the next tick has is only up to where everybody is when it begins.)
+    last: Option<Before>,
+    /// The areas that are new since the last tick. They get their dice when one begins, if it has a use
+    /// for them: what there was for a moment between two ticks leaves no trace.
+    made: Vec<usize>,
     /// What stands in for an area's level for a moment.
     spare: Option<Box<Level>>,
 }
@@ -334,14 +364,20 @@ impl Areas {
         self.onlookers[area as usize].clone()
     }
 
+    /// Whether all that player `id` needs around this chunk is in their area.
+    fn has_land(&self, id: i32, c: (i32, i32)) -> bool {
+        self.lands.get(&id).is_some_and(|l| l.holds(&Tiles::around(c, self.seen.reach.player)))
+    }
+
     fn area_of(&self, c: (i32, i32)) -> usize {
         self.split.area(ChunkPos { x: c.0, z: c.1 })
     }
 
-    /// The level goes to its areas. (What is in none of them stays where it is.)
-    fn deal_out(&mut self, all: &mut Box<Level>, forced: &mut commands::forceload::Forced, players: &[(i32, usize)]) {
+    /// The level goes to its areas, or what some of them had before does (`gets`: to these, which have
+    /// nothing now). What is in none of them stays where it is.
+    fn deal_out(&mut self, all: &mut Box<Level>, forced: &mut commands::forceload::Forced, players: &[(i32, usize)], gets: &dyn Fn(usize) -> bool) {
         let of = self.worlds.len();
-        // (Thrown by the level's own dice.)
+        // (Which dice these areas have until they get their own follows from the level's.)
         let dice = fastrand::get_seed();
         fastrand::seed(all.dice);
         self.parts.resize_with(of, || None);
@@ -349,22 +385,27 @@ impl Areas {
         // (All of them save to the same files, and there is only one who may have those open.)
         all.mobs.store_of(&self.whole);
         for a in 1..of {
+            if self.parts[a].is_none() {
+                self.made.push(a);
+            }
             let l = self.parts[a].get_or_insert_with(|| Box::new(all.beside(self.worlds[a].clone())));
             l.world.clone_from(&self.worlds[a]);
-            l.eng.recent.goes_beside(&all.eng.recent);
+            if gets(a) {
+                l.eng.recent.goes_beside(&all.eng.recent);
+            } else {
+                l.eng.recent.looks_on(&all.eng.recent);
+            }
         }
         all.eng.recent.lend();
-        all.dice = fastrand::get_seed();
         fastrand::seed(dice);
         let split = self.split.clone();
         let land = |c: (i32, i32)| Some(split.area(ChunkPos { x: c.0, z: c.1 })).filter(|&a| a > 0);
         let away: Vec<_> = players.iter().copied().filter(|p| p.1 > 0).collect();
-        all.hand_over(&land, &away, None, &mut self.parts);
+        all.hand_over(&land, &away, None, &mut self.parts, gets);
         forced.hand_over(land, &mut self.forced);
         all.world.clone_from(&self.worlds[0]);
         self.whole.count_anew();
         self.here = Some(0);
-        self.agree(all, forced, players);
     }
 
     /// Before each tick of the areas: what belongs to no place is with one of them, or the same for
@@ -374,6 +415,36 @@ impl Areas {
         std::mem::swap(&mut self.forced[at], forced);
         // (All of them are here for this.)
         self.parts[at] = Some(std::mem::replace(level, self.spare.take().unwrap_or_else(|| Box::new(Level::blank(self.whole.clone())))));
+        self.know_the_same();
+        let all = &mut self.parts;
+        let [zero, rest @ ..] = &mut all[..] else { unreachable!("there are areas") };
+        let zero = zero.as_mut().expect("it is here");
+        // (Thrown by the level's own dice.)
+        let dice = fastrand::get_seed();
+        fastrand::seed(zero.dice);
+        self.made.sort_unstable();
+        self.made.drain(..).for_each(|a| here(rest, a - 1).new_dice());
+        // Whoever comes to a level's players by chance comes to one of all of them.
+        let to = (!players.is_empty()).then(|| players[fastrand::usize(..players.len())].1);
+        zero.dice = fastrand::get_seed();
+        fastrand::seed(dice);
+        if let Some(a) = zero.mobs.besieged().map(|c| self.split.area(ChunkPos { x: c.0, z: c.1 })).or(to).filter(|&a| a > 0) {
+            zero.mobs.lend_visitors(&mut here(rest, a - 1).mobs);
+        }
+        self.spare = Some(std::mem::replace(level, self.parts[at].take().expect("it was just put there")));
+        std::mem::swap(&mut self.forced[at], forced);
+    }
+
+    /// A tick begins that has so many areas. The level is whole, or those that are over have nothing any more.
+    fn no_more_than(&mut self, areas: usize) {
+        self.made.retain(|&a| a <= areas);
+        self.parts.truncate(areas + 1);
+        self.forced.truncate(areas + 1);
+    }
+
+    /// What belongs to no place is with the first of them, and all know the same of it. (All of them
+    /// are here.)
+    fn know_the_same(&mut self) {
         let of = self.worlds.len();
         let mut counted = Census::default();
         // (What a level has never counted is not in the picture either.)
@@ -390,27 +461,18 @@ impl Areas {
             l.eng.tick_all = zero.eng.tick_all;
             others[i].goes_beside(first);
         }
-        // Whoever comes to a level's players by chance comes to one of all of them. (Thrown by the
-        // level's own dice.)
-        let dice = fastrand::get_seed();
-        fastrand::seed(zero.dice);
-        let to = (!players.is_empty()).then(|| players[fastrand::usize(..players.len())].1);
-        zero.dice = fastrand::get_seed();
-        fastrand::seed(dice);
-        if let Some(a) = zero.mobs.besieged().map(|c| self.split.area(ChunkPos { x: c.0, z: c.1 })).or(to).filter(|&a| a > 0) {
-            zero.mobs.lend_visitors(&mut here(rest, a - 1).mobs);
-        }
-        self.spare = Some(std::mem::replace(level, self.parts[at].take().expect("it was just put there")));
-        std::mem::swap(&mut self.forced[at], forced);
     }
 
-    /// The other way round. All areas have to be here.
-    fn take_back(&mut self, players: &[(i32, usize)]) -> (Box<Level>, commands::forceload::Forced) {
+    /// The other way round, for the first area and those that `gives` says. All areas have to be here.
+    fn take_back(&mut self, gives: &dyn Fn(usize) -> bool) -> (Box<Level>, commands::forceload::Forced) {
         let mut all = self.parts[0].take();
         let mut forced = std::mem::take(&mut self.forced[0]);
-        for a in 1..self.parts.len() {
+        for (_, l) in self.parts.iter_mut().enumerate().skip(1).filter(|(a, _)| !gives(*a)) {
+            l.as_mut().expect("nobody has its turn").eng.recent.lets_go();
+        }
+        for a in (1..self.parts.len()).filter(|&a| gives(a)) {
             let mut l = self.parts[a].take().expect("nobody has its turn");
-            l.hand_over(&|_| Some(0), players, Some(0), std::slice::from_mut(&mut all));
+            l.hand_over(&|_| Some(0), &[], Some(0), std::slice::from_mut(&mut all), &|_| true);
             here(std::slice::from_mut(&mut all), 0).after(&mut l);
             self.parts[a] = Some(l);
             self.forced[a].hand_over(|_| Some(0), std::slice::from_mut(&mut forced));
@@ -438,7 +500,11 @@ impl Sim {
         for d in Dim::all() {
             let i = d.index();
             if apart && dims.contains(&d) && self.may_split(d) {
-                self.split_level(d);
+                // (As if nobody had looked since the last tick.)
+                let last = self.areas[i].as_mut().and_then(|a| a.last.take());
+                if !self.split_level(d, last, true) {
+                    self.make_whole(d);
+                }
             } else if self.areas[i].is_some() {
                 self.make_whole(d);
             }
@@ -507,8 +573,9 @@ impl Sim {
         Reach { player: most.into_iter().max().unwrap_or(0), view }
     }
 
-    /// Find the areas of a level, if they are not those of the last tick.
-    fn split_level(&mut self, d: Dim) {
+    /// Find the areas of a level, if they are not those it has. `last`: what there was in the last tick,
+    /// if that is not what there is now. `in_tick`: one begins. False: it has to be whole.
+    fn split_level(&mut self, d: Dim, last: Option<Before>, in_tick: bool) -> bool {
         let i = d.index();
         let seen = Seen { reach: self.reach_of_players(d), tickets: self.forced_in(d).map(|f| f.version).sum() };
         let mut players: Vec<(i32, (i32, i32))> = self.players.within_reach().filter(|p| p.snap.dim == d).map(|p| (p.snap.id, p.chunk())).collect();
@@ -519,16 +586,17 @@ impl Sim {
         if let Some(a) = &self.areas[i]
             && a.seen.reach == seen.reach
         {
-            same = a.seen == seen && a.lands.len() == players.len();
+            let before = last.as_ref().map_or(&a.lands, |l| &l.0);
+            same = last.is_none() && a.seen == seen && a.lands.len() == players.len();
             for &(id, c) in &players {
-                match a.lands.get(&id).filter(|l| l.holds(&need(c))) {
+                match before.get(&id).filter(|l| l.holds(&need(c))) {
                     Some(l) => _ = lands.insert(id, *l),
                     None => same = false,
                 }
             }
         }
         if same && self.all_at_home(d) && self.structures_fit(d, |t| self.areas[i].as_ref().map_or(0, |a| a.split.area(ChunkPos { x: t.x * TILE, z: t.z * TILE }))) {
-            return;
+            return true;
         }
         for &(id, c) in &players {
             lands.entry(id).or_insert_with(|| need(c).grown(1));
@@ -542,11 +610,11 @@ impl Sim {
         held.dedup();
         let islands = islands(lands.values().copied().map(|l| (l, true)).chain(held.into_iter().map(|l| (l, false))).collect());
         if islands.len() < 2 {
-            return self.make_whole(d);
+            return false;
         }
-        let tiles = number(islands, self.areas[i].as_ref().map(|a| &*a.split));
+        let tiles = number(islands, last.as_ref().map(|l| &*l.1).or(self.areas[i].as_ref().map(|a| &*a.split)));
         if !self.structures_fit(d, |t| tiles.get(&t).map_or(0, |&a| a as usize)) {
-            return self.make_whole(d);
+            return false;
         }
         let areas = tiles.values().copied().max().unwrap_or(0) as usize;
         // Who sees land that is not theirs.
@@ -559,27 +627,94 @@ impl Sim {
             others.dedup();
             others.into_iter().filter(|&a| a as usize != mine).for_each(|a| onlookers[a as usize].push(*id));
         }
-        // (As a rule it is the same land for all, though somebody has moved.)
-        if let Some(a) = &mut self.areas[i]
-            && a.split.tiles == tiles
-        {
-            (a.lands, a.seen, a.onlookers) = (lands, seen, onlookers.into_iter().map(Into::into).collect());
-            if !self.all_at_home(d) {
-                self.be_whole(d);
+        let onlookers = onlookers.into_iter().map(Into::into).collect();
+        if let Some(a) = &mut self.areas[i] {
+            (a.lands, a.seen, a.onlookers) = (lands, seen, onlookers);
+            // (Between two ticks nobody is given up: the next one may have a use for them again.)
+            let areas = if in_tick { areas } else { areas.max(a.worlds.len() - 1) };
+            a.onlookers.resize_with(areas + 1, Default::default);
+            // (As a rule it is the same land for all, though somebody has moved.)
+            if a.split.tiles != tiles || a.worlds.len() != areas + 1 || !self.all_at_home(d) {
+                let whole = !self.scattered(d);
+                self.with_aside(d, |s| if whole { s.divide_anew(d, tiles, areas, in_tick) } else { s.trade(d, tiles, areas, in_tick) });
             }
-            return;
-        }
-        if self.scattered(d) {
-            self.be_whole(d);
+            return true;
         }
         let whole = self.worlds.get(d);
         let worlds = whole.divide(tiles, areas);
         let split = whole.split().expect("it was just split");
-        let old = self.areas[i].take();
-        let (mut parts, mut forced) = old.map_or_else(Default::default, |a| (a.parts, a.forced));
-        parts.truncate(areas + 1);
-        forced.truncate(areas + 1);
-        self.areas[i] = Some(Box::new(Areas { whole, worlds, split, parts, forced, here: None, onlookers: onlookers.into_iter().map(Into::into).collect(), lands, seen, spare: None }));
+        self.areas[i] = Some(Box::new(Areas { whole, worlds, split, parts: Vec::new(), forced: Vec::new(), here: None, onlookers, lands, seen, last: None, made: Vec::new(), spare: None }));
+        true
+    }
+
+    /// `f` while a level is with the others, whether it is the active one or not.
+    fn with_aside(&mut self, d: Dim, f: impl FnOnce(&mut Sim)) {
+        if d == self.dim() {
+            self.put_aside(f);
+            self.players.area = 0;
+        } else {
+            f(self);
+        }
+    }
+
+    /// Land changes hands while a level is whole.
+    fn divide_anew(&mut self, d: Dim, tiles: FxHashMap<ChunkPos, u16>, areas: usize, in_tick: bool) {
+        let i = d.index();
+        let a = self.areas[i].as_mut().expect("it has areas");
+        a.worlds = a.whole.divide(tiles, areas);
+        a.split = a.whole.split().expect("it was just split");
+        if in_tick {
+            a.no_more_than(areas);
+        }
+    }
+
+    /// Land changes hands while a level is in its areas. Only those whose land or players are not what they
+    /// were are put together, and get what is theirs from now on: as a rule one out of many, when
+    /// somebody has walked on.
+    fn trade(&mut self, d: Dim, tiles: FxHashMap<ChunkPos, u16>, areas: usize, in_tick: bool) {
+        let i = d.index();
+        let mut a = self.areas[i].take().expect("it is in areas");
+        let at = a.here.expect("it is in areas");
+        a.parts[at] = Some(self.levels[i].take().expect("a level in areas is open"));
+        a.forced[at] = std::mem::take(&mut self.forced.by_dim[i]);
+        // Whose land or players are others from now on. (What is in none belongs to them as well.)
+        let mut other = vec![false; a.parts.len().max(areas + 1)];
+        other[0] = true;
+        let old = &a.split.tiles;
+        for (t, &was) in old {
+            let is = tiles.get(t).copied().unwrap_or(0);
+            if is != was {
+                (other[was as usize], other[is as usize]) = (true, true);
+            }
+        }
+        tiles.iter().filter(|(t, _)| !old.contains_key(t)).for_each(|(_, &is)| other[is as usize] = true);
+        let mut players = Vec::new();
+        for p in self.players.level_mut(d) {
+            let c = p.chunk();
+            let is = tiles.get(&ChunkPos { x: c.0.div_euclid(TILE), z: c.1.div_euclid(TILE) }).copied().unwrap_or(0);
+            if is != p.area {
+                (other[p.area as usize], other[is as usize]) = (true, true);
+            }
+            p.area = is;
+            players.push((p.snap.id, is as usize));
+        }
+        players.retain(|p| other[p.1]);
+        players.sort_unstable();
+        let (mut all, mut forced) = a.take_back(&|a| other[a]);
+        // (Or somebody is in another area than before, and that is all.)
+        if a.split.tiles != tiles || a.worlds.len() != areas + 1 {
+            a.worlds = a.whole.divide(tiles, areas);
+            a.split = a.whole.split().expect("it was just split");
+        }
+        if in_tick {
+            a.no_more_than(areas);
+        }
+        a.deal_out(&mut all, &mut forced, &players, &|a| other[a]);
+        (a.parts[0], a.forced[0]) = (Some(all), forced);
+        a.know_the_same();
+        self.levels[i] = a.parts[0].take();
+        self.forced.by_dim[i] = std::mem::take(&mut a.forced[0]);
+        self.areas[i] = Some(a);
     }
 
     /// Everything in a level goes to its areas. The level must not be the active one.
@@ -593,7 +728,8 @@ impl Sim {
         }
         players.sort_unstable();
         let mut all = self.levels[i].take().expect("a level that ticks is open");
-        a.deal_out(&mut all, &mut self.forced.by_dim[i], &players);
+        a.deal_out(&mut all, &mut self.forced.by_dim[i], &players, &|_| true);
+        a.agree(&mut all, &mut self.forced.by_dim[i], &players);
         self.levels[i] = Some(all);
         self.areas[i] = Some(a);
     }
@@ -726,15 +862,28 @@ impl Sim {
         let p = self.players.get_near(&id)?;
         let a = self.areas.get(p.snap.dim.index())?.as_ref().filter(|a| a.here.is_some())?;
         let c = p.chunk();
-        let there = a.lands.get(&id)?.holds(&Tiles::around(c, a.seen.reach.player));
-        (there && a.area_of(c) == p.area as usize).then_some((p.snap.dim, p.area as usize))
+        (a.has_land(id, c) && a.area_of(c) == p.area as usize).then_some((p.snap.dim, p.area as usize))
     }
 
     /// A player has moved between two ticks. Whoever is not in their own area any more has to hear of
-    /// everything around them all the same: the level is put together.
+    /// everything around them all the same: they get the land they came to, with all that is there.
+    /// (Land changes hands at the same moment when the level is whole just now: what is due on it is
+    /// numbered by area.)
     pub(super) fn may_have_left_home(&mut self, id: i32) {
         let Some(d) = self.players.get_near(&id).map(|p| p.snap.dim) else { return };
-        if self.scattered(d) && self.home_of(id).is_none() {
+        let Some(a) = self.areas.get(d.index()).and_then(|a| a.as_ref()) else { return };
+        let scattered = a.here.is_some();
+        let at_home = if scattered { self.home_of(id).is_some() } else { self.players.get_near(&id).is_some_and(|p| a.has_land(id, p.chunk())) };
+        if at_home {
+            return;
+        }
+        let a = self.areas[d.index()].as_mut().expect("it has areas");
+        let last = a.last.take().unwrap_or_else(|| (a.lands.clone(), a.split.clone()));
+        let split = self.split_level(d, Some(last.clone()), false);
+        if let Some(a) = &mut self.areas[d.index()] {
+            a.last = Some(last);
+        }
+        if scattered && (!split || self.home_of(id).is_none()) {
             self.be_whole(d);
         }
     }
@@ -909,12 +1058,7 @@ impl Sim {
     pub(super) fn be_whole(&mut self, d: Dim) {
         #[cfg(any(test, debug_assertions))]
         note_joined(std::panic::Location::caller());
-        if d == self.dim() {
-            self.put_aside(|s| s.join_areas(d));
-            self.players.area = 0;
-        } else {
-            self.join_areas(d);
-        }
+        self.with_aside(d, |s| s.join_areas(d));
     }
 
     /// Whether something of an area that has had its turn is on land of others now.
@@ -931,15 +1075,11 @@ impl Sim {
     pub(super) fn join_areas(&mut self, d: Dim) {
         let i = d.index();
         let Some(mut a) = self.areas.get_mut(i).and_then(|a| a.take_if(|a| a.here.is_some())) else { return };
-        let mut players = Vec::new();
-        for p in self.players.level_mut(d) {
-            p.area = 0;
-            players.push((p.snap.id, 0));
-        }
+        self.players.level_mut(d).for_each(|p| p.area = 0);
         let at = a.here.expect("it is some area's");
         a.parts[at] = Some(self.levels[i].take().expect("the active level is put aside before it is joined"));
         a.forced[at] = std::mem::take(&mut self.forced.by_dim[i]);
-        let (all, forced) = a.take_back(&players);
+        let (all, forced) = a.take_back(&|_| true);
         self.levels[i] = Some(all);
         self.forced.by_dim[i] = forced;
         self.areas[i] = Some(a);

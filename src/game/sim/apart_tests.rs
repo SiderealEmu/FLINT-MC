@@ -711,6 +711,64 @@ fn short_moves_by_plugins_keep_the_areas() {
     assert_eq!(s.players[&rider].snap.pos.x, 12.5);
 }
 
+/// Whoever walks off the land of their area gets other land and leaves behind what is on the old, and the
+/// areas of the others stay as they are.
+#[test]
+fn who_leaves_their_land_takes_nobody_elses_apart() {
+    use crate::plugin::{Dimension, Host, Location};
+    let d = Dim::Overworld;
+    let mut s = sim("areas-walks");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let told: Vec<(i32, Rx)> = [0.5, 1200.5, 2400.5].map(|x| join(&mut s, d, [x, -60.0, 0.5])).into();
+    let stands = [8.5, 1208.5, 2408.5].map(|x| {
+        let at = Location { dimension: Dimension::Overworld, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+        Host::spawn_entity(&mut *s, "minecraft:armor_stand", at, Some("{NoGravity:1b}")).unwrap()
+    });
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    let walker = told[1].0;
+    let area_of = |s: &mut Sim, id: i32| {
+        let mut at = None;
+        let mut n = 0;
+        s.in_each_area(d, |s| {
+            at = at.or(s.mobs.list.contains_key(&id).then_some(n));
+            n += 1;
+        });
+        at
+    };
+    let of = |s: &Sim, id: i32| s.players.get_near(&id).expect("they are here").area as usize;
+    assert_eq!(stands.map(|id| area_of(&mut s, id)), [0, 1, 2].map(|i: usize| Some(of(&s, told[i].0))), "each is with the one beside it");
+    // Room that the level needed once goes back, and does not come to another area with each trade.
+    s.enter_area(d, 0);
+    s.eng.listeners.blocks.reserve(1 << 14);
+    let mut trades = 0;
+    for step in 1..=80 {
+        assert!(s.scattered(d), "step {step}: no areas");
+        let others: Vec<(usize, _)> = [stands[0], stands[2]].map(|id| area_of(&mut s, id).expect("it is there")).map(|a| (a, { s.enter_area(d, a); s.mobs.list.touched.mark() })).into();
+        s.enter_player(walker);
+        s.players.get_mut(&walker).unwrap().snap.pos.x = 1200.5 + 4.0 * step as f64;
+        trades += s.home_of(walker).is_none() as u32;
+        s.may_have_left_home(walker);
+        assert!(s.scattered(d) && s.home_of(walker).is_some(), "step {step}: put together");
+        for (a, mark) in others {
+            s.enter_area(d, a);
+            assert!(s.mobs.list.touched.since(mark).is_some_and(<[i32]>::is_empty), "step {step}: area {a} had nothing to do with it");
+        }
+        s.run_tick();
+    }
+    assert!((2..50).contains(&trades), "{trades} times off their land");
+    let mut room = Vec::new();
+    s.in_each_area(d, |s| room.push(s.eng.listeners.blocks.capacity()));
+    assert!(room.iter().all(|&r| r < 1000), "{room:?}");
+    assert_eq!([0, 2].map(|i| area_of(&mut s, stands[i])), [0, 2].map(|i: usize| Some(of(&s, told[i].0))));
+    // (Its chunk may have been put away in the meantime.)
+    assert!(area_of(&mut s, stands[1]).is_none_or(|a| a == 0), "nobody is near it any more");
+}
+
 /// What plugins show and do in one area leaves the others alone, and comes to the same as in a level that is whole.
 #[test]
 fn what_plugins_show_keeps_the_areas() {
