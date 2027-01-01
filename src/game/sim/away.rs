@@ -285,7 +285,7 @@ impl Sim {
             equipment: Default::default(),
             look: Default::default(),
             attrs: Default::default(),
-            shoulders: [None; 2],
+            shoulders: [None; 2], on_body: None,
             list_name: None,
             list_order: 0,
             shown_name: None,

@@ -447,6 +447,7 @@ impl Conn {
         if playing {
             actors.extend(self.others.keys().map(|&id| id as i64));
         }
+        actors.extend(self.on_bodies.values().flatten().map(|m| m.id as i64));
         actors.extend(self.shoulders.values().flatten().flatten().map(|s| s.actor as i64));
         actors.sort_unstable();
         actors.dedup();

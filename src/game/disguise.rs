@@ -38,24 +38,6 @@ pub fn can_be(t: u16) -> bool {
     (info.has(MobType::LIVING) || info.is_a(base::DISPLAY)) && !matches!(t, ty::PLAYER | ty::ENDER_DRAGON)
 }
 
-/// Which way a body faces a tick on, that `went` so far and whose head looks to `head`
-/// (`LivingEntity.tick`, `tickHeadTurn`).
-fn body_yaw(body: f32, head: f32, went: [f64; 2], swings: bool) -> f32 {
-    let mut to = body;
-    if went[0] * went[0] + went[1] * went[1] > 0.0025 {
-        let way = (went[1].atan2(went[0]).to_degrees() - 90.0) as f32;
-        let off = (mob::wrap_degrees(head) - way).abs();
-        // Backwards, it still faces where it looks.
-        to = if off > 95.0 && off < 265.0 { way - 180.0 } else { way };
-    }
-    if swings {
-        to = head;
-    }
-    let turned = body + mob::wrap_degrees(to - body) * 0.3;
-    let off = mob::wrap_degrees(head - turned);
-    mob::wrap_degrees(if off.abs() > 50.0 { turned + off - off.signum() * 50.0 } else { turned })
-}
-
 impl Costume {
     pub fn new(asked: crate::plugin::Disguise, mob: Mob) -> Costume {
         Costume { asked, face: false, mob: Box::new(mob), fresh: true, named: None, news: Vec::new() }
@@ -107,7 +89,7 @@ impl Costume {
         let person = m.looks_like_a_person() || m.ty == ty::MANNEQUIN;
         if m.t.has(MobType::LIVING) {
             let swings = self.news.iter().any(|u| matches!(u, MobUpdate::Swing { .. }));
-            m.body_yaw = if self.fresh { at.yaw } else { body_yaw(m.body_yaw, at.yaw, went, swings) };
+            m.body_yaw = if self.fresh { at.yaw } else { super::on_body::body_yaw(m.body_yaw, at.yaw, went, swings) };
             // (A person's own game turns their body by where they look, as a player's.)
             (m.yaw, m.head_yaw, m.pitch) = (if person { at.yaw } else { m.body_yaw }, at.yaw, at.pitch);
         }

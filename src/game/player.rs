@@ -392,6 +392,8 @@ pub struct Player {
     pub hidden: Option<SeenBy>,
     /// Whose games do not show their body, and nothing else is different (a plugin's doing). Sorted.
     pub out_of_view_of: Vec<uuid::Uuid>,
+    /// Plugins' models on their body.
+    pub wears: super::on_body::Wears,
     /// Who and what takes no notice of them (a plugin's doing).
     pub unnoticed_by: Onlookers,
     /// Why the server sent them away, if it did: they are gone in a moment.
@@ -887,6 +889,7 @@ impl Player {
             watching: None,
             hidden: None,
             out_of_view_of: Vec::new(),
+            wears: Default::default(),
             unnoticed_by: Onlookers::empty(),
             kicked: None,
             language: "en_us".into(),
@@ -1693,7 +1696,7 @@ mod tests {
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             attrs: Default::default(),
-            shoulders: [None; 2],
+            shoulders: [None; 2], on_body: None,
             list_name: None,
             list_order: 0,
             shown_name: None,

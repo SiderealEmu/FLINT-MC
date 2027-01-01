@@ -41,6 +41,7 @@ mod farewell;
 mod held;
 mod lists_again;
 mod low_pictures;
+mod on_body;
 mod mod_told;
 mod new_mount;
 mod pack_again;
@@ -1804,6 +1805,13 @@ struct Play {
     world: Arc<crate::world::World>,
     /// Entities this client knows about: entity id -> uuid.
     entities: shown::Ids,
+    /// Plugins' models on the bodies this client has, its own player's among them, and what that one
+    /// wears while there is no body.
+    on_bodies: FxHashMap<i32, Arc<crate::game::on_body::OnBody>>,
+    my_on_body: Option<Arc<crate::game::on_body::OnBody>>,
+    own_models: crate::game::on_body::Own,
+    /// Who else rides those players.
+    riders: FxHashMap<i32, Vec<i32>>,
     /// The look of each player this client was last sent (`look` sends what changed).
     looks: FxHashMap<i32, Arc<crate::game::effect::Look>>,
     /// Mobs this client was shown.
@@ -1929,6 +1937,9 @@ impl Play {
         self.has_pack = has;
         if has {
             self.game.send(ToGame::HasPack { id: self.id });
+            for (id, on) in self.on_bodies.clone() {
+                self.dress(id, Some(&on));
+            }
         }
     }
 
@@ -1981,6 +1992,10 @@ impl Play {
             world: join.world.clone(),
             entities: Default::default(),
             // The client makes its own player with full health (20) and default data.
+            on_bodies: Default::default(),
+            my_on_body: None,
+            own_models: Default::default(),
+            riders: Default::default(),
             looks: FxHashMap::from_iter([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
             mobs: Default::default(),
             scene: None,
@@ -2277,6 +2292,8 @@ impl Play {
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
+        self.on_bodies.clear();
+        self.riders.clear();
         self.tune.throttle.clear();
         self.screen = None;
         self.pos = c.pos;
@@ -2339,6 +2356,7 @@ impl Play {
             b.bool(locked);
         });
         self.entity_event(self.id, 24 + self.commands.0.min(4));
+        self.dress_anew();
     }
 
     /// The client's player starts over where it is, with what it wears now.
@@ -2471,7 +2489,7 @@ impl Play {
             });
         }
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], on_body: None, list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
         self.send_time(time);
@@ -2565,7 +2583,7 @@ impl Play {
         }
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], on_body: None, list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         self.send_time(time);
         match weather {
@@ -2673,6 +2691,9 @@ impl Play {
         self.attributes(p.id, p.attrs.iter());
         if p.shoulders.iter().any(Option::is_some) {
             self.shoulders(p.id, &p.shoulders);
+        }
+        if p.on_body.is_some() {
+            self.dress(p.id, p.on_body.as_ref());
         }
     }
 
@@ -3866,6 +3887,7 @@ impl Play {
                         self.player_info_add(std::iter::once(p));
                     }
                     if self.entities.remove(&p.id) {
+                        self.undress(&[p.id]);
                         self.c.send(cb::REMOVE_ENTITIES, |b| {
                             b.var(1);
                             b.var(p.id);
@@ -3877,6 +3899,7 @@ impl Play {
             Event::NewBody => self.body_anew(),
             Event::PlayerShown(p, told) => self.spawn_player(p, told),
             Event::PlayersHidden(list) => {
+                self.undress(list);
                 let gone: Vec<i32> = list.iter().copied().filter(|id| self.entities.remove(id)).collect();
                 if !gone.is_empty() {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
@@ -3887,6 +3910,7 @@ impl Play {
             }
             Event::ChangeDimension(c) => self.change_dimension(c),
             Event::PlayerLeft { id, uuid } => {
+                self.undress(&[*id]);
                 if self.entities.remove(id) {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
                         b.var(1);
@@ -4202,7 +4226,10 @@ impl Play {
             }
             Event::SitsOnNew(vehicle) => self.sits_on_new(*vehicle),
             Event::Riders { vehicle, riders } => {
-                if self.entities.contains(vehicle) || self.mobs.contains(vehicle) {
+                if *vehicle == self.id || self.looks.contains_key(vehicle) && self.entities.contains(vehicle) {
+                    self.seats(*vehicle, riders);
+                    self.knows_mount();
+                } else if self.entities.contains(vehicle) || self.mobs.contains(vehicle) {
                     self.c.send(super::mobs::id::SET_PASSENGERS, |b| super::mobs::passengers(b, *vehicle, riders));
                     self.knows_mount();
                 } else {
@@ -4636,6 +4663,7 @@ impl Play {
                     self.look(*id, look, matches!(ev, Event::LookAgain { .. }));
                 }
             }
+            Event::OnBody { id, on } => self.dress(*id, on.as_ref()),
             Event::Shoulders { id, shoulders } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.shoulders(*id, shoulders);
@@ -5004,10 +5032,14 @@ impl Play {
                     for (pid, body) in super::mobs::pairing(m, m.vehicle.is_some_and(|v| last.get(&v) == Some(&m.id))) {
                         self.c.send(pid, |b| b.extend_from_slice(&body));
                     }
+                    if let Some(v) = m.vehicle.filter(|v| self.on_bodies.contains_key(v)) {
+                        self.seats(v, &m.vehicle_passengers);
+                    }
                 }
                 self.knows_mount();
             }
             Event::MobsHidden(list) => {
+                self.undress(list);
                 let gone: Vec<i32> = list.iter().copied().filter(|id| self.mobs.remove(id)).collect();
                 for id in &gone {
                     self.tune.throttle.forget(*id);

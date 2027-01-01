@@ -2934,6 +2934,14 @@ impl pl::Host for Sim {
         p.send(Event::Fogs(laid.into()));
     }
 
+    fn wear_model(&mut self, plugin: &str, id: i32, name: &str, worn: Option<&pl::WornModel>) -> Result<(), String> {
+        self.plug_wear_model(plugin, id, name, worn)
+    }
+
+    fn worn_models(&self, plugin: &str, id: i32) -> Vec<(String, pl::WornModel)> {
+        self.plug_worn_models(plugin, id)
+    }
+
     fn set_compass(&mut self, id: i32, target: Option<pl::BlockPos>) {
         self.plug_compass(id, target)
     }

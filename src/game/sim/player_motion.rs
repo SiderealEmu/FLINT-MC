@@ -119,6 +119,7 @@ impl Sim {
         let (mut java, mut looks, mut attributes) = (Vec::new(), Vec::new(), Vec::new());
         // (Every start and stop of a walker is news to Bedrock players alone.)
         let mut bedrock_looks = Vec::new();
+        let mut dressed = Vec::new();
         let now = self.tick;
         for id in ids {
             let spins = self.eng.spins.contains_key(&id);
@@ -176,7 +177,12 @@ impl Sim {
             if p.tell_speed() {
                 java.push(MobUpdate::Motion { id, vel: p.melee.server_vel });
             }
+            if (!p.wears.all.is_empty() || p.snap.on_body.is_some()) && p.show_on_body(now, &mut java) {
+                dressed.push(id);
+            }
         }
+        // (Before the turns of what is new on them.)
+        dressed.into_iter().for_each(|id| self.tell_on_body(id));
         if !java.is_empty() {
             self.broadcast(Event::Moves { moved: Vec::new(), java, wire: Default::default(), bedrock: Default::default() });
         }

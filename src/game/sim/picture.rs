@@ -216,6 +216,8 @@ impl Sim {
         self.wake_all_beside();
         self.mobs.kept = None;
         self.mobs.list.touched.all();
+        // (What can be climbed is for tags to say.)
+        self.players.values().for_each(|p| *p.nook.lock() = Default::default());
         self.scene_rests();
     }
 

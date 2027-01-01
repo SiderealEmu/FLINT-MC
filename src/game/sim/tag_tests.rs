@@ -150,10 +150,15 @@ fn tags_count_at_once_after_a_reload() {
     let Some(_) = own_process(module_path!(), "tags_count_at_once_after_a_reload") else { return };
     let mut s = sim("tags");
     run(&mut s, "gamerule spawn_mobs false");
-    join(&mut s, [1.5, -60.0, 6.5]);
+    let (id, _rx) = join(&mut s, [1.5, -60.0, 6.5]);
+    let vine = [2, -58, 6];
+    s.set_block_flags(vine, st("vine", &[("north", "true")]), 2 | 16);
     for (what, a, b) in answers(&mut s) {
         assert_eq!((a, b), (true, false), "{what} with vanilla's tags");
     }
+    // What is kept of what is around a player, while neither they nor a block there moves.
+    let held = |s: &Sim| !s.nook(s.players.get(&id).unwrap()).is_open(vine, vine);
+    assert!(held(&s), "a vine with vanilla's tags");
     let tags = s.dir.join("datapacks/p/data/minecraft/tags");
     for (tag, only) in PACK {
         let file = tags.join(format!("{tag}.json"));
@@ -163,11 +168,14 @@ fn tags_count_at_once_after_a_reload() {
     std::fs::write(s.dir.join("datapacks/p/pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
     run(&mut s, "reload");
     run(&mut s, "datapack enable \"file/p\"");
+    assert!(!held(&s), "a vine with the pack's tags");
     for (what, a, b) in answers(&mut s) {
         assert_eq!((a, b), (false, true), "{what} with the pack's tags");
     }
     // And back.
+    assert!(!held(&s), "a vine with the pack's tags");
     run(&mut s, "datapack disable \"file/p\"");
+    assert!(held(&s), "a vine with vanilla's tags again");
     for (what, a, b) in answers(&mut s) {
         assert_eq!((a, b), (true, false), "{what} with vanilla's tags again");
     }

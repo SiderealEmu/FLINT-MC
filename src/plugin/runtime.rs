@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.161.0";
+pub const API_VERSION: &str = "0.162.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -3731,6 +3731,25 @@ impl State {
         host.did(&self.id, what, done);
     }
 
+    /// A model somebody is to wear, if it is one of this plugin's and can lie like that.
+    fn worn_model(&self, w: WornModel) -> Result<WornModel, String> {
+        use crate::game::on_body::{FARTHEST, SIZES};
+        let model = if w.model.contains(':') { w.model } else { format!("{}:{}", self.id, w.model) };
+        if model.split_once(':').is_none_or(|(ns, _)| ns != self.id) {
+            return Err(format!("{model} is not a model of this plugin's own"));
+        }
+        if super::content::get().is_none_or(|c| c.model(&model).is_none()) {
+            return Err(format!("unknown model {model}"));
+        }
+        if ![w.offset.x, w.offset.y, w.offset.z].iter().all(|v| v.abs() <= FARTHEST as f64) {
+            return Err(format!("a worn model can be at most {FARTHEST} blocks from its place each way"));
+        }
+        if !w.pose.x.is_finite() || !w.pose.y.is_finite() || !SIZES.contains(&w.scale) {
+            return Err(format!("the pose must be numbers, and the scale {} to {}", SIZES.start(), SIZES.end()));
+        }
+        Ok(WornModel { model, ..w })
+    }
+
     /// The whole name of a bonus of this plugin's.
     fn bonus_id(&self, id: &str) -> Result<String, String> {
         let whole = super::arts::own_id(&self.id, id);
@@ -5225,6 +5244,21 @@ impl server::Host for State {
             return Err("the place and pose must be numbers".into());
         }
         Ok(self.around(at.dimension, [at.x, at.z], 1.0).spawn_model(&id, at, pose)?)
+    }
+
+    fn wear_model(&mut self, player: i32, name: String, worn: Option<WornModel>) -> Result<(), Error> {
+        self.here(player)?;
+        if name.is_empty() || name.len() > 64 || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"_-.".contains(&c)) {
+            return Err(format!("{name:?} is no name for something worn: up to 64 of a to z, 0 to 9, _ - and .").into());
+        }
+        let worn = worn.map(|w| self.worn_model(w)).transpose()?;
+        let plugin = self.id.clone();
+        Ok(self.touching(player).wear_model(&plugin, player, &name, worn.as_ref())?)
+    }
+
+    fn worn_models(&mut self, player: i32) -> Vec<(String, WornModel)> {
+        let plugin = self.id.clone();
+        self.touching(player).worn_models(&plugin, player)
     }
 
     fn pose_model(&mut self, id: i32, pose: ModelPose) -> Result<(), Error> {
