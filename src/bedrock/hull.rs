@@ -587,8 +587,11 @@ pub mod tests {
         registry().block(name).unwrap().default
     }
 
-    fn file(name: &str) -> Json {
-        serde_json::from_slice(&made(looks()).iter().find(|f| f.0 == name).unwrap().1).unwrap()
+    /// A file of the pack. (They are large: each is read once.)
+    fn file(name: &str) -> &'static Json {
+        static FILES: OnceLock<HashMap<String, Json>> = OnceLock::new();
+        let read = || made(looks()).iter().filter_map(|(name, data)| Some((name.to_string(), serde_json::from_slice(data).ok()?))).collect();
+        &FILES.get_or_init(read)[name]
     }
 
     /// A client that draws one plate: its actor, and the bones' angles as the pack says them.
