@@ -74,7 +74,7 @@ fn twice(name: &str, opts: &GenOptions, settings: impl Fn() -> Settings, bots: u
         std::thread::spawn(move || {
             while !over.load(std::sync::atomic::Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(200));
-                looked_after.open().iter().for_each(|w| drop(w.unload_idle(1)));
+                looked_after.open().iter().for_each(|w| _ = w.unload_idle(1));
             }
         });
         let all: Vec<_> = (0..bots).map(|n| tokio::spawn(bot(game.clone(), n, bye.clone()))).collect();

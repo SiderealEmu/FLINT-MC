@@ -3191,7 +3191,7 @@ impl World {
     /// chunks beside it is still to come in.
     fn let_go_if(&self, p: ChunkPos, l: Arc<LiveChunk>, now: u32, idle_secs: u32) -> bool {
         self.light_up_around(p);
-        let mut w = self.shards[p.shard()].write();
+        let w = self.shards[p.shard()].write();
         let goes = Arc::strong_count(&l) == 2 && !self.light_waits(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs;
         if goes {
             self.drop_chunk(w, p);
