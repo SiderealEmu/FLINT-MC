@@ -282,7 +282,7 @@ impl Duty {
 
     /// Its task's places that are on a moving structure go along with it.
     fn sail(&mut self, task: &mut Task, cx: &Cx) {
-        let ships = &cx.scene.ships;
+        let ships = cx.scene.ships();
         let places = match task {
             Task::Stay { at, .. } => std::slice::from_mut(at),
             Task::Patrol { places, .. } => &mut places[..],

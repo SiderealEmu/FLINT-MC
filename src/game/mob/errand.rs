@@ -82,7 +82,7 @@ impl Errand {
     /// Keep the mob on it for a tick. Whether it is there, or false when it gives up; None: it
     /// is still on its way.
     pub fn step(&mut self, m: &mut Mob, cx: &mut Cx) -> Option<bool> {
-        let ships = &cx.scene.ships;
+        let ships = cx.scene.ships();
         let spot = self.spot.get_or_insert_with(|| Spot::of(ships, self.to));
         if let Some(now) = spot.and_then(|s| s.now(ships)) {
             self.to = now;

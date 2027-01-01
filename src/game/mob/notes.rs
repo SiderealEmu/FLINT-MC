@@ -35,6 +35,10 @@ pub mod part {
     pub const POI: u32 = 1 << 9;
     /// Where entities tick.
     pub const TICKING: u32 = 1 << 10;
+    /// Plugins' solid structures, for those who are near one or ask about a certain one.
+    pub const SHIPS: u32 = 1 << 11;
+    /// Which land these are near to (`Ship::land`).
+    pub const SHIPS_LAND: u32 = 1 << 12;
 }
 
 /// Everything one mob looked at.

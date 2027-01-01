@@ -3,6 +3,7 @@
 //! after every turn (sim/picture.rs): each mob sees the others as they are by then.
 
 use super::boxes::Boxes;
+use super::decor::solid::Ship;
 use super::notes::{self, Changes, Notes, part};
 use crate::game::item_ways::MobVisibility;
 use crate::game::physics::Aabb;
@@ -246,7 +247,7 @@ pub struct Scene {
     /// The entities others collide with (few, so movers just walk this list).
     solids: Vec<u32>,
     /// The solid structures of plugins, which mobs run into too.
-    pub ships: Vec<super::decor::solid::Ship>,
+    ships: Vec<Ship>,
     /// Blocks whose container screen someone has open (`ContainerOpenersCounter` > 0).
     open: Vec<[i32; 3]>,
     /// How each player and what it steers last moved in one tick (`getKnownMovement`), by id
@@ -822,6 +823,34 @@ impl Scene {
         self.grid.entry(cell(self.ents[i as usize].pos)).or_default().take_out(i);
         leave(&mut self.solids, i);
         leave(&mut self.players, i);
+    }
+
+    /// The solid structures, for who asks about any of them.
+    pub fn ships(&self) -> &[Ship] {
+        notes::part(part::SHIPS_LAND | if self.ships.is_empty() { 0 } else { part::SHIPS });
+        &self.ships
+    }
+
+    /// The same for who only wants to know what of them is in `area`: most mobs are far from all of them.
+    pub fn ships_in(&self, area: &Aabb) -> &[Ship] {
+        // (Until one is on other land, none of them comes into this area.)
+        notes::part(part::SHIPS_LAND | if self.ships.iter().any(|s| s.land().intersects(area)) { part::SHIPS } else { 0 });
+        &self.ships
+    }
+
+    /// For the one who keeps the scene.
+    pub fn has_ship(&self, id: i32) -> bool {
+        self.ships.iter().any(|s| s.id == id)
+    }
+
+    pub fn set_ships(&mut self, ships: Vec<Ship>) {
+        if self.ships.len() != ships.len() || !self.ships.iter().zip(&ships).all(|(a, b)| a.is_as(b)) {
+            self.changes.parts |= part::SHIPS;
+            if !self.ships.iter().map(Ship::land).eq(ships.iter().map(Ship::land)) {
+                self.changes.parts |= part::SHIPS_LAND;
+            }
+        }
+        self.ships = ships;
     }
 
     /// The entities others collide with.
