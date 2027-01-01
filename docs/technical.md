@@ -69,7 +69,7 @@ Flint is built in Rust with `mimalloc`, fat LTO, and `panic = "abort"`, keeping 
 ### Simulation & Tick Efficiency
 
 - **Deterministic multi-core ticking (`multi_core_ticking = true`):** Mobs think speculatively in parallel, distant regions of a world and all three dimensions tick concurrently, and 8-wide SIMD AABB culling (`src/game/mob/boxes.rs`) accelerates neighbor lookups — all while staying bit-for-bit identical to single-threaded vanilla. See [Multi-core world ticking](multicore-ticking.md).
-- **Deferred batched lighting (`src/world/due.rs`, `src/world/light.rs`):** Block changes queue light updates, which run in a batched pass propagating up to 256 blocks per step.
+- **Deferred batched lighting (`src/world/due.rs`, `src/world/light.rs`):** Block changes queue light updates, which run in a batched pass propagating up to 256 blocks per step. What could not go into a chunk that is not loaded goes on as soon as that chunk comes (`src/world/owed.rs`).
 - **Idle-skipping & smart redstone:** Idle hoppers, furnaces, and brewing stands sleep until woken by a neighbor or inventory change. Redstone dust and repeaters track active listeners directly instead of broadcasting redundant neighbor updates, and explosions cast rays in 8-wide batches.
 - **Pre-parsed data packs & zero-allocation function execution:** Data pack commands are compiled to numeric structures at load time, `/reload` only re-parses modified files, and functions execute in vanilla order without heap-allocating per-command queue frames.
 - **Event-driven idle loop:** When nobody is online (after `pause_when_empty_seconds`), the tick loop sleeps completely instead of burning CPU at 20 Hz.
