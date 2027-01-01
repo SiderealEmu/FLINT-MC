@@ -2927,7 +2927,7 @@ impl Sim {
         // What is shown: to whom, and are they on Java. Who stands together sees the same at once.
         let mut shown: Vec<(Vec<i32>, bool, Vec<i32>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
-        let (mut now, mut ranges) = (Vec::new(), Ranges::default());
+        let (mut now, mut ranges, mut rows) = (Vec::new(), Ranges::default(), Rows::default());
         let far_out: Vec<i32> = self.shown_on_bedrock(&players).map_or_else(Vec::new, |on| marks.iter().filter(|m| !on.contains(m.chunk)).map(|m| m.id).collect());
         for w in &players {
             let seen = self.mobs.seen.entry(w.id).or_default();
@@ -2943,7 +2943,10 @@ impl Sim {
                 kept.sort_unstable();
                 kept.dedup();
             }
-            w.look(&marks, seen, &kept, &mut ranges, &mut now, &mut new, &mut lost);
+            if rows.look(&marks, w, &mut ranges, seen, &kept, &mut now) {
+                continue;
+            }
+            who_changed(seen, &now, &mut new, &mut lost);
             std::mem::swap(seen, &mut now);
             if !new.is_empty() {
                 match shown.iter_mut().find(|(ids, java, _)| *java == w.java && *ids == new) {
@@ -3152,40 +3155,20 @@ impl Watcher {
         let (dx, dz) = (m.x - self.pos[0], m.z - self.pos[2]);
         dx * dx + dz * dz
     }
+}
 
-    /// Go through all mobs (`marks`) and those this player saw (`seen`), both lowest id first:
-    /// which are in sight `now`, which of them are `new`, and which are `lost`. Those in `kept`
-    /// (lowest id first too) are kept from this player.
-    fn look(&self, marks: &[Mark], seen: &[i32], kept: &[i32], ranges: &mut Ranges, now: &mut Vec<i32>, new: &mut Vec<i32>, lost: &mut Vec<i32>) {
-        ranges.are_of(self);
-        // (Written down either way, and written over if it is out of sight: whether a mob is in sight
-        // is no better than a coin for the processor to guess.)
-        now.clear();
-        now.resize(marks.len(), 0);
-        let mut n = 0;
-        for m in marks {
-            now[n] = m.id;
-            n += (self.in_chunks(m) & (self.dist_sqr(m) <= ranges.sqr(self, m.tracking))) as usize;
+/// Who is `new` in what a player sees `now`, and who is `lost` of what they saw before (all lowest id first).
+fn who_changed(before: &[i32], now: &[i32], new: &mut Vec<i32>, lost: &mut Vec<i32>) {
+    let mut old = before.iter().copied().peekable();
+    for &id in now {
+        while let Some(o) = old.next_if(|&o| o < id) {
+            lost.push(o);
         }
-        now.truncate(n);
-        if !kept.is_empty() {
-            now.retain(|id| kept.binary_search(id).is_err());
+        if old.next_if_eq(&id).is_none() {
+            new.push(id);
         }
-        // In nearly all ticks nothing comes or goes.
-        if now[..] == *seen {
-            return;
-        }
-        let mut old = seen.iter().copied().peekable();
-        for &id in &*now {
-            while let Some(o) = old.next_if(|&o| o < id) {
-                lost.push(o);
-            }
-            if old.next_if_eq(&id).is_none() {
-                new.push(id);
-            }
-        }
-        lost.extend(old);
     }
+    lost.extend(old);
 }
 
 /// How far (squared) one player sees what is tracked so many chunks far. Kept from one player to the
@@ -3218,6 +3201,113 @@ impl Ranges {
     fn sqr(&self, w: &Watcher, tracking: i32) -> f64 {
         self.sqr.get(tracking as usize).copied().unwrap_or_else(|| Self::work_out(w, tracking))
     }
+}
+
+/// The same marks eight by eight, for a quick look at whether a player still sees the same.
+#[derive(Default)]
+struct Rows {
+    /// The view and the percentage `rows` are of.
+    of: Option<(i32, i32)>,
+    rows: Vec<Row>,
+}
+
+/// Eight mobs: their ids, where they are, and how far (squared) they are seen.
+struct Row {
+    ids: [i32; 8],
+    x: [f64; 8],
+    z: [f64; 8],
+    sqr: [f64; 8],
+}
+
+impl Row {
+    /// Which of them a player sees who is at `pos` and has the chunks between `lo` and `hi` (in blocks): a bit each.
+    #[inline(always)]
+    fn in_sight(&self, pos: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> u8 {
+        let mut seen = [0u64; 8];
+        for (i, s) in seen.iter_mut().enumerate() {
+            let (x, z) = (self.x[i], self.z[i]);
+            let (dx, dz) = (x - pos[0], z - pos[1]);
+            *s = ((dx * dx + dz * dz <= self.sqr[i]) & (x >= lo[0]) & (x < hi[0]) & (z >= lo[1]) & (z < hi[1])) as u64;
+        }
+        seen.iter().enumerate().fold(0, |all, (i, s)| all | s << i) as u8
+    }
+}
+
+impl Rows {
+    /// Which of `marks` (always the same ones) `w` sees but for those in `kept`: true if they are just those in
+    /// `seen`, or else they are put into `now`. (All lowest id first.)
+    fn look(&mut self, marks: &[Mark], w: &Watcher, ranges: &mut Ranges, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
+        ranges.are_of(w);
+        if self.of != ranges.of {
+            self.of = ranges.of;
+            self.rows.clear();
+            self.rows.extend(marks.chunks(8).map(|m| {
+                // (Nobody sees who is not there.)
+                let at = |i: usize| m.get(i);
+                Row {
+                    ids: std::array::from_fn(|i| at(i).map_or(0, |m| m.id)),
+                    x: std::array::from_fn(|i| at(i).map_or(0.0, |m| m.x)),
+                    z: std::array::from_fn(|i| at(i).map_or(0.0, |m| m.z)),
+                    sqr: std::array::from_fn(|i| at(i).map_or(-1.0, |m| ranges.sqr(w, m.tracking))),
+                }
+            }));
+        }
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("bmi1") && is_x86_feature_detected!("popcnt") {
+            #[target_feature(enable = "avx2,bmi1,popcnt")]
+            fn wide(rows: &[Row], w: &Watcher, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
+                look_through(rows, w, seen, kept, now)
+            }
+            // SAFETY: the processor can do it.
+            return unsafe { wide(&self.rows, w, seen, kept, now) };
+        }
+        look_through(&self.rows, w, seen, kept, now)
+    }
+}
+
+/// `Rows::look`.
+#[inline(always)]
+fn look_through(rows: &[Row], w: &Watcher, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
+    let edge = |c: i32| (c as i64 * 16) as f64;
+    let pos = [w.pos[0], w.pos[2]];
+    let (lo, hi) = ([edge(w.chunk.0 - w.view), edge(w.chunk.1 - w.view)], [edge(w.chunk.0 + w.view + 1), edge(w.chunk.1 + w.view + 1)]);
+    // In most ticks nothing comes or goes: how many are the same as before, as long as all are.
+    let (mut same, mut all_same) = (0, true);
+    now.clear();
+    for r in rows {
+        let mut bits = r.in_sight(pos, lo, hi);
+        if !kept.is_empty() {
+            for (i, id) in r.ids.iter().enumerate() {
+                bits &= !((kept.binary_search(id).is_ok() as u8) << i);
+            }
+        }
+        if all_same {
+            let before = same;
+            if bits == u8::MAX && seen[same..].starts_with(&r.ids) {
+                same += 8;
+                continue;
+            }
+            let mut left = bits;
+            while left != 0 && seen.get(same) == Some(&r.ids[left.trailing_zeros() as usize]) {
+                same += 1;
+                left &= left - 1;
+            }
+            if left == 0 {
+                continue;
+            }
+            all_same = false;
+            now.extend_from_slice(&seen[..before]);
+        }
+        while bits != 0 {
+            now.push(r.ids[bits.trailing_zeros() as usize]);
+            bits &= bits - 1;
+        }
+    }
+    if all_same && same < seen.len() {
+        now.extend_from_slice(&seen[..same]);
+        return false;
+    }
+    all_same
 }
 
 /// What deciding who sees a mob needs of it.
@@ -3254,8 +3344,16 @@ mod look_tests {
             let marks: Vec<Mark> = mobs.iter().map(|&(id, p, t)| Mark::new(id, p, t)).collect();
             let (mut now, mut new, mut lost) = (vec![9], Vec::new(), Vec::new());
             let kept: Vec<i32> = (0..60).filter(|_| r.u8(..8) == 0).collect();
-            w.look(&marks, &seen, &kept, &mut ranges, &mut now, &mut new, &mut lost);
+            let mut rows = Rows::default();
+            assert!(!rows.look(&marks, &w, &mut ranges, &seen, &kept, &mut now));
+            who_changed(&seen, &now, &mut new, &mut lost);
             let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1) && !kept.contains(&m.0)).map(|m| m.0).collect();
+            assert_eq!(now, want);
+            // And the next look finds that they are the same, but for one that comes or goes.
+            assert!(rows.look(&marks, &w, &mut ranges, &want, &kept, &mut now));
+            let mut other = want.clone();
+            if r.bool() && !other.is_empty() { drop(other.remove(r.usize(..other.len()))) } else { other.push(99) }
+            assert!(!rows.look(&marks, &w, &mut ranges, &other, &kept, &mut now));
             assert_eq!(now, want);
             assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());
             assert_eq!(lost, seen.iter().copied().filter(|i| !want.contains(i)).collect::<Vec<_>>());
