@@ -267,6 +267,10 @@ impl Conn {
         if !self.cfg.bedrock.split_screen {
             return Err((REASON_SUB_CLIENT_LOGIN_DISABLED, "Split screen is turned off on this server.", "split_screen is off".into()));
         }
+        // (A proxy vouches for one player a connection, and has nothing to say of others.)
+        if self.through_proxy() {
+            return Err((REASON_SUB_CLIENT_LOGIN_DISABLED, "Split screen does not work through this network.", "they came through a proxy".into()));
+        }
         let online = self.shared.oidc.is_some();
         let id = match &self.shared.oidc {
             Some(keys) => {

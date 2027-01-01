@@ -448,7 +448,7 @@ impl Sim {
                 v[1] += (look - v[1]) * if look < -0.2 { 0.085 } else { 0.06 };
             }
         }
-        let climbing = !flying && p.gamemode != 3 && motion::climbs_at(&region, feet, p.fall_flying);
+        let climbing = !flying && p.gamemode != 3 && !self.nook(p).is_open(feet, feet) && motion::climbs_at(&region, feet, p.fall_flying);
         let wet = (p.env.in_water || p.env.in_lava) && !flying;
         let gliding = p.fall_flying && !wet && !climbing;
         if gliding {

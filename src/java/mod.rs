@@ -4,7 +4,7 @@ pub mod auth;
 mod cfb8;
 mod codec;
 pub(crate) mod conn;
-mod http;
+pub(crate) mod http;
 mod keys;
 mod lan;
 pub(crate) mod mobs;
@@ -46,13 +46,14 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     let addr = listener.local_addr()?;
     services::start(&cfg);
     // A Windows listener on "::" takes IPv6 alone, and the LAN list is an IPv4 one. Clients
-    // that come from it bring no connection id.
+    // that come from it bring no connection id, and behind a proxy they would be turned away.
     let v4 = addr.is_ipv4() || !socket2::SockRef::from(&listener).only_v6().unwrap_or(true);
-    if cfg.java.lan_visibility && v4 && cfg.allowed_connection_ids.trim().is_empty() {
+    if cfg.java.lan_visibility && v4 && !cfg.proxy.velocity() && cfg.allowed_connection_ids.trim().is_empty() {
         lan::start(addr, game.clone());
     }
     let shared = shared(&cfg);
-    let door = Door::new(DOOR_EACH, DOOR_ALL);
+    // (Velocity brings a whole network's players from one address.)
+    let door = Door::new(if cfg.proxy.velocity() { DOOR_ALL / 2 } else { DOOR_EACH }, DOOR_ALL);
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();
         loop {

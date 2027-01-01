@@ -478,6 +478,20 @@ fn pictures_of_items_in_texts() {
     assert_eq!(shown(V1_21_9, new), nothing, "{new} ({id})");
 }
 
+/// What Velocity is asked while a player logs in, and its answer, which both have the same form in all versions.
+#[test]
+fn a_proxy_is_asked_in_every_version() {
+    use crate::java::packets::{cb, sb};
+    for protocol in protocols() {
+        let mut o = Older::new(protocol).unwrap();
+        let mut asked = bytes(|b| b.var(cb::LOGIN_QUERY));
+        crate::net::proxy::question(&mut asked, 1);
+        assert_eq!(o.outgoing(&asked), [asked.clone()], "{protocol}");
+        o.incoming(2, &[1, 0]).unwrap();
+        assert_eq!(o.waiting.pop_front(), Some((sb::LOGIN_QUERY_ANSWER, vec![1, 0])), "{protocol}");
+    }
+}
+
 /// A client that goes back to the configuration: it is told in that state's words at once, and says
 /// things of play until it answers.
 #[test]
