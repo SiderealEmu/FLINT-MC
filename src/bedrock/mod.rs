@@ -39,7 +39,7 @@ pub mod sounds;
 mod stand;
 pub(crate) mod structure;
 
-pub use custom_blocks::look as block_look;
+pub use custom_blocks::{LOOK, in_one as block_looks_in_one, look as block_look, numbered as block_numbered};
 pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use conn::painting_title;
 pub(crate) use mobs::{STAND_POSES, y_offset as mob_y_offset, yaw_offset as mob_yaw_offset};
