@@ -164,6 +164,12 @@ impl Parked {
         self.conn
     }
 
+    /// Where its (first) player is.
+    pub fn at(&self) -> crate::game::Whereabouts {
+        let (c, p) = (&self.conn, self.conn.pos);
+        crate::game::Whereabouts { dim: c.dim, pos: [p.x, p.y, p.z], yaw: p.yaw, pitch: p.pitch, dead: c.dead }
+    }
+
     pub fn entity_id(&self) -> i32 {
         self.rec.entity_id
     }

@@ -256,6 +256,50 @@ pub fn login_with(ticket: Option<crate::net::door::Ticket>) -> LoginGuard {
     LoginGuard(ticket)
 }
 
+// ---------- a door whose server is replaced ----------
+
+/// Every connection in play stops where it is, and nobody new comes in, until `go_on`.
+pub async fn stand_still() -> Vec<Parked> {
+    set_gate(Gate::Paused);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while g().logins.load(Ordering::Acquire) > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let ask = |(_, _, tx): (u64, Who, mpsc::UnboundedSender<ParkReq>)| {
+        let (reply, rx) = oneshot::channel();
+        tx.send(ParkReq::Park(reply)).is_ok().then_some(rx)
+    };
+    let waiting: Vec<_> = in_play().into_iter().filter_map(ask).collect();
+    let (mut all, deadline) = (Vec::new(), tokio::time::Instant::now() + Duration::from_secs(5));
+    for rx in waiting {
+        if let Ok(Ok(p)) = tokio::time::timeout_at(deadline, rx).await {
+            all.push(p);
+        }
+    }
+    all
+}
+
+/// They go on. `frozen`: what the game before knew of them; None when it ended without a word, and the
+/// world may be older than they saw it last.
+pub fn go_on(parked: Vec<Parked>, frozen: Option<&std::collections::BTreeMap<i32, crate::game::FrozenPlayer>>, cfg: &Arc<Config>, game: &GameHandle) {
+    for mut p in parked {
+        let (id, at) = match &p {
+            Parked::Java(p) => (p.entity_id(), p.at()),
+            Parked::Bedrock(p) => (p.entity_id(), p.at()),
+        };
+        let was = frozen.and_then(|f| f.get(&id)).copied().unwrap_or_default();
+        if let (Parked::Bedrock(p), Some(f)) = (&mut p, frozen) {
+            p.note_transient(f, false);
+        }
+        let resume = Resume { id: 0, sprinting: was.sprinting, sneaking: was.sneaking, from: frozen.is_none().then_some(at), busy: was.busy, anew: false };
+        match p {
+            Parked::Java(p) => p.resume_here(resume, cfg.clone(), game.clone()),
+            Parked::Bedrock(p) => p.resume_here(resume, game.clone()),
+        }
+    }
+    set_gate(Gate::Open);
+}
+
 // ---------- listeners ----------
 
 pub fn gate() -> watch::Receiver<Gate> {
@@ -1056,15 +1100,20 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         }
     }
 
+    // So do those behind doors.
+    crate::link::machine::pause().await;
+
     let parked_at = Instant::now();
 
     // The game saves everything and stands still; the background saver is locked out.
     let Some(frozen) = ctx.game.freeze().await else {
+        crate::link::machine::go_on();
         let _ = child.kill();
         let _ = child.wait();
         set_gate(Gate::Open);
         return Err("the game is shutting down".into());
     };
+    crate::link::machine::frozen(&frozen.players);
     let io = ctx.io.clone().lock_owned().await;
     let open = ctx.game.worlds.open();
     let save = move || {
@@ -1143,6 +1192,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
             }
             ctx.game.thaw();
             drop(io);
+            crate::link::machine::go_on();
             for (p, s) in parked.into_iter().zip(handoff.sessions) {
                 let resume = Resume { id: 0, sprinting: s.sprinting, sneaking: s.sneaking, from: None, busy: s.busy, anew: false };
                 match p {
@@ -1163,6 +1213,8 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     crate::terminal::given(reads);
     crate::logger::file_is_mine(false);
     set_gate(Gate::Closed);
+    // (Doors look for the next process where they found this one.)
+    crate::link::machine::leave().await;
     let udp = udp_sender("bedrock").map(Arc::new);
     g.kept.lock().clear();
     // The saver never runs again here.

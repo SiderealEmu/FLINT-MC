@@ -494,7 +494,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             ..Default::default()
         },
         plugins,
-        first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
+        first_entity_id: takeover.as_ref().map_or_else(|| link::program::first_entity_id(&cfg), |t| t.first_entity_id()),
         first_tick: takeover.as_ref().map_or(0, |t| t.first_tick()),
         features,
         text_filter,
@@ -841,6 +841,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
     files::settle(true);
     log::info!("Saved {saved} chunk(s)");
+    link::machine::leave().await;
     upgrade::until_all_left().await;
     0
 }

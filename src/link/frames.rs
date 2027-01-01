@@ -88,7 +88,7 @@ async fn shake_now(s: &mut (impl AsyncRead + AsyncWrite + Unpin), side: Side, se
     s.write_all(&proof(side).finalize().into_bytes()).await?;
     s.flush().await?;
     let mut said = [0; 32];
-    s.read_exact(&mut said).await.map_err(|_| wrong("the other end hung up: does it have another secret?"))?;
+    s.read_exact(&mut said).await.map_err(|_| Error::new(ErrorKind::ConnectionAborted, "the other end hung up: does it have another secret?"))?;
     let theirs = if side == Side::Door { Side::Machine } else { Side::Door };
     proof(theirs).verify_slice(&said).map_err(|_| wrong("the other end has another secret"))?;
     if other.build != build {

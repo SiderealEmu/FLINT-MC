@@ -1649,6 +1649,7 @@ pub struct Whereabouts {
 
 /// One of the players a frozen game had.
 #[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct FrozenPlayer {
     pub sprinting: bool,
     pub sneaking: bool,
@@ -1880,6 +1881,9 @@ impl GameHandle {
     pub fn send(&self, m: ToGame) {
         if let ToGame::Leave { id } = &m {
             self.listing.lock().retain(|l| l.id != *id);
+        }
+        if self.door.as_ref().is_some_and(|d| d.is_shut()) {
+            return;
         }
         // (From a door it has some way to go.)
         let waits = m.waits() && self.door.is_none();

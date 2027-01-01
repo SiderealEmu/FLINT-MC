@@ -1,6 +1,7 @@
 //! What goes over a link, in both directions.
 
 use crate::game::features::{self, Features};
+use crate::game::FrozenPlayer;
 use crate::game::links::Link;
 use crate::game::{Control, Event, GameHandle, JoinInfo, Listed, Listing, ToGame};
 use crate::plugin::server_menu::Menu;
@@ -8,6 +9,7 @@ use crate::text::Text;
 use crate::world::dimgen::Listed as Dimension;
 use crate::world::mirror::{Ask, Facts, News};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use uuid::Uuid;
@@ -24,6 +26,8 @@ pub enum Up {
     Listed(i32, bool),
     /// What is not meant any more (`End::outlived`).
     Forget(Vec<u32>),
+    /// All of this door's players stand still (`Down::Pause`).
+    Parked,
 }
 
 /// A machine speaks.
@@ -42,6 +46,14 @@ pub enum Down {
     Gone(i32),
     /// What is not meant any more (`End::outlived`).
     Forget(Vec<u32>),
+    /// The server is about to be replaced: the players' connections are to stand still, and then `Parked`.
+    Pause,
+    /// What the game that stands still now knew of them, by their entity ids.
+    Frozen(BTreeMap<i32, FrozenPlayer>),
+    /// It goes on after all.
+    GoOn,
+    /// This machine goes. Another may soon be where it was.
+    Leave,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -86,6 +98,17 @@ impl Home {
     /// The same as it is now.
     pub fn now(&self) -> Home {
         Home { tags: crate::data::java_tags().map(|t| t.to_vec()), ..self.clone() }
+    }
+
+    /// Whether it is a world with the same dimensions: then a door can go on with what it has.
+    pub fn like(&self, other: &Home) -> bool {
+        let of = |h: &Home| h.dims.iter().map(|d| (d.key.clone(), d.type_id.clone(), d.ty.clone(), d.there)).collect::<Vec<_>>();
+        of(self) == of(other) && self.features == other.features && self.hardcore == other.hardcore
+    }
+
+    /// What may be another after the machine was replaced.
+    pub fn settle_again(&self) {
+        crate::data::set_java_tags(self.tags.clone().map(Arc::new));
     }
 
     /// Before anything else is made of the world: this program is one for it now.

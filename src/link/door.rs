@@ -3,13 +3,14 @@
 use super::frames::{Frame, Pipe, messages};
 use super::wire::End;
 use super::words::{Answer, Down, Home, Up};
-use crate::game::{EventTx, GameHandle, JoinInfo, ToGame, post};
+use crate::game::{EventTx, FrozenPlayer, GameHandle, JoinInfo, ToGame, post};
 use crate::plugin::server_menu::Menu;
 use crate::text::Text;
-use crate::world::mirror::{Ask, Packs};
+use crate::world::mirror::{Ask, Facts, News, Packs};
 use crate::world::{World, Worlds};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
+use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind, Result};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -36,18 +37,42 @@ enum Waits {
 #[derive(Default)]
 pub struct Desk {
     waits: Mutex<(u64, FxHashMap<u64, Waits>)>,
-    listed: Mutex<Vec<(i32, bool)>>,
-    /// The machine is gone.
+    /// What the door itself has to say, and that there is something.
+    says: Mutex<Vec<Up>>,
+    word: Notify,
+    /// There is no machine.
     shut: AtomicBool,
-    pub gone: Notify,
-    /// The door is to close.
+    /// The link is to end: the door closes, and the machine has gone.
     close: Notify,
+    hang_up: Notify,
+}
+
+/// What becomes of the server behind the door.
+pub enum Sign {
+    /// It is about to be replaced: the players have to stand still (`Line::parked`).
+    Pause,
+    /// What its game knew of them.
+    Frozen(BTreeMap<i32, FrozenPlayer>),
+    /// It was not replaced.
+    GoOn,
+    /// The link has ended. (The players' connections would take it for the game's end if these went.)
+    Gone(#[allow(dead_code)] FxHashMap<i32, EventTx>),
 }
 
 impl Desk {
     /// A player's "Allow Server Listings" option changed.
     pub fn listed(&self, id: i32, allows: bool) {
-        self.listed.lock().push((id, allows));
+        self.says(Up::Listed(id, allows));
+    }
+
+    fn says(&self, u: Up) {
+        self.says.lock().push(u);
+        self.word.notify_one();
+    }
+
+    /// Nobody is behind the door: what players do is for nobody.
+    pub fn is_shut(&self) -> bool {
+        self.shut.load(Ordering::Acquire)
     }
 
     /// Everybody is sent home.
@@ -69,7 +94,6 @@ impl Desk {
     fn shuts(&self) {
         self.shut.store(true, Ordering::Release);
         self.waits.lock().1.clear();
-        self.gone.notify_one();
     }
 
     /// A message as it goes over.
@@ -85,39 +109,126 @@ impl Desk {
     }
 }
 
-/// The game behind a link whose handshake is done.
-/// `settle`: what has to be done first with what the machine says of its world.
-pub async fn open(pipe: Pipe, packs: Packs, settle: impl FnOnce(&Home) -> Result<()>) -> Result<(GameHandle, Home)> {
-    let Pipe { out, mut frames } = pipe;
-    let first = frames.recv().await.ok_or(ErrorKind::UnexpectedEof)?;
-    let mut first = messages(&first);
-    let mut reads = End::new(None);
-    // (The world comes first, as soon as the machine knows where it begins.)
-    let Down::Home(home, facts) = read(&mut reads, first.next().flatten())? else {
-        return Err(Error::new(ErrorKind::InvalidData, "the machine does not say what world it has"));
-    };
-    settle(&home)?;
-    let (ask, asks) = mpsc::unbounded_channel();
-    let desk = Arc::new(Desk::default());
-    let world = World::mirror(&facts, packs, ask);
-    let worlds = Worlds::new(world);
-    reads.know(worlds.clone());
-    let (tx, rx) = post::post();
-    let game = GameHandle::at_door(tx, worlds.clone(), desk.clone());
-    let mut door = Door { game: game.clone(), worlds, desk: desk.clone(), reads, players: Default::default(), batch: Vec::new(), rung: Vec::new() };
-    for m in first {
-        door.read(m)?;
+/// What is left of a link when it has ended: what players say, and what land they need.
+type Ends = (post::Rx<ToGame>, mpsc::UnboundedReceiver<Ask>);
+
+/// A door's way to its world, over one link after the other.
+pub struct Line {
+    pub game: GameHandle,
+    pub home: Home,
+    pub signs: mpsc::UnboundedReceiver<Sign>,
+    sign: mpsc::UnboundedSender<Sign>,
+    up: tokio::task::JoinHandle<Ends>,
+}
+
+impl Line {
+    /// Over a link whose handshake is done. `settle`: what has to be done first with what the machine says
+    /// of its world.
+    pub async fn open(pipe: Pipe, packs: Packs, settle: impl FnOnce(&Home) -> Result<()>) -> Result<Line> {
+        let mut new = New::hear(pipe).await?;
+        settle(&new.home)?;
+        let (ask, asks) = mpsc::unbounded_channel();
+        let desk = Arc::new(Desk::default());
+        let worlds = Worlds::new(World::mirror(&new.facts, packs, ask));
+        let (tx, rx) = post::post();
+        let game = GameHandle::at_door(tx, worlds, desk);
+        let (sign, signs) = mpsc::unbounded_channel();
+        new.begin(&game)?;
+        let home = new.home.clone();
+        let up = new.start(&game, sign.clone(), (rx, asks))?;
+        Ok(Line { game, home, signs, sign, up })
     }
-    tokio::spawn(up(rx, asks, desk.clone(), out));
-    let rt = tokio::runtime::Handle::current();
-    std::thread::Builder::new().name("flint-door".into()).spawn(move || {
-        let _ctx = rt.enter();
-        if let Err(e) = rt.block_on(door.run(&mut frames)) {
-            log::error!("What the machine says cannot be read: {e}");
+
+    /// The same over another link, after the last has ended and all players stand still.
+    pub async fn again(&mut self, pipe: Pipe) -> Result<()> {
+        let mut new = New::hear(pipe).await?;
+        if !new.home.like(&self.home) {
+            return Err(Error::new(ErrorKind::InvalidData, "its world is not made as it was: the door has to start again"));
         }
-        door.desk.shuts();
-    })?;
-    Ok((game, *home))
+        new.home.settle_again();
+        let (mut said, mut asks) = (&mut self.up).await.map_err(Error::other)?;
+        // (That was for the one before.)
+        while said.try_recv().is_ok() {}
+        while asks.try_recv().is_ok() {}
+        let desk = self.desk().clone();
+        desk.says.lock().clear();
+        self.game.worlds.open().iter().for_each(|w| w.start_over());
+        self.game.worlds.hear(News::Facts(new.facts.clone())).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+        new.begin(&self.game)?;
+        desk.shut.store(false, Ordering::Release);
+        self.home = new.home.clone();
+        self.up = new.start(&self.game, self.sign.clone(), (said, asks))?;
+        Ok(())
+    }
+
+    /// All players stand still, as the machine asked.
+    pub fn parked(&self) {
+        self.desk().says(Up::Parked);
+    }
+
+    /// The door closes.
+    pub fn shut(&self) {
+        self.desk().close.notify_one();
+    }
+
+    fn desk(&self) -> &Arc<Desk> {
+        self.game.desk().expect("it is a door's")
+    }
+}
+
+/// A link that has just begun.
+struct New {
+    out: mpsc::Sender<Vec<u8>>,
+    frames: mpsc::UnboundedReceiver<Vec<u8>>,
+    reads: End,
+    home: Home,
+    facts: Box<Facts>,
+    /// The first frame says more than what world it is.
+    first: Vec<u8>,
+    door: Option<Door>,
+}
+
+impl New {
+    async fn hear(pipe: Pipe) -> Result<New> {
+        let Pipe { out, mut frames } = pipe;
+        let first = frames.recv().await.ok_or(ErrorKind::UnexpectedEof)?;
+        let mut reads = End::new(None);
+        // (The world comes first, as soon as the machine knows where it begins.)
+        let Down::Home(home, facts) = read(&mut reads, messages(&first).next().flatten())? else {
+            return Err(Error::new(ErrorKind::InvalidData, "the machine does not say what world it has"));
+        };
+        Ok(New { out, frames, reads, home: *home, facts, first, door: None })
+    }
+
+    /// Takes in the rest of the first frame.
+    fn begin(&mut self, game: &GameHandle) -> Result<()> {
+        let mut reads = std::mem::take(&mut self.reads);
+        reads.know(game.worlds.clone());
+        let desk = game.desk().expect("it is a door's").clone();
+        let mut door = Door { game: game.clone(), worlds: game.worlds.clone(), desk, reads, players: Default::default(), batch: Vec::new(), rung: Vec::new(), signs: Vec::new(), left: false };
+        for m in messages(&self.first).skip(1) {
+            door.read(m)?;
+        }
+        self.door = Some(door);
+        Ok(())
+    }
+
+    fn start(self, game: &GameHandle, sign: mpsc::UnboundedSender<Sign>, (said, asks): Ends) -> Result<tokio::task::JoinHandle<Ends>> {
+        let New { out, mut frames, door, .. } = self;
+        let mut door = door.expect("it has begun");
+        let desk = game.desk().expect("it is a door's").clone();
+        let rt = tokio::runtime::Handle::current();
+        std::thread::Builder::new().name("flint-door".into()).spawn(move || {
+            let _ctx = rt.enter();
+            if let Err(e) = rt.block_on(door.run(&mut frames, &sign)) {
+                log::error!("What the machine says cannot be read: {e}");
+            }
+            door.desk.shuts();
+            door.desk.hang_up.notify_one();
+            let _ = sign.send(Sign::Gone(std::mem::take(&mut door.players)));
+        })?;
+        Ok(tokio::spawn(up(said, asks, desk, out)))
+    }
 }
 
 fn read(end: &mut End, m: Option<&[u8]>) -> Result<Down> {
@@ -126,7 +237,7 @@ fn read(end: &mut End, m: Option<&[u8]>) -> Result<Down> {
 }
 
 /// What the door's players do, and what land they need, on its way to the machine.
-async fn up(mut said: post::Rx<ToGame>, mut asks: mpsc::UnboundedReceiver<Ask>, desk: Arc<Desk>, out: mpsc::Sender<Vec<u8>>) {
+async fn up(mut said: post::Rx<ToGame>, mut asks: mpsc::UnboundedReceiver<Ask>, desk: Arc<Desk>, out: mpsc::Sender<Vec<u8>>) -> Ends {
     let mut writes = End::new(None);
     let mut tidied = Instant::now();
     loop {
@@ -143,10 +254,11 @@ async fn up(mut said: post::Rx<ToGame>, mut asks: mpsc::UnboundedReceiver<Ask>, 
         tokio::select! {
             m = said.recv() => match m {
                 Some(m) => put(desk.over(m)),
-                None => return,
+                None => break,
             },
             Some(a) = asks.recv() => put(Up::Land(a)),
-            _ = out.closed() => return,
+            _ = desk.word.notified() => {}
+            _ = desk.hang_up.notified() => break,
         }
         tokio::time::sleep(TOGETHER).await;
         // (Where somebody looks before the land they need there, and both before what they do there.)
@@ -156,13 +268,13 @@ async fn up(mut said: post::Rx<ToGame>, mut asks: mpsc::UnboundedReceiver<Ask>, 
         while let Ok(m) = said.try_recv() {
             put(desk.over(m));
         }
-        for (id, allows) in std::mem::take(&mut *desk.listed.lock()) {
-            put(Up::Listed(id, allows));
-        }
-        if !frame.is_empty() && out.send(frame.seal()).await.is_err() {
-            return;
+        std::mem::take(&mut *desk.says.lock()).into_iter().for_each(&mut put);
+        // (If nobody takes it, the other half of the link has ended too and says so.)
+        if !frame.is_empty() {
+            let _ = out.send(frame.seal()).await;
         }
     }
+    (said, asks)
 }
 
 struct Door {
@@ -174,10 +286,13 @@ struct Door {
     /// Events that came since somebody was told some.
     batch: Vec<Arc<crate::game::Event>>,
     rung: Vec<i32>,
+    signs: Vec<Sign>,
+    /// The machine has said that it goes.
+    left: bool,
 }
 
 impl Door {
-    async fn run(&mut self, frames: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Result<()> {
+    async fn run(&mut self, frames: &mut mpsc::UnboundedReceiver<Vec<u8>>, sign: &mpsc::UnboundedSender<Sign>) -> Result<()> {
         let mut tidied = Instant::now();
         let desk = self.desk.clone();
         loop {
@@ -198,6 +313,13 @@ impl Door {
                     if let Some(tx) = self.players.get(&id) {
                         tx.ring();
                     }
+                }
+                // (And then, with all of it told, what becomes of the server.)
+                for s in std::mem::take(&mut self.signs) {
+                    let _ = sign.send(s);
+                }
+                if self.left {
+                    return Ok(());
                 }
             }
             if tidied.elapsed() >= TIDY {
@@ -255,6 +377,10 @@ impl Door {
                 }
                 self.batch.clear();
             }
+            Down::Pause => self.signs.push(Sign::Pause),
+            Down::Frozen(all) => self.signs.push(Sign::Frozen(all)),
+            Down::GoOn => self.signs.push(Sign::GoOn),
+            Down::Leave => self.left = true,
             Down::Forget(all) => self.reads.forget(&all),
             Down::Gone(id) => _ = self.players.remove(&id),
         }

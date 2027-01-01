@@ -1,9 +1,10 @@
 //! How doors and machines find each other: a server that lets doors in (`[link]` in its settings), and
 //! `flint --door <address>`, a program that is nothing but a door.
 
-use super::frames::{Side, pipe, shake};
+use super::door::{Line, Sign};
+use super::frames::{Pipe, Side, pipe, shake};
 use super::words::Home;
-use super::{door, machine};
+use super::machine;
 use crate::config::Config;
 use crate::world::mirror::Packs;
 use sha2::{Digest, Sha256};
@@ -13,8 +14,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 
-/// For so long a door looks for its machine.
-const LOOKS: Duration = Duration::from_secs(60);
+/// For so long players wait for a server that is gone. (Games give up half a minute after they heard the last.)
+const HOLDS: Duration = Duration::from_secs(20);
+/// How often a door looks for it meanwhile, and later.
+const SOON: Duration = Duration::from_millis(50);
+const LATER: Duration = Duration::from_secs(1);
+/// So long players who were told to leave have for it.
+const FAREWELL: Duration = Duration::from_millis(50);
 
 /// What both ends have to have in common: the program, and what the game is made of.
 fn build() -> String {
@@ -66,19 +72,34 @@ pub async fn listen(cfg: &Config, game: crate::game::GameHandle) -> Result<Socke
     Ok(addr)
 }
 
-async fn find(address: &str) -> Result<TcpStream> {
-    let begun = Instant::now();
+/// The world at this address, and that it is one this door can lead to.
+async fn call(address: &str, secret: &str) -> Result<Pipe> {
+    let mut sock = TcpStream::connect(address).await?;
+    crate::net::lively(&sock);
+    shake(&mut sock, Side::Door, secret, &build()).await?;
+    Ok(pipe(sock))
+}
+
+/// Whether it is worth calling again: nobody is there, or whoever is has no time yet.
+fn away(e: &Error) -> bool {
+    !matches!(e.kind(), ErrorKind::InvalidData | ErrorKind::PermissionDenied | ErrorKind::ConnectionAborted)
+}
+
+/// Calls until somebody answers. An error: this door is not for that world.
+async fn find(address: &str, secret: &str) -> Result<Pipe> {
+    let (begun, mut hung_up) = (Instant::now(), 0);
     loop {
-        match TcpStream::connect(address).await {
-            Ok(s) => return Ok(s),
-            Err(e) if begun.elapsed() >= LOOKS => return Err(e),
-            Err(e) => log::debug!("{address}: {e}"),
+        match call(address, secret).await {
+            // (Once may be a server that has just gone. Again and again it is the secret.)
+            Err(e) if e.kind() == ErrorKind::ConnectionAborted && hung_up < 5 => hung_up += 1,
+            Err(e) if away(&e) => log::debug!("{address}: {e}"),
+            r => return r,
         }
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio::time::sleep(if begun.elapsed() < HOLDS { SOON } else { LATER }).await;
     }
 }
 
-/// Runs a door to the world at `address` until somebody stops it or the world is gone.
+/// Runs a door to the world at `address` until somebody stops it.
 pub async fn run(mut cfg: Config, address: &str) -> i32 {
     let started = Instant::now();
     if cfg.bedrock.enabled {
@@ -87,20 +108,16 @@ pub async fn run(mut cfg: Config, address: &str) -> i32 {
     crate::looks::prepare(&cfg, true);
     log::info!("Looking for the world at {address}");
     let packs = Packs { compression_level: cfg.compression_level, java_threshold: cfg.java.compression_threshold };
-    let opened = async {
-        let mut sock = find(address).await?;
-        crate::net::lively(&sock);
-        shake(&mut sock, Side::Door, &cfg.link.secret, &build()).await?;
-        door::open(pipe(sock), packs, Home::settle).await
-    };
-    let (game, home) = match opened.await {
+    let opened = async { Line::open(find(address, &cfg.link.secret).await?, packs, Home::settle).await };
+    let mut line = match tokio::select! { o = opened => o, _ = stopped() => return 0 } {
         Ok(o) => o,
         Err(e) => {
             log::error!("There is no way to the world at {address}: {e}");
             return 1;
         }
     };
-    cfg.hardcore = home.hardcore;
+    let game = line.game.clone();
+    cfg.hardcore = line.home.hardcore;
     // (What land looks like from afar only the machine could say, and it does not yet.)
     cfg.far_terrain.enabled = false;
     let cfg = Arc::new(cfg);
@@ -127,20 +144,86 @@ pub async fn run(mut cfg: Config, address: &str) -> i32 {
         return 1;
     }
     log::info!("The door is open ({:.1} ms)", started.elapsed().as_secs_f64() * 1000.0);
-    let desk = game.desk().expect("it is a door's").clone();
     let code = tokio::select! {
         by = stopped() => {
             log::info!("The door closes (told to by {by})");
             0
         }
-        _ = desk.gone.notified() => {
-            log::error!("The world at {address} is gone, and the door closes");
+        e = stay(&mut line, &cfg, address) => {
+            log::error!("There is no way to the world at {address} any more, and the door closes: {e}");
             1
         }
     };
-    desk.shut();
+    line.shut();
     crate::upgrade::until_all_left().await;
     code
+}
+
+/// Keeps the door and its players while the server behind it comes and goes, until another has come that
+/// this door cannot lead to.
+async fn stay(line: &mut Line, cfg: &Arc<Config>, address: &str) -> Error {
+    use crate::upgrade::{go_on, stand_still};
+    let (mut parked, mut frozen) = (None, None);
+    loop {
+        match line.signs.recv().await {
+            Some(Sign::Pause) => {
+                parked = Some(stand_still().await);
+                line.parked();
+            }
+            Some(Sign::Frozen(all)) => frozen = Some(all),
+            Some(Sign::GoOn) => go_on(parked.take().unwrap_or_default(), Some(&frozen.take().unwrap_or_default()), cfg, &line.game),
+            Some(Sign::Gone(players)) => {
+                let since = Instant::now();
+                let mut all = match parked.take() {
+                    Some(all) => all,
+                    None => {
+                        // (Whoever was told to leave does.)
+                        tokio::time::sleep(FAREWELL).await;
+                        stand_still().await
+                    }
+                };
+                drop(players);
+                let n = all.len();
+                log::info!("The server behind the door is gone: {n} player(s) wait for it to come back");
+                let secret = cfg.link.secret.clone();
+                let found = {
+                    let found = find(address, &secret);
+                    tokio::pin!(found);
+                    match tokio::time::timeout(HOLDS, &mut found).await {
+                        Ok(f) => f,
+                        Err(_) => {
+                            // Their games would not wait for longer.
+                            log::warn!("The server behind the door has not come back: its {n} player(s) are sent home");
+                            go_on(std::mem::take(&mut all), None, cfg, &line.game);
+                            found.await
+                        }
+                    }
+                };
+                let back = match found {
+                    Ok(pipe) => line.again(pipe).await,
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = back {
+                    go_on(all, None, cfg, &line.game);
+                    return e;
+                }
+                log::info!("The server behind the door is back after {:.0} ms: {} player(s) go on", since.elapsed().as_secs_f64() * 1000.0, all.len());
+                go_on(all, frozen.take().as_ref(), cfg, &line.game);
+            }
+            None => return ErrorKind::BrokenPipe.into(),
+        }
+    }
+}
+
+/// The number the first entity of a server with doors gets when it starts: players who wait behind them
+/// have some from before.
+pub fn first_entity_id(cfg: &Config) -> i32 {
+    if cfg.link.bind.is_empty() {
+        return 0;
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    // (Apart by 65536 for each second between two starts, and the same again after four and a half hours.)
+    ((now & 0x3fff) as i32) << 16
 }
 
 /// Somebody wants the program to end.

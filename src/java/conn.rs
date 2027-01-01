@@ -1339,7 +1339,8 @@ async fn play(mut p: Play, peer: SocketAddr, rx: EventRx, join: crate::game::Joi
     if let Some(reply) = p.parked.take() {
         // The game takes the player out itself (quietly) when it freezes for the update.
         let rec = p.record(peer);
-        let _ = reply.send(crate::upgrade::Parked::Java(Box::new(Parked { conn: p.c, rec, peer })));
+        let at = crate::game::Whereabouts { dim: p.dim, pos: [p.pos.x, p.pos.y, p.pos.z], yaw: p.pos.yaw, pitch: p.pos.pitch, dead: p.dead };
+        let _ = reply.send(crate::upgrade::Parked::Java(Box::new(Parked { conn: p.c, rec, peer, at })));
         return result;
     }
     if let Err(e) = &result {
@@ -1471,9 +1472,15 @@ pub struct Parked {
     conn: Conn,
     rec: Record,
     peer: SocketAddr,
+    at: crate::game::Whereabouts,
 }
 
 impl Parked {
+    /// Where its player is.
+    pub fn at(&self) -> crate::game::Whereabouts {
+        self.at
+    }
+
     pub fn entity_id(&self) -> i32 {
         self.rec.entity_id
     }

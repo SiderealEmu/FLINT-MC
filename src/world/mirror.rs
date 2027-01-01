@@ -618,6 +618,15 @@ impl World {
         Ok(())
     }
 
+    /// The machine behind a mirror is another now: nothing is known of its land, and nobody looks at it.
+    pub fn start_over(&self) {
+        self.pending.iter().for_each(|p| p.lock().clear());
+        for shard in &self.shards {
+            let all: Vec<ChunkPos> = shard.read().keys().copied().collect();
+            all.into_iter().for_each(|p| self.drop_chunk(shard.write(), p));
+        }
+    }
+
     /// Lets go of what no player of a mirror has seen for so many seconds, and says so.
     pub fn let_go_unseen(&self, secs: u32) -> usize {
         let Some(m) = &self.mirror else { return 0 };

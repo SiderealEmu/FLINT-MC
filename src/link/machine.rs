@@ -6,14 +6,15 @@
 use super::frames::{Frame, Pipe, messages};
 use super::wire::End;
 use super::words::{Answer, Down, Home, State, Up};
-use crate::game::{Event, GameHandle, ToGame, post};
+use crate::game::{Event, FrozenPlayer, GameHandle, ToGame, post};
 use crate::world::mirror::{Feed, News};
+use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, mpsc, oneshot};
 
 /// How often it looks for changes of the land when nobody is told anything.
 const IDLE: Duration = Duration::from_millis(25);
@@ -21,6 +22,10 @@ const IDLE: Duration = Duration::from_millis(25);
 const SOON: Duration = Duration::from_millis(4);
 /// How often it looks whether the server as a whole says something else.
 const STATE: Duration = Duration::from_millis(200);
+/// So long doors may take to have their players stand still.
+const PATIENCE: Duration = Duration::from_secs(20);
+/// So long they may take to hear the last of a machine.
+const LAST: Duration = Duration::from_secs(1);
 /// How often it looks for what nobody needs any more.
 const TIDY: Duration = Duration::from_secs(5);
 /// A frame gets no longer than this, give or take a message.
@@ -28,6 +33,56 @@ const LONG: usize = 1 << 20;
 
 /// Worth a line in the log, for whoever looks for what takes long.
 const LARGE: usize = 50_000;
+
+/// What an update of the server asks of its links.
+enum Order {
+    /// The door's players stand still when this is answered.
+    Pause(oneshot::Sender<()>),
+    Frozen(Arc<BTreeMap<i32, FrozenPlayer>>),
+    GoOn,
+    Leave,
+}
+
+/// The links that are open.
+static LINKS: Mutex<Vec<mpsc::UnboundedSender<Order>>> = Mutex::new(Vec::new());
+
+fn order(o: impl Fn() -> Order) {
+    LINKS.lock().retain(|l| l.send(o()).is_ok());
+}
+
+/// All players of all doors stand still, for the server is about to be replaced.
+pub async fn pause() {
+    let mut all = Vec::new();
+    LINKS.lock().retain(|l| {
+        let (reply, rx) = oneshot::channel();
+        all.push(rx);
+        l.send(Order::Pause(reply)).is_ok()
+    });
+    let till = tokio::time::Instant::now() + PATIENCE;
+    for rx in all {
+        let _ = tokio::time::timeout_at(till, rx).await;
+    }
+}
+
+/// The game stands still as well, and knew this of its players.
+pub fn frozen(players: &BTreeMap<i32, FrozenPlayer>) {
+    let all = Arc::new(players.clone());
+    order(|| Order::Frozen(all.clone()));
+}
+
+/// The server was not replaced.
+pub fn go_on() {
+    order(|| Order::GoOn);
+}
+
+/// The doors hear the last there is to hear, and that this machine goes.
+pub async fn leave() {
+    order(|| Order::Leave);
+    let till = Instant::now() + LAST;
+    while Instant::now() < till && LINKS.lock().iter().any(|l| !l.is_closed()) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+}
 
 /// What came of a question.
 type Done = (u64, Answer, Option<post::Rx<Arc<Event>>>);
@@ -48,6 +103,10 @@ struct Machine {
     state: Option<State>,
     state_at: Instant,
     tidied: Instant,
+    /// Who waits for the door's players to stand still.
+    pausing: Option<oneshot::Sender<()>>,
+    /// They do, and the game does or soon will.
+    still: bool,
     rt: tokio::runtime::Handle,
 }
 
@@ -62,6 +121,8 @@ pub fn serve(pipe: Pipe, game: GameHandle, home: &Home, name: String) -> std::io
         let _ctx = rt.enter();
         let Pipe { out, mut frames } = pipe;
         let (done, mut dones) = mpsc::unbounded_channel();
+        let (orders, mut ordered) = mpsc::unbounded_channel();
+        LINKS.lock().push(orders);
         let now = Instant::now();
         let mut m = Machine {
             game,
@@ -76,10 +137,12 @@ pub fn serve(pipe: Pipe, game: GameHandle, home: &Home, name: String) -> std::io
             state: None,
             state_at: now,
             tidied: now,
+            pausing: None,
+            still: false,
             rt: rt.clone(),
         };
         log::info!("The door {name} is open");
-        if rt.block_on(m.run(home, &mut frames, &mut dones)).is_err() {
+        if rt.block_on(m.run(home, &mut frames, &mut dones, &mut ordered)).is_err() {
             log::info!("The door {name} is gone, and {} player(s) with it", m.players.len());
         }
         for (id, _) in &m.players {
@@ -99,7 +162,7 @@ pub fn serve(pipe: Pipe, game: GameHandle, home: &Home, name: String) -> std::io
 }
 
 impl Machine {
-    async fn run(&mut self, home: Home, frames: &mut mpsc::UnboundedReceiver<Vec<u8>>, dones: &mut mpsc::UnboundedReceiver<Done>) -> Result<(), Closed> {
+    async fn run(&mut self, home: Home, frames: &mut mpsc::UnboundedReceiver<Vec<u8>>, dones: &mut mpsc::UnboundedReceiver<Done>, ordered: &mut mpsc::UnboundedReceiver<Order>) -> Result<(), Closed> {
         let mut answers = Vec::new();
         let bell = self.bell.clone();
         // (The first thing a door hears is what world this is.)
@@ -123,6 +186,31 @@ impl Machine {
                 biased;
                 f = frames.recv() => self.hear(&f.ok_or(Closed)?)?,
                 Some(d) = dones.recv() => answers.push(d),
+                Some(o) = ordered.recv() => {
+                    // (Whatever was said before comes first.)
+                    self.tell(&mut answers).await?;
+                    match o {
+                        Order::Pause(reply) => {
+                            self.pausing = Some(reply);
+                            self.put(&Down::Pause);
+                        }
+                        Order::Frozen(all) => {
+                            self.put(&Down::Frozen((*all).clone()));
+                        }
+                        Order::GoOn => {
+                            (self.pausing, self.still) = (None, false);
+                            self.put(&Down::GoOn);
+                        }
+                        Order::Leave => {
+                            self.put(&Down::Leave);
+                            self.flush().await?;
+                            // (The door hangs up.)
+                            let _ = tokio::time::timeout(LAST, async { while frames.recv().await.is_some() {} }).await;
+                            return Err(Closed);
+                        }
+                    }
+                    self.flush().await?;
+                }
                 _ = bell.notified() => {}
                 _ = tokio::time::sleep(wait) => {}
             }
@@ -144,6 +232,14 @@ impl Machine {
                 Ok(Up::Land(a)) => {
                     let Some(w) = self.game.worlds.opened(a.dim()) else { continue };
                     self.feeds.entry(a.dim().index()).or_insert_with(|| Feed::new(w)).ask(a);
+                }
+                Ok(Up::Parked) => {
+                    // (The game takes them out itself, without a word, when it stands still.)
+                    self.players.clear();
+                    self.still = true;
+                    if let Some(reply) = self.pausing.take() {
+                        let _ = reply.send(());
+                    }
                 }
                 Ok(Up::Forget(all)) => self.reads.forget(&all),
                 Ok(Up::Listed(id, allows)) => self.game.set_listing(id, allows),
@@ -205,6 +301,10 @@ impl Machine {
 
     /// Everything the door does not know yet. True: there is more of it already.
     async fn tell(&mut self, answers: &mut Vec<Done>) -> Result<bool, Closed> {
+        if self.still {
+            self.flush().await?;
+            return Ok(false);
+        }
         // First what players were told, then the land as it is by now, which goes before it.
         let mut cx = Context::from_waker(Waker::noop());
         let (mut told, mut gone) = (Vec::new(), Vec::new());

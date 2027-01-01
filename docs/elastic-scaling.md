@@ -56,8 +56,8 @@ The mirror is the same `World` type without generator, ticks or files. The machi
 1. Every `Event` can be written and read (`src/link`): done. Recordings leave some out; a link does not. In the tests everything that is sent to a player goes over a link on the way and has to come out as it was.
 2. The mirror (`src/world/mirror.rs`): done. It asks for the chunks its players look at, and hears of every part of them that changes. What it is told is never older than the events that follow. The tests build at random and compare the packets of both editions.
 3. The link over TCP, with its handshake, and a program that is only a door (`src/link`): done, apart from what is listed [below](#trying-a-door).
-4. Several links for one door: a player's messages go to the owner of the land they stand on.
-5. A door that stays while the machine behind it is replaced. Today's [live update](live-updates.md) becomes a case of this.
+4. Several links for one door: a player's messages go to the owner of the land they stand on. This comes together with the patches, as there is nothing to lead to before.
+5. A door that stays while the machine behind it is replaced: done for one machine that comes back at the same address. It uses what [live updates](live-updates.md) use: the players' connections stand still, and come back with the numbers they had. A door that updates itself to another build is still missing.
 
 ### Trying a Door <a id="trying-a-door"></a>
 
@@ -80,11 +80,13 @@ Players who join there are in the world of the first machine, together with thos
 - **The link is not encrypted.** Both ends prove that they know the secret, without saying it, but whoever can read your network can read what goes over it. Never open its port to the internet.
 - Both ends have to be the same build with the same blocks and items; a door that is not is refused, and says why.
 - Login, encryption, skins, resource packs and the server list are the door's, with the settings of its own `flint.toml`. The game's settings are those of the server.
-- When the server stops, its doors close. When a door stops, its players leave, as if their connections had broken.
+- **Doors stay when the server goes.** In a [live update](live-updates.md) of the server the players of its doors are carried over like its own. If the server crashes or is killed, they stand still for up to 20 seconds and go on as soon as it runs again; the world is then as it was saved last. `stop` sends everybody home, as ever, and the door lets new players in once the server is back.
+- A server that comes back as another build, or with other plugins, blocks or dimensions, needs its doors started again: they close and say so.
+- When a door stops, its players leave, as if their connections had broken.
 
 What is missing: land beyond the simulated distance ([far terrain](technical.md)), worlds that plugins make while the server runs, and blocks that data packs add if the door's folder does not have them.
 
-Measured on one machine with 4 cores: 50 walking players cost the server as much through a door as without one (about 120 ms of CPU per second), and the door about 100 ms per second.
+Measured on one machine with 4 cores: 50 walking players cost the server as much through a door as without one (about 120 ms of CPU per second), and the door about 100 ms per second. A player joins in about 15 ms through a door, and in about 4 ms without. A server that was killed with 6 players behind its door and started again had all of them back 0.8 seconds later.
 
 ### Later: a Door for Separate Servers
 

@@ -3,10 +3,11 @@
 use super::frames::pipe;
 use super::wire::End;
 use super::words::{Down, Home};
-use super::{door, machine};
+use super::door::{Line, Sign};
+use super::machine;
 use crate::bedrock::skin::SkinData;
 use crate::game::post::{Rx, post};
-use crate::game::{Edition, Event, GameHandle, JoinInfo, Settings, ToGame};
+use crate::game::{Edition, Event, FrozenPlayer, GameHandle, JoinInfo, Settings, ToGame};
 use crate::world::mirror::Packs;
 use crate::world::view::Viewer;
 use crate::world::{ChunkPos, GenOptions, World, Worlds};
@@ -76,7 +77,8 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         let cfg = crate::config::Config { world: dir.to_string_lossy().into_owned(), ..Default::default() };
         machine::serve(pipe(a), game.clone(), &Home::of(&cfg).unwrap(), "a test".into()).unwrap();
         let packs = Packs { compression_level: 4, java_threshold: 256 };
-        let (beyond, _) = door::open(pipe(b), packs, |_| Ok(())).await.unwrap();
+        let mut line = Line::open(pipe(b), packs, |_| Ok(())).await.unwrap();
+        let beyond = line.game.clone();
         let mut near = join(&game, "near", 1).await;
         let mut far = join(&beyond, "far", 2).await;
         assert!(near.info.id != far.info.id && !Arc::ptr_eq(&near.info.world, &far.info.world));
@@ -133,7 +135,7 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         };
         let ((first, one), (again, other)) = (over(&skin), over(&skin));
         assert!(first > 1000 && again < 20 && one == skin && other == skin, "{first} {again}");
-        [(&beyond, dressed.id), (&game, seer.id)].map(|(g, id)| g.send(ToGame::Leave { id }));
+        let _ = [(&beyond, dressed.id), (&game, seer.id)].map(|(g, id)| g.send(ToGame::Leave { id }));
         // What a door's server says of itself.
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert_eq!((game.online(), beyond.online()), (2, 2));
@@ -144,8 +146,8 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         far.until("duplicate_login", |_| {}).await;
         // The door closes: whoever came through it is gone.
         drop(far);
-        beyond.desk().unwrap().shut();
-        beyond.desk().unwrap().gone.notified().await;
+        line.shut();
+        assert!(matches!(line.signs.recv().await, Some(Sign::Gone(_))));
         let till = Instant::now() + Duration::from_secs(10);
         while game.online() > 1 {
             assert!(Instant::now() < till, "they are still there");
@@ -155,6 +157,29 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         while let Ok(Some(_)) = tokio::time::timeout(Duration::from_secs(5), again.rx.recv()).await {}
         assert!(again.game.join(Uuid::from_u128(5), "late".into(), Edition::Java, Arc::new([]), None, None, post().0).await.is_err());
         near.until("player.left", |_| {}).await;
+        // The land goes on meanwhile. Over another link the door has it as it is now.
+        game.server_command("setblock 3 -58 3 stone".into(), false).await;
+        let (a, b) = tokio::io::duplex(1 << 16);
+        machine::serve(pipe(a), game.clone(), &Home::of(&cfg).unwrap(), "a test".into()).unwrap();
+        line.again(pipe(b)).await.unwrap();
+        let later = join(&beyond, "later", 6).await;
+        assert_eq!(later.info.world.get_block(3, -58, 3), crate::data::blocks::registry().state("stone", |_| None).unwrap());
+        // The server is to be replaced, and then is not.
+        let parks = async {
+            assert!(matches!(line.signs.recv().await, Some(Sign::Pause)));
+            line.parked();
+        };
+        tokio::join!(machine::pause(), parks);
+        machine::frozen(&[(later.info.id, FrozenPlayer { sneaking: true, ..Default::default() })].into());
+        machine::go_on();
+        assert!(matches!(line.signs.recv().await, Some(Sign::Frozen(all)) if all[&later.info.id].sneaking));
+        assert!(matches!(line.signs.recv().await, Some(Sign::GoOn)));
+        assert!(beyond.admit(Uuid::from_u128(8), "somebody".into(), [127, 0, 0, 1].into()).await.unwrap().is_none());
+        // And then goes.
+        let begun = Instant::now();
+        machine::leave().await;
+        assert!(begun.elapsed() < Duration::from_millis(900), "nobody hung up");
+        assert!(matches!(line.signs.recv().await, Some(Sign::Gone(_))));
         game.stop().await;
     });
     let _ = std::fs::remove_dir_all(&dir);
