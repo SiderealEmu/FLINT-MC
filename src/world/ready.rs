@@ -53,6 +53,11 @@ pub(super) struct Ready {
 }
 
 impl Ready {
+    /// Chunks went, and may have neighbours elsewhere.
+    pub fn forget(&self, of: impl Fn(ChunkPos) -> bool) {
+        self.surrounded.lock().retain(|p| !of(*p));
+    }
+
     /// A chunk was unloaded: those around it lack a neighbour.
     pub fn unloaded(&self, pos: ChunkPos) {
         let mut s = self.surrounded.lock();
@@ -104,7 +109,8 @@ impl World {
     /// generator. Nothing is loaded or asked for.
     fn at_hand(&self, pos: ChunkPos) -> bool {
         self.is_loaded(pos)
-            || match (&self.pipeline, &self.flat_pipeline) {
+            || !self.elsewhere(pos)
+                && match (&self.pipeline, &self.flat_pipeline) {
                 (Some(_), _) => false,
                 (None, Some(fp)) => (self.gate.get().is_some() || !self.pending[pos.shard()].lock().contains_key(&pos)) && !self.flat_needs(fp, pos),
                 (None, None) => true,
@@ -143,7 +149,7 @@ impl World {
 
     /// Which chunks within `r` of `center` are missing, the nearest first.
     pub fn missing(&self, center: ChunkPos, r: i32) -> Vec<ChunkPos> {
-        if self.gen_pipeline().is_none() {
+        if self.gen_pipeline().is_none() && !self.is_shared() {
             return Vec::new();
         }
         let mut list: Vec<ChunkPos> = around(center, r).filter(|&p| !self.at_hand(p)).collect();

@@ -23,6 +23,7 @@ use crate::game::mob::{self, Mob};
 use crate::game::player::PortalKind;
 use crate::nbt::Compound;
 use crate::world::SpawnPoint;
+use crate::world::deeds::on_behalf;
 use crate::world::dim::Dim;
 use crate::world::ready::{near_column, without_waiting};
 use crate::world::view::Viewer;
@@ -342,7 +343,13 @@ impl Sim {
                     return true;
                 }
                 let approx = self.approximate_exit(pos, from, to);
-                self.worlds.get(to).ready(super::portal::build_chunks(approx))
+                let there = self.worlds.get(to);
+                // (Another machine may know of a portal there.)
+                let all = || there.has_land_around(ChunkPos::of_block(approx[0], approx[2]), super::portal::search_chunks(to));
+                if there.is_shared() && !on_behalf(from, pos, all) {
+                    return false;
+                }
+                there.ready(super::portal::build_chunks(approx))
             }
             (PortalKind::End, Dim::End) => match player {
                 Some(id) => self.respawn_ready(id),

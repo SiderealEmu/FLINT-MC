@@ -552,6 +552,7 @@ impl World {
             plain_air: AtomicBool::new(false),
             follow: Default::default(),
             gate: Default::default(),
+            deeds: Default::default(),
             division: Default::default(),
             mirror: Some(mirror),
             _lock: None,

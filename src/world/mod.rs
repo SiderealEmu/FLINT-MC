@@ -13,6 +13,7 @@ pub mod bricks;
 pub mod building;
 pub mod chunk;
 pub mod copy;
+pub mod deeds;
 pub mod crossing;
 pub mod datafix;
 pub mod dim;
@@ -559,6 +560,8 @@ pub struct Land {
     pub follow: follow::Follow,
     /// While the game is written down: where chunks wait to come in (`gate`).
     gate: OnceLock<gate::Gate>,
+    /// What of it is this machine's, if it runs on several.
+    deeds: OnceLock<deeds::Deeds>,
     /// How it is split into areas.
     division: areas::Division,
     /// It is the land of a world that another machine runs.
@@ -1200,6 +1203,7 @@ impl World {
             plain_air: AtomicBool::new(false),
             follow: Default::default(),
             gate: Default::default(),
+            deeds: Default::default(),
             division: Default::default(),
             mirror: None,
             _lock: Some(lock),
@@ -1318,6 +1322,7 @@ impl World {
             plain_air: AtomicBool::new(overworld.has_plain_air()),
             follow: overworld.follow.beside(),
             gate: Default::default(),
+            deeds: Default::default(),
             division: Default::default(),
             mirror: None,
             _lock: None,
@@ -1795,6 +1800,10 @@ impl World {
             self.ask_behind(m, pos);
             return None;
         }
+        if self.elsewhere(pos) {
+            self.wait_for_land(pos, game, false);
+            return None;
+        }
         let pl = match (&self.pipeline, &self.flat_pipeline) {
             (Some(pl), _) => pl,
             (None, Some(fp)) if self.pending[pos.shard()].lock().contains_key(&pos) || self.flat_needs(fp, pos) => fp,
@@ -1850,6 +1859,17 @@ impl World {
         if self.mirror.is_some() {
             // (Nobody who speaks to players may wait for another machine.)
             return self.nothing();
+        }
+        if self.elsewhere(pos) {
+            if let Some(l) = self.borrowed(pos) {
+                return l;
+            }
+            if !self.land_now(pos) {
+                return self.as_it_was(pos);
+            }
+            if let Some(l) = self.try_live(pos) {
+                return l;
+            }
         }
         let pl = self.gen_pipeline().expect("only generated chunks can be missing");
         self.ready.waits.fetch_add(1, Ordering::Relaxed);
@@ -2290,7 +2310,7 @@ impl World {
         if let Some(g) = self.gate.get() {
             return if g.is_the_game() { self.fetch(g, pos, gate::How::Saved) } else { self.look_outside(g, pos) };
         }
-        if self.pending[pos.shard()].lock().contains_key(&pos) {
+        if self.pending[pos.shard()].lock().contains_key(&pos) || self.elsewhere(pos) {
             return None;
         }
         let c = self.load(pos)?;
@@ -2887,7 +2907,7 @@ impl World {
         for &p in &fresh {
             match self.loaded(p) {
                 Some(l) => l.last_used.store(now, Ordering::Relaxed),
-                None if !self.pending[p.shard()].lock().contains_key(&p) => missing.push(p),
+                None if !self.pending[p.shard()].lock().contains_key(&p) && !self.elsewhere(p) => missing.push(p),
                 None => {}
             }
         }

@@ -1635,6 +1635,9 @@ pub fn data_path(world: &Path, uuid: &uuid::Uuid) -> PathBuf {
 
 /// Whether there is a player's file, or the one before it.
 pub fn is_there(path: &Path) -> bool {
+    if crate::cluster::depot::of_file(path).is_some() {
+        return crate::files::read(path).is_ok();
+    }
     path.exists() || path.with_extension("dat_old").exists()
 }
 

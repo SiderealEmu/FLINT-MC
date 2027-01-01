@@ -26,6 +26,7 @@ static USE_SMALL_PAGES: extern "C" fn() = {
 
 mod backup;
 mod bedrock;
+mod cluster;
 mod command;
 mod config;
 mod data;
