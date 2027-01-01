@@ -277,10 +277,13 @@ mod tests {
         }
         let mut real = shown.clone();
         let mut west = shown.clone();
-        // A valley in the chunk to the west, and a cave in it.
-        (40 * 256..64 * 256).for_each(|i| _ = west.set(i & 15, i >> 8, i >> 4 & 15, 0));
+        // A lake in the chunk to the west, deeper than light goes, and two caves below, one of them wet.
+        let water = crate::data::generated::WATER;
+        (30 * 256..60 * 256).for_each(|i| _ = west.set(i & 15, i >> 8, i >> 4 & 15, water));
+        (60 * 256..64 * 256).for_each(|i| _ = west.set(i & 15, i >> 8, i >> 4 & 15, 0));
         west.set(15, 20, 8, 0);
-        for (x, y) in [(0, 20), (0, 39), (0, 40), (0, 50), (1, 50), (15, 50)] {
+        west.set(15, 10, 8, water);
+        for (x, y) in [(0, 10), (0, 20), (0, 29), (0, 30), (0, 62), (1, 50), (15, 50)] {
             real.set(x, y, 8, ore);
         }
         shown.set(5, 30, 5, grass);
@@ -295,7 +298,7 @@ mod tests {
             let places = parts.flat_map(|p| seen_from_beside(p, &west, to).map(|i| (p.0, i as usize)).collect::<Vec<_>>());
             places.map(|(si, i)| [i & 15, si * 16 + (i >> 8), i >> 4 & 15]).collect()
         };
-        assert_eq!(seen([-1, 0, 0]), [[0, 40, 8], [0, 50, 8]]);
+        assert_eq!(seen([-1, 0, 0]), [[0, 30, 8], [0, 62, 8]]);
         assert_eq!(seen([1, 0, 0]), [[15, 50, 8]]);
         assert_eq!(u.dry.len(), 1);
         assert_eq!((u.dry[0].0, &u.dry[0].1[..]), (1, &[14 << 8 | 5 << 4 | 5][..]));

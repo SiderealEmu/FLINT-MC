@@ -72,11 +72,24 @@ pub fn hollow(c: &mut Chunk) {
     });
 }
 
-/// Whether somebody outside can see into a block: daylight is in it, or it is under water. (Not all
-/// water that says so of: it may be in a cave.)
+/// Whether somebody outside can see into a block: daylight is in it, or it is water deep down with nothing but
+/// water above it until there is daylight. (Most water without any is in caves.)
 pub(super) fn open(c: &Chunk, si: usize, i: usize) -> bool {
-    let (clear, fluid) = clear(c.sections[si].blocks.get(i));
-    clear && (fluid || c.sky[si + 1].get(i) > 0)
+    let lit = |si: usize, i: usize| c.sky[si + 1].get(i) > 0;
+    let (see_through, fluid) = clear(c.sections[si].blocks.get(i));
+    if !see_through || lit(si, i) || !fluid {
+        return see_through && lit(si, i);
+    }
+    let above = (si * 16 + (i >> 8) + 1..c.sections.len() * 16).map(|y| (y >> 4, (y & 15) << 8 | i & 255));
+    for (si, i) in above {
+        if !clear(c.sections[si].blocks.get(i)).0 {
+            return false;
+        }
+        if lit(si, i) {
+            return true;
+        }
+    }
+    false
 }
 
 /// What someone outside can see of a chunk: all that daylight reaches, and what is right behind
