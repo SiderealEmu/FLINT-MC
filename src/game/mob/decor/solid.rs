@@ -236,6 +236,17 @@ impl Ship {
         Ship { id, shape, pos, turn, room }
     }
 
+    /// The land it is on, by whole cubes of 8 blocks: that is another only now and then as it goes.
+    pub fn land(&self) -> Aabb {
+        const CUBE: f64 = 8.0;
+        Aabb { min: self.room.min.map(|v| (v / CUBE).floor() * CUBE), max: self.room.max.map(|v| (v / CUBE).ceil() * CUBE) }
+    }
+
+    /// Whether this is the same one, in the same place.
+    pub fn is_as(&self, o: &Ship) -> bool {
+        self.id == o.id && Arc::ptr_eq(&self.shape, &o.shape) && self.pos == o.pos && self.turn == o.turn
+    }
+
     /// The boxes of it that reach into `area`.
     pub fn boxes(&self, area: &Aabb, out: &mut Vec<Aabb>) {
         if self.room.intersects(area) {
@@ -340,6 +351,35 @@ mod tests {
     fn sizes(name: &str) -> (usize, usize) {
         let c = cubes(state(name));
         (c.iter().filter(|c| c.size == 1.0).count(), c.iter().filter(|c| c.size == 0.5).count())
+    }
+
+    /// What a mob thought ahead of its turn is worth nothing once a structure near it has gone on.
+    #[test]
+    fn thoughts_notice_structures_that_move() {
+        use crate::game::mob::Scene;
+        use crate::game::mob::notes::{self, Notes};
+        let shape = Arc::new(Shape::new([([0; 3], state("stone"))].into_iter()));
+        let at = |x: f64, turn| vec![Ship::new(7, shape.clone(), [x, 0.5, 0.5], turn)];
+        let around = |x: f64| Aabb { min: [x, 0.0, 0.0], max: [x + 1.0, 1.0, 1.0] };
+        // (Who is beside it, who is far from it, and who asks about all there are.)
+        let hold = |now: Vec<Ship>| {
+            let mut scene = Scene::new(Vec::new());
+            scene.set_ships(at(0.5, NO_TURN));
+            scene.think_ahead();
+            let looks: [&dyn Fn(&Scene); 3] = [&|s| _ = s.ships_in(&around(2.0)), &|s| _ = s.ships_in(&around(20.0)), &|s| _ = s.ships()];
+            let all = looks.map(|look| {
+                let mut n = Notes::default();
+                notes::take(&mut n, || look(&scene));
+                n
+            });
+            scene.set_ships(now);
+            all.map(|n| scene.holds(&n))
+        };
+        assert_eq!(hold(at(0.5, NO_TURN)), [true; 3], "it is where it was");
+        assert_eq!(hold(at(0.6, NO_TURN)), [false, true, false], "it went on a little");
+        assert_eq!(hold(at(0.5, [0.0, 0.1, 0.0, 0.995])), [false, true, false], "it turned");
+        assert_eq!(hold(at(20.0, NO_TURN)), [false; 3], "it went to the other");
+        assert_eq!(hold(Vec::new()), [false; 3], "it is gone");
     }
 
     #[test]

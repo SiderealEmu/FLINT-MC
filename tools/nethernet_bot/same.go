@@ -142,6 +142,11 @@ func same(a, b string, stay time.Duration) error {
 		case packet.IDUnlockedRecipes:
 			// (That nothing is known yet may be said twice.)
 			ok = slices.EqualFunc(slices.CompactFunc(x, bytes.Equal), slices.CompactFunc(y, bytes.Equal), bytes.Equal)
+		case packet.IDText:
+			// (The sword by the crosshair fills as the ticks go by from the join on: who is in the world a tick later sees
+			// one step less. How it ends has to be the same.)
+			filling := func(p []byte) bool { return bytes.Contains(p, []byte("flint:sword:crosshair:")) }
+			ok = slices.EqualFunc(slices.DeleteFunc(slices.Clone(x), filling), slices.DeleteFunc(slices.Clone(y), filling), bytes.Equal)
 		case packet.IDSyncWorldClocks, packet.IDSetTime:
 			ok = (len(x) > 0) == (len(y) > 0) // (what time it is)
 		case packet.IDNetworkStackLatency:

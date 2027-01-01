@@ -1,7 +1,7 @@
 //! Plants on the flat test world (grass top at y = -61): random ticks are run directly at a
 //! block, so a test does not wait for the random position generator.
 
-use super::redstone_tests::{TestSim, sim, st};
+use super::redstone_tests::{TestSim, sim, st, state_string};
 use super::update::*;
 use super::*;
 use crate::data::generated as ids;
@@ -50,6 +50,33 @@ fn wheat_grows_on_farmland_and_needs_light() {
     s.command_setblock([5, -59, 5], "stone");
     s.tick_at([5, -60, 5], 3000);
     assert_eq!(s.prop([5, -60, 5], "age"), "0");
+}
+
+/// Light is worked out between the ticks: a crop beside a lamp that goes out or on is asked while it is as it was.
+#[test]
+fn crops_beside_a_torch_go_by_the_light_there_was() {
+    let mut s = sim("wheat-torch");
+    let (crop, lamp, other) = ([0, -60, 0], [1, -60, 0], [-1, -60, 0]);
+    for (from, to, stays) in [("glowstone", "stone", true), ("torch", "air", true), ("stone", "glowstone", false)] {
+        for (x, z) in (-2..4).flat_map(|x| (-2..3).map(move |z| (x, z))) {
+            s.command_setblock([x, -59, z], "stone");
+            s.command_setblock([x, -60, z], "stone");
+        }
+        s.command_setblock(lamp, from);
+        s.run_tick();
+        s.set_block_flags([0, -61, 0], st("farmland", &[]), fl::CLIENTS | fl::KNOWN_SHAPE);
+        s.set_block_flags(crop, st("wheat", &[]), fl::CLIENTS | fl::KNOWN_SHAPE);
+        s.command_setblock(lamp, to);
+        assert_eq!(s.name(crop) == "wheat", stays, "{from} becomes {to}");
+        if stays {
+            s.command_setblock(other, "dirt");
+            assert_eq!(s.name(crop), "wheat", "still the same tick");
+            s.run_tick();
+            assert_eq!(s.name(crop), "wheat", "nobody asks it");
+            s.command_setblock(other, "stone");
+            assert_eq!(s.name(crop), "air", "now it is dark");
+        }
+    }
 }
 
 #[test]
@@ -400,12 +427,77 @@ fn dispensers_use_bone_meal() {
     assert_eq!(s.count_of([0, -60, 0], "bone_meal"), 2);
 }
 
+/// Which chunks live is found by looking around the players, and is what going through all chunks in memory finds;
+/// one that comes far away from all of them changes nothing.
+#[test]
+fn chunks_that_live_are_found_around_the_players() {
+    use crate::world::ChunkPos;
+    let mut s = sim("livingchunks");
+    let bring = |s: &TestSim, x: i32, z: i32| {
+        while !s.world.load_if_ready(ChunkPos { x, z }) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    };
+    // (With holes here and there, near the players too.)
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))).filter(|&(x, z)| (x * 7 + z * 3) % 41 != 5) {
+        bring(&s, x, z);
+    }
+    (s.eng.tick_all, s.s.simulation_distance) = (false, 3);
+    let mut ids = Vec::new();
+    for at in [[-130.5, -50.0, -130.5], [40.5, -50.0, 8.5]] {
+        ids.push(super::environment_tests::join(&mut s, at));
+    }
+    s.console_command("forceload add 150 -150", false);
+    s.console_command("forceload add -100 100 -60 120", false);
+    let slow = |s: &TestSim| {
+        let mut all: Vec<ChunkPos> = s.world.loaded_positions();
+        let there: std::collections::HashSet<(i32, i32)> = all.iter().map(|c| (c.x, c.z)).collect();
+        let near = s.kept_going();
+        all.retain(|c| {
+            let goes_on = near.iter().any(|p| (p.0 - c.x).abs() <= 3 && (p.1 - c.z).abs() <= 3) || s.forced.entities_tick((c.x, c.z));
+            goes_on && (-1..=1).all(|dx| (-1..=1).all(|dz| there.contains(&(c.x + dx, c.z + dz))))
+        });
+        all.sort_by_key(|c| (c.x, c.z));
+        all.iter().map(|c| (c.x, c.z)).collect::<Vec<_>>()
+    };
+    let mut rng = fastrand::Rng::with_seed(3);
+    for _ in 0..40 {
+        let found: Vec<(i32, i32)> = s.chunks_that_live().at.iter().map(|c| (c.x, c.z)).collect();
+        assert!(found.len() > 20, "{} chunks live", found.len());
+        assert_eq!(found, slow(&s));
+        for (id, _) in &ids {
+            let p = &mut s.players.get_mut(id).unwrap().snap.pos;
+            (p.x, p.z) = (rng.i32(-180..180) as f64, rng.i32(-180..180) as f64);
+        }
+    }
+    let before = s.chunks_that_live();
+    bring(&s, 60, 60);
+    assert!(Arc::ptr_eq(&before, &s.chunks_that_live()), "a chunk came that is none of these");
+    // A hole beside a player that is filled.
+    let hole = (-14..14i32).flat_map(|x| (-14..14i32).map(move |z| (x, z))).find(|&(x, z)| (x * 7 + z * 3) % 41 == 5 && x.abs() < 10 && z.abs() < 10).unwrap();
+    let p = &mut s.players.get_mut(&ids[0].0).unwrap().snap.pos;
+    (p.x, p.z) = (hole.0 as f64 * 16.0 + 8.0, hole.1 as f64 * 16.0 + 8.0);
+    let lives = |s: &mut TestSim| s.chunks_that_live().at.iter().any(|c| (c.x, c.z) == hole);
+    assert!(!lives(&mut s));
+    bring(&s, hole.0, hole.1);
+    assert!(lives(&mut s));
+    assert_eq!(s.chunks_that_live().at.iter().map(|c| (c.x, c.z)).collect::<Vec<_>>(), slow(&s));
+}
+
 /// A small wild world where much grows, and mobs turn up at night, while blocks change and players
 /// walk and jump about: what it comes to, tick by tick.
-fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
+fn wilds(name: &str, seed: u64, never: bool) -> (Vec<(String, Vec<u16>)>, usize) {
     let mut s = sim(name);
     s.mobs.luck.never = never;
     s.blocks.never = never;
+    // (Nobody waits for the disk: when a chunk and its mobs are there decides who can turn up, and how far the light
+    // of the blocks below goes.)
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        s.mobs.all_in_play((x, z));
+        while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
     let mut rng = fastrand::Rng::with_seed(seed);
     let ground = ["dirt", "dirt", "grass_block", "grass_block", "grass_block", "mycelium", "farmland", "sand", "stone", "ice", "water", "crimson_nylium", "lava", "oak_planks", "budding_amethyst"].map(|n| st(n, &[]));
     let above = [st("wheat", &[("age", "2")]), st("oak_leaves", &[("distance", "7")]), st("oak_leaves", &[("distance", "3")]), st("snow", &[]), st("stone", &[]), st("sugar_cane", &[]), st("oak_sapling", &[]), st("glowstone", &[]), st("lava", &[]), st("vine", &[("east", "true")]), st("cave_vines", &[]), st("kelp", &[]), st("oak_planks", &[])];
@@ -421,13 +513,6 @@ fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
     s.rules.set("spawn_mobs", 1);
     s.rules.set("advance_time", 0);
     s.set_clock(crate::game::time::OVERWORLD, 18000);
-    // (Nobody waits for the disk: when a chunk and its mobs are there decides who can turn up.)
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        s.mobs.all_in_play((x, z));
-        while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    }
     let mut ids = Vec::new();
     let mut heard = Vec::new();
     for at in [[-30.5, -50.0, -30.5], [44.5, -50.0, 40.5]] {
@@ -453,16 +538,9 @@ fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
         }
         s.run_tick();
         let mobs: Vec<String> = s.mobs.list.values().map(|m| format!("{} {} {:?}", m.id, m.t.name, m.pos)).collect();
-        let mut blocks = 0u64;
-        for x in -34..50 {
-            for z in -34..50 {
-                for y in -62..-54 {
-                    blocks = (blocks ^ s.world.get_block(x, y, z) as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
-                }
-            }
-        }
+        let blocks = (0..84 * 84 * 8).map(|i| s.world.get_block(i / 8 / 84 - 34, i % 8 - 62, i / 8 % 84 - 34)).collect();
         most = most.max(mobs.len());
-        seen.push(format!("tick {tick} dice {} blocks {blocks:x}\n{}", fastrand::get_seed(), mobs.join("\n")));
+        seen.push((format!("tick {tick} dice {}\n{}", fastrand::get_seed(), mobs.join("\n")), blocks));
     }
     assert_eq!((s.eng.living.looks_ahead(), s.mobs.early_spawns.is_some()), (!never, !never));
     (seen, most)
@@ -477,8 +555,10 @@ fn many_threads_let_the_same_things_grow_as_one() {
         let (one, _) = wilds("wilds-one", seed, true);
         fastrand::seed(seed);
         let (many, mobs) = wilds("wilds-many", seed, false);
-        for (a, b) in one.iter().zip(&many) {
+        for ((a, here), (b, there)) in one.iter().zip(&many) {
             assert!(a == b, "seed {seed}:\none thread:   {a}\nmany threads: {b}");
+            let differ: Vec<String> = (0..).zip(here.iter().zip(there)).filter(|(_, (h, t))| h != t).map(|(i, (&h, &t))| format!("{:?}: {} / {}", [i / 8 / 84 - 34, i % 8 - 62, i / 8 % 84 - 34], state_string(h), state_string(t))).collect();
+            assert!(differ.is_empty(), "seed {seed}, {}: one thread / many threads\n{}", a.lines().next().unwrap_or_default(), differ.join("\n"));
         }
         most = most.max(mobs);
     }

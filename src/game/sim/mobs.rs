@@ -893,7 +893,6 @@ impl Sim {
 
     /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") or a plugin's own
     /// ("gems:ruby_knight") at a position.
-    #[allow(dead_code)] // the commands thread calls it
     pub(crate) fn summon(&mut self, name: &str, pos: [f64; 3]) -> Option<i32> {
         let (ty, own) = mob::own::named(name)?;
         if !mob::types::get(ty).has(mob::MobType::SUMMON) {
@@ -1261,7 +1260,6 @@ impl Sim {
 
     /// Hurt a mob from outside a mob tick (/damage, /kill): vanilla `hurtServer` with its
     /// death, drops and sounds. Returns whether it took the damage.
-    #[allow(dead_code)] // the commands thread calls it
     pub(super) fn hurt_mob(&mut self, id: i32, amount: f32, kind: DamageKind, attacker: Option<i32>) -> bool {
         self.hurt_mob_with(id, amount, attacker.map_or(mob::Damage::of(kind), |a| mob::Damage::by(kind, a)))
     }
@@ -1318,7 +1316,6 @@ impl Sim {
     }
 
     /// A mob's full saved form (/data get entity, `nbt=` selectors).
-    #[allow(dead_code)]
     pub(crate) fn mob_nbt(&self, id: i32) -> Option<crate::nbt::Compound> {
         self.save_with_passengers(id)
     }
@@ -1341,7 +1338,6 @@ impl Sim {
     /// Replace a mob's state with a saved form (/data merge entity: the caller merges into
     /// `mob_nbt` and hands the result back). The mob keeps its id and UUID (vanilla
     /// `EntityDataAccessor.setData`).
-    #[allow(dead_code)]
     pub(crate) fn load_mob_nbt(&mut self, id: i32, c: &crate::nbt::Compound) -> bool {
         self.mobs.list.wake(id);
         let Some(old) = self.mobs.list.get(&id) else { return false };
@@ -1417,7 +1413,6 @@ impl Sim {
 
     /// /summon with NBT: the type by name at a position, with the given saved data (vanilla
     /// summons with empty data run `finalizeSpawn`, those with data do not).
-    #[allow(dead_code)]
     pub(crate) fn summon_nbt(&mut self, name: &str, pos: [f64; 3], nbt: &crate::nbt::Compound) -> Option<i32> {
         let (ty, own) = mob::own::named(name)?;
         let t = mob::types::get(ty);
@@ -2592,6 +2587,7 @@ impl Sim {
         match r {
             Interact::Pass => return,
             Interact::Silent => {
+                self.click.done = true;
                 self.adv_interacted(id, target, owner_before, pe.uuid, &item);
                 self.interaction_clicked(id, target);
                 return;
@@ -2649,6 +2645,7 @@ impl Sim {
             self.run_mob_actions(&env, &region, out);
         }
         self.adv_interacted(id, target, owner_before, pe.uuid, if bare { &ItemStack::EMPTY } else { &item });
+        self.click.done = true;
         if java {
             if unforeseen {
                 self.swing_server(id);
@@ -2858,11 +2855,13 @@ impl Sim {
     pub(super) fn track_mobs(&mut self) {
         let due = self.mobs.list.rest.round_begins();
         due.into_iter().for_each(|id| self.mobs.list.wake(id));
+        let refused = std::mem::take(&mut self.mobs.list.rest.refused);
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_busy(|id, m, out| {
             let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some() || m.unheard;
-            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !odd && mob::at_rest::may_rest(m)));
+            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !odd && mob::at_rest::may_rest(m) && !refused.has(id)));
         });
+        self.mobs.list.rest.refused = refused;
         let may_rest: Vec<i32> = looks.iter().filter(|l| l.4).map(|l| l.0.id).collect();
         let at_rest: Vec<Mark> = if self.players.is_empty() { Vec::new() } else { self.mobs.list.rest.asleep().copied().collect() };
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
@@ -3034,14 +3033,109 @@ impl Sim {
         if list.rest.never || may_rest.is_empty() {
             return;
         }
-        let can: Vec<_> = may_rest.iter().filter_map(|id| list.get(id)).filter_map(|m| Some((m, mob::at_rest::may_miss(m)?))).collect();
+        let mut can: Vec<_> = may_rest.iter().filter_map(|id| list.get(id)).filter_map(|m| Some((m, mob::at_rest::may_miss(m)?))).collect();
         if can.is_empty() {
             return;
         }
         let (world, awake) = (self.world.clone(), self.awake());
         let region = Region::new(&world);
+        let (mut beside, mut kept_up) = (Vec::new(), Vec::new());
+        if can.iter().any(|(m, _)| mob::at_rest::by_blocks(m)) {
+            let calm = self.nothing_stirs();
+            let mut carts: FxHashMap<(i32, i32), Vec<[[i32; 3]; 2]>> = FxHashMap::default();
+            for c in self.near_carts() {
+                for x in c[0][0] >> 4..=c[1][0] >> 4 {
+                    for z in c[0][2] >> 4..=c[1][2] >> 4 {
+                        carts.entry((x, z)).or_default().push(c);
+                    }
+                }
+            }
+            let marked = self.knows().map_or_else(|| self.cmd.waypoints.by_hand(), |s| &s.by_hand);
+            can.retain(|(m, _)| {
+                if !mob::at_rest::by_blocks(m) {
+                    return true;
+                }
+                let cells = mob::at_rest::cells(m);
+                // (The space around a cart reaches further than a stand sticks out of its chunk.)
+                let near = carts.get(&(cells[0][0] >> 4, cells[0][2] >> 4)).into_iter().flatten();
+                let met = near.into_iter().any(|c| (0..3).all(|k| c[0][k] <= cells[1][k] && cells[0][k] <= c[1][k]));
+                let rests = calm && !met && !marked.contains(&m.id) && mob::at_rest::blocks_let_rest(m, &region);
+                if rests {
+                    beside.push((m.id, cells));
+                } else {
+                    kept_up.push(m.id);
+                }
+                rests
+            });
+        }
         let who = can.into_iter().map(|(m, can)| (Mark::new(m.id, m.pos, m.t.tracking as i32), can, awake.at(&region, m.pos))).collect();
         self.mobs.list.lie_down(who);
+        kept_up.into_iter().for_each(|id| self.mobs.list.rest.refused.add(id));
+        for (id, cells) in beside {
+            let [lo, hi] = cells;
+            let mut new = 0;
+            for x in lo[0]..=hi[0] {
+                for z in lo[2]..=hi[2] {
+                    new += (lo[1]..=hi[1]).filter(|&y| world.watch_block([x, y, z])).count();
+                }
+            }
+            self.mobs.list.rest.rests_beside(id, cells, new);
+        }
+    }
+
+    /// Whether what rests by the blocks around it can: no ship of a plugin is about, which moves by
+    /// itself, and nobody looks at which blocks things are in.
+    fn nothing_stirs(&self) -> bool {
+        self.mobs.moving.is_empty() && !self.passes_are_watched()
+    }
+
+    /// The blocks round each cart that armor stands push away, as far as it may get in a tick.
+    fn near_carts(&self) -> Vec<[[i32; 3]; 2]> {
+        let near = |m: &Box<Mob>| {
+            let far = 4.0 + m.vel.iter().fold(0.0f64, |a, v| a.max(v.abs()));
+            let bb = m.bb().inflate(far, far, far);
+            [bb.min, bb.max].map(|p| p.map(|v| v.floor() as i32))
+        };
+        self.mobs.list.of_kind(mob::types_gen::id::MINECART).map(near).collect()
+    }
+
+    /// The turns of the mobs begin: whoever rests by what is around him has one if that is not as it was.
+    pub(super) fn wake_by_surroundings(&mut self) {
+        if !self.mobs.list.rest.any_beside() {
+            return;
+        }
+        if self.mobs.list.rest.watched_too_many() {
+            return self.watch_anew();
+        }
+        if !self.nothing_stirs() {
+            return self.wake_all_beside();
+        }
+        for [lo, hi] in self.near_carts() {
+            for id in self.mobs.list.rest.beside(lo, hi) {
+                self.mobs.list.wake(id);
+                // (Where one passes, more may come, or the same again.)
+                self.mobs.list.rest.refused.add(id);
+            }
+        }
+    }
+
+    pub(super) fn wake_all_beside(&mut self) {
+        for id in self.mobs.list.rest.all_beside() {
+            self.mobs.list.wake(id);
+        }
+    }
+
+    /// Those that rest beside a block that has changed have a turn again, machines and mobs.
+    pub(super) fn wake_by_blocks(&mut self) {
+        if !self.world.watched_blocks_changed() {
+            return;
+        }
+        for p in self.world.watched_changes() {
+            self.tickers.changed(&p);
+            for id in self.mobs.list.rest.beside(p, p) {
+                self.mobs.list.wake(id);
+            }
+        }
     }
 }
 
@@ -3493,7 +3587,6 @@ impl Sim {
     }
 
     /// An entity's velocity (items, experience orbs and mobs).
-    #[allow(dead_code)]
     pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
         self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
     }
@@ -3525,7 +3618,6 @@ impl Sim {
     }
 
     /// Set an entity's velocity (a slime block launching it); viewers are told.
-    #[allow(dead_code)]
     pub(super) fn set_entity_velocity(&mut self, id: i32, vel: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;

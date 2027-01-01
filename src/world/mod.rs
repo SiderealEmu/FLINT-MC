@@ -31,6 +31,7 @@ pub mod bulk;
 pub mod made;
 pub mod missing;
 mod old;
+mod owed;
 pub mod over;
 mod past;
 pub mod movers;
@@ -57,6 +58,7 @@ pub mod safe_spawn;
 pub mod sites;
 mod slim;
 pub mod ticks;
+mod tinted;
 mod tight;
 mod veil;
 pub mod view;
@@ -513,7 +515,6 @@ pub struct Land {
     store: Arc<Mutex<RegionStore>>,
     /// Held while a chunk is saved, from looking at it to its being written.
     saving: Mutex<()>,
-    #[allow(dead_code)]
     pub dir: PathBuf,
     spawn: Arc<SpawnCell>,
     /// Where each dimension ends (shared by all of them).
@@ -530,6 +531,8 @@ pub struct Land {
     /// Found by looking at section palettes when a chunk loads, so chunks without portals
     /// cost a few comparisons, and kept up to date as blocks change.
     portals: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
+    /// Where light waits for chunks that are not there.
+    owed: owed::Owed,
     /// Chunks a portal search has looked at, loaded or not: `portals` stays right for them
     /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
     /// through a portal don't have the chunks around its far side read again and again.
@@ -852,7 +855,6 @@ pub(crate) fn begin(dir: &Path, opts: &GenOptions, all_new: bool) -> io::Result<
 impl World {
     /// Open the world in `dir`, creating a new superflat world there if none exists.
     /// `java_threshold`: the Java compression threshold (-1 = compression off).
-    #[allow(dead_code)]
     pub fn open(dir: &Path, compression_level: u32, java_threshold: i32) -> io::Result<Arc<Self>> {
         Self::open_with(dir, compression_level, java_threshold, &GenOptions::flat())
     }
@@ -1176,6 +1178,7 @@ impl World {
             compression_level,
             clock: Arc::new(Clock { started: Instant::now(), now: AtomicU32::new(0) }),
             portals: Mutex::new(HashMap::new()),
+            owed: Default::default(),
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(all_new),
             travel: Default::default(),
@@ -1198,7 +1201,7 @@ impl World {
             p.set_host(Arc::downgrade(&host));
         }
         if let Some(f) = &world.far {
-            f.serve(&world.views);
+            f.serve(&world);
         }
         world.look_back();
         Ok(world)
@@ -1287,6 +1290,7 @@ impl World {
             compression_level: overworld.compression_level,
             clock: overworld.clock.clone(),
             portals: Mutex::new(HashMap::new()),
+            owed: Default::default(),
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(overworld.past.all_new),
             travel: Default::default(),
@@ -1659,6 +1663,10 @@ impl World {
             relit: relight::Relit::from(came),
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
+        // (Before anybody can read its light.)
+        if self.owed.to(pos) {
+            tracks.due.came(pos);
+        }
         w.insert(pos, live.clone());
         self.travel.fetch_add(1, Ordering::Release);
         if generated || dirty {
@@ -1960,7 +1968,6 @@ impl World {
     }
 
     /// Java chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
-    #[allow(dead_code)]
     pub fn java_chunk(&self, pos: ChunkPos) -> Arc<JavaChunk> {
         self.java_encode(self.live(pos), pos)
     }
@@ -2005,7 +2012,6 @@ impl World {
     }
 
     /// Bedrock chunk packet tail for `pos` (shared, cheap to clone), waiting for generation.
-    #[allow(dead_code)]
     pub fn bedrock_chunk(&self, pos: ChunkPos) -> Arc<BedrockChunk> {
         self.bedrock_encode(self.live(pos), pos)
     }
@@ -2029,8 +2035,12 @@ impl World {
     /// A player has got these chunks: what was made to be sent goes at once where nobody else is near.
     pub fn have_gone(&self, list: impl Iterator<Item = ChunkPos>) {
         let views = self.views.all();
-        for l in list.filter(|p| only_one_near(&views, *p)).filter_map(|p| self.loaded(p)) {
+        let list: Vec<ChunkPos> = list.collect();
+        for l in list.iter().filter(|p| only_one_near(&views, **p)).filter_map(|p| self.loaded(*p)) {
             l.drop_encoded();
+        }
+        if let Some(f) = &self.far {
+            f.have_gone(&list, &views);
         }
     }
 
@@ -2614,13 +2624,17 @@ impl World {
         let center = ChunkPos::of_block(x, z);
         let live = self.live(center);
         let ly = y - min_y();
-        {
+        let cur = {
             let c = live.chunk.read();
             let cur = c.get(x & 15, ly, z & 15);
             // Vanilla keeps no cave air where a whole section has nothing in it.
             if cur == state || [state, cur].iter().all(|&s| r.info(s).has(flag::AIR)) && c.sections[ly as usize >> 4].is_empty() {
                 return None;
             }
+            cur
+        };
+        if light_differs(cur, state) {
+            self.keep_light_of_crops(&live, [x, y, z]);
         }
         let mut g = live.chunk.write();
         let c = Arc::make_mut(&mut *g);
@@ -2705,9 +2719,9 @@ impl World {
         self.here.recent.built_since(count)
     }
 
-    /// `watched_changes` tells when this block becomes another one.
-    pub fn watch_block(&self, p: [i32; 3]) {
-        self.here.recent.watch(p);
+    /// `watched_changes` tells when this block becomes another one. Whether it did not before.
+    pub fn watch_block(&self, p: [i32; 3]) -> bool {
+        self.here.recent.watch(p)
     }
 
     /// Whether `watched_changes` has something to tell.

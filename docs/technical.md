@@ -60,6 +60,7 @@ Flint is built in Rust with `mimalloc`, fat LTO, and `panic = "abort"`, keeping 
 
 - **Anti-X-ray / buried block masking (`plain_buried_rock = true`, `src/world/buried.rs`):** Blocks completely enclosed by at least two layers of solid rock are replaced with the section's most common opaque stone before serialization. This shrinks natural Overworld chunk packets by ~33 % on Java (5.9 → 4.0 KB) and ~40 % on Bedrock (5.1 → 3.1 KB) while blocking X-ray cheats. Nothing within 12 blocks of a player's eyes is hidden (for fast mining and spectators), and newly exposed blocks are sent right before a block breaks or moves.
 - **High-altitude biome simplification (`src/world/high_air.rs`, `src/world/frays.rs`):** Empty air sections high above terrain omit noisy biome borders until a player climbs or builds there (matching Bedrock Dedicated Server's behavior on Bedrock and saving 5–11 % chunk bandwidth on Java).
+- **Far biome borders (`src/world/tinted.rs`):** Java looks at biomes around its own player and wherever grass, leaves, or water take a colour from them. In far terrain, only the layers with such a block in sight (and four above and below) keep their frayed borders. A far chunk is replaced by the real one, with all its borders, when the player comes near. Joining with a view of 32 chunks takes about 12 % fewer bytes, flying over new land about 9 %.
 - **Shared pre-compressed chunk & mob packets (`src/net/pack.rs`):** Chunk bodies are compressed once with a custom LZ compressor and reused across clients by splicing only the X/Z coordinates. Mob movement updates for a tick are encoded into shared buffers once per tick, and zlib state lives in a shared server pool rather than per connection.
 - **Pipelined joins (`quick_join = true`, `src/java/conn/ahead.rs`, `src/bedrock/conn/ahead.rs`):** On Java, non-blocking login and configuration packets are pipelined rather than waiting on 5–7 sequential round trips (cutting high-latency join time to first chunks from ~1.9 s to ~1.1 s at 250 ms RTT). On Bedrock, initial chunks stream immediately after `StartGame` (before the 70 KB recipe list), with RFC 9959 Careful Resume remembering recent link capacity for returning players. Incompatible proxies/clients automatically fall back to step-by-step handshakes.
 - **Optional Bedrock client chunk cache (`client_cache = true`, off by default, `src/bedrock/parts.rs`):** Sends XXH64 hashes of sub-chunks and biomes so returning Bedrock clients only download parts they haven't cached locally (cutting 16-chunk rejoin traffic from ~5.3 MB to ~304 KB). Off by default until verified on real devices.
@@ -68,7 +69,7 @@ Flint is built in Rust with `mimalloc`, fat LTO, and `panic = "abort"`, keeping 
 ### Simulation & Tick Efficiency
 
 - **Deterministic multi-core ticking (`multi_core_ticking = true`):** Mobs think speculatively in parallel, distant regions of a world and all three dimensions tick concurrently, and 8-wide SIMD AABB culling (`src/game/mob/boxes.rs`) accelerates neighbor lookups — all while staying bit-for-bit identical to single-threaded vanilla. See [Multi-core world ticking](multicore-ticking.md).
-- **Deferred batched lighting (`src/world/due.rs`, `src/world/light.rs`):** Block changes queue light updates, which run in a batched pass propagating up to 256 blocks per step.
+- **Deferred batched lighting (`src/world/due.rs`, `src/world/light.rs`):** Block changes queue light updates, which run in a batched pass propagating up to 256 blocks per step. What could not go into a chunk that is not loaded goes on as soon as that chunk comes (`src/world/owed.rs`).
 - **Idle-skipping & smart redstone:** Idle hoppers, furnaces, and brewing stands sleep until woken by a neighbor or inventory change. Redstone dust and repeaters track active listeners directly instead of broadcasting redundant neighbor updates, and explosions cast rays in 8-wide batches.
 - **Pre-parsed data packs & zero-allocation function execution:** Data pack commands are compiled to numeric structures at load time, `/reload` only re-parses modified files, and functions execute in vanilla order without heap-allocating per-command queue frames.
 - **Event-driven idle loop:** When nobody is online (after `pause_when_empty_seconds`), the tick loop sleeps completely instead of burning CPU at 20 Hz.
@@ -160,7 +161,7 @@ compression_threshold = 256   # -1 disables compression (useful on LAN)
 lan_visibility = true         # LAN multicast announcements (UDP 4445)
 oldest_version = "1.20"       # minimum allowed Java version (docs/older-java.md)
 quick_join = true             # pipeline login/config packets
-plain_high_air = true         # simplify biome borders in empty high-altitude sections
+plain_high_air = true         # simplify biome borders high in the air and in far terrain
 
 [bedrock]
 enabled = true
@@ -171,7 +172,7 @@ quick_join = true             # stream initial chunks immediately after StartGam
 lan_visibility = true         # LAN discovery on UDP 7551
 split_screen = true           # allow up to 4 console split-screen players per connection
 display_entity = false        # experimental custom item-display entity (untested on real devices)
-hull_entity = false           # experimental single-entity moving hulls (untested on real devices)
+whole_hulls = true            # draw moving structures in whole pieces (needs the plugins' pack)
 client_cache = false          # experimental Bedrock chunk blob cache (untested on real devices)
 public_address = ""           # comma-separated public IPs for ICE candidates; empty = auto
 tls_cert = ""                 # PEM cert chain for HTTPS NetherNet signaling
@@ -182,6 +183,7 @@ rules = "java"            # java | bedrock (individual rules can also be overrid
 entity_reach_buffer = 3.0 # extra reach tolerance for latency (blocks)
 block_reach_buffer = 1.0
 bedrock_cooldown_indicator = "actionbar" # fallback when pack is declined: actionbar | title | off
+bedrock_offhand = "bedrock"  # "java": Bedrock players hold anything in the off hand
 
 [anticheat]               # physics-based anti-cheat (docs/anti-cheat.md)
 enabled = true
@@ -331,11 +333,11 @@ Flint notices within a minute, without a restart. If BBR is missing and a player
 
 ### Far Terrain <a id="far-terrain"></a>
 
-On by default (`[far_terrain] enabled = false` turns it off). Chunks within `real_distance` (default: `simulation_distance`, at least 10) are fully loaded and ticking, while Overworld chunks out to `view_distance` (up to 96) are streamed as lightweight **surface chunks**: accurate Overworld terrain height (>99 % column match), biomes, water, trees, and surface structures, with plain stone underneath and no caves, ores, ticking, or disk writes. Surface chunks take ~2.5 ms to generate vs. ~10 ms for full chunks and are 50–80 % smaller on the wire.
+On by default (`[far_terrain] enabled = false` turns it off). Chunks within `real_distance` (default: `simulation_distance`, at least 10) are fully loaded and ticking, while Overworld chunks out to `view_distance` (up to 96) are streamed as lightweight **surface chunks**: accurate Overworld terrain height (>99 % column match), biomes, water, trees, and surface structures, with plain stone underneath and no caves, ores, ticking, or region files. Surface chunks take ~2.5 ms to generate vs. ~10 ms for full chunks and are 50–80 % smaller on the wire. The thread that makes one also encodes its packet and compresses it, so what stays in memory is about 1.5 KB per chunk, and the packet is dropped as soon as the only player who sees the chunk has it (`src/world/far.rs`). Surface chunks nobody sees any more stay in the cache file on the disk for an hour (at most 40,000, about 60 MB), so a player who comes back from the Nether or joins again finds them there: for a view of 32 chunks that costs a third of the CPU time of making them again. The file goes when the server stops.
 
 If you set the main `view_distance` to a number, far terrain keeps to it too, so `view_distance = 10` still means nobody is sent more than 10 chunks. The Nether, the End, and flat worlds always use real chunks out to the main `view_distance`. Mobs, items, and other players are shown only on real chunks. A `flint.toml` written before far terrain was on by default has `enabled = false` in it; change that line to turn it on.
 
-Previously visited chunks show player-built structures from afar using only skylight-exposed blocks (`src/world/hollow.rs`). When a Bedrock player walks into `real_distance`, Flint sends block diffs (`src/world/reveal.rs`) instead of replacing the entire chunk, avoiding Bedrock's chunk-reload flash.
+Previously visited chunks show player-built structures from afar using only skylight-exposed blocks (`src/world/hollow.rs`). When a Bedrock player walks into `real_distance`, Flint sends block diffs (`src/world/reveal.rs`) instead of replacing the entire chunk, avoiding Bedrock's chunk-reload flash. The diffs of a section go out in one packet, as soon as the blocks can be seen, be it through the chunk beside; rock that lies deep behind other rock is told of only within 12 blocks of the player's eyes or when something lays it bare, as in whole chunks (`src/world/buried.rs`).
 
 ### Idle Chunk Pre-Generation <a id="land-made-ahead"></a>
 

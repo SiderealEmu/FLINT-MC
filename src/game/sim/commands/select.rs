@@ -573,10 +573,14 @@ impl Sim {
 
     /// Whether anybody but players may have a tag in a level.
     fn tag_there(&self, d: Dim, tag: &str) -> bool {
-        if d == self.dim() && !self.looks_over() {
+        // (Of a level in areas only one is at hand. Who asks in the active one alone means that one.)
+        if self.scattered(d) && (d != self.dim() || self.looks_over()) {
+            return true;
+        }
+        if d == self.dim() {
             return self.mobs.list.may_have_tag(tag) || self.entities.may_have_tag(tag);
         }
-        self.scattered(d) || self.levels[d.index()].as_ref().is_some_and(|l| l.mobs.list.may_have_tag(tag) || l.entities.may_have_tag(tag))
+        self.levels[d.index()].as_ref().is_some_and(|l| l.mobs.list.may_have_tag(tag) || l.entities.may_have_tag(tag))
     }
 
     /// `select` in the active level only (players come from every dimension unless the
@@ -1600,6 +1604,15 @@ pub(in crate::game::sim) fn anywhere(selector: &str) -> bool {
     !r.can_read() && of_all && !sel.filters.iter().any(|f| matches!(f, Filter::Predicate(..)))
 }
 
+/// Whether a predicate only asks what the land is like at the place it is asked for: that takes one
+/// area.
+fn about_the_land(test: &str) -> bool {
+    let Ok(Tag::Compound(t)) = crate::command::snbt::parse_str(test) else { return false };
+    let is = t.str("type").or(t.str("condition")).is_some_and(|k| k.strip_prefix("minecraft:").unwrap_or(k) == "location_check");
+    let place = t.compound("predicate").is_some_and(|p| p.0.iter().all(|(k, _)| matches!(k.as_str(), "structures" | "biomes" | "dimension" | "position")));
+    is && place && t.0.iter().all(|(k, _)| matches!(k.as_str(), "type" | "condition" | "predicate"))
+}
+
 /// What a command of the server's has to do with, if that is known before it runs.
 #[derive(Debug, PartialEq)]
 pub(in crate::game::sim) enum Asks<'a> {
@@ -1607,7 +1620,7 @@ pub(in crate::game::sim) enum Asks<'a> {
     Between([f64; 2], [f64; 2]),
     /// The same, but it only asks whether anybody is there.
     Near([f64; 2], [f64; 2]),
-    /// It looks at everybody (`anywhere`), or at nobody at all.
+    /// It looks at everybody (`anywhere`), at the land under each player, or at nobody at all.
     OfAll,
     /// One player gets an advancement.
     Grant(&'a str, &'a str),
@@ -1632,6 +1645,9 @@ pub(in crate::game::sim) fn asks(line: &str) -> Asks<'_> {
             None if anywhere(selector) => Asks::OfAll,
             None => Asks::Whatever,
         };
+    }
+    if let Some((who, test)) = in_it.and_then(|r| r.strip_prefix("at ")).and_then(|r| r.split_once(" if predicate ").or(r.split_once(" unless predicate "))) {
+        return if who.starts_with("@a") && anywhere(who) && about_the_land(test) { Asks::OfAll } else { Asks::Whatever };
     }
     in_it.map_or(Some(line), |r| r.strip_prefix("run ")).and_then(summons).map_or(Asks::Whatever, |at| Asks::Between(at, at))
 }

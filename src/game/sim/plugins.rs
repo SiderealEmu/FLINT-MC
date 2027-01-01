@@ -1343,7 +1343,7 @@ impl Sim {
         sc.full_pictures.remove(&id);
         sc.held.remove(&id);
         sc.fogs.remove(&id);
-        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
+        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.items.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
             sc.drawn.remove(&id);
@@ -1351,6 +1351,7 @@ impl Sim {
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
             sc.pictures.remove(&id);
+            sc.items.remove(&id);
             sc.marks.remove(&id);
         }
         if !self.plugins.wants(Ev::Quit) || self.plugins.busy() {
@@ -1466,6 +1467,7 @@ impl Sim {
             })
             .unwrap_or(true);
         if !ok {
+            self.click.refused = true;
             if let Some(b) = block {
                 self.restore_blocks(id, &Self::around(b));
             }
@@ -1672,6 +1674,7 @@ impl Sim {
         let (Some(p), Some(e)) = (self.api_player(id), self.api_entity(target)) else { return true };
         let ok = self.with_plugins(|rt, h| rt.on_interact_entity(h, &p, &e, api_hand(hand))).unwrap_or(true);
         if !ok {
+            self.click.refused = true;
             // Their client may have used up the item it clicked with.
             if let Some(p) = self.players.get_mut(&id) {
                 let slot = if hand == 0 { p.inv.selected } else { inventory::OFFHAND };
@@ -3054,6 +3057,14 @@ impl pl::Host for Sim {
         self.plug_set_saved(id, saved)
     }
 
+    fn is_saved(&self, id: i32) -> bool {
+        match (self.mobs.list.get(&id), self.entities.get(&id)) {
+            (Some(m), _) => !m.unsaved,
+            (None, Some(e)) => !e.unsaved(),
+            _ => true,
+        }
+    }
+
     fn seen_by(&mut self, id: i32) -> Option<Vec<String>> {
         self.plug_seen_by(id)
     }
@@ -3615,13 +3626,26 @@ impl pl::Host for Sim {
         if !self.plug_peek(at.dimension) {
             return Ok(Vec::new());
         }
-        let ids = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by).map_err(|e| e.msg().to_plain())?;
+        let ids = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by).map_err(|e| e.msg().to_plain());
         if self.looks_over() {
-            let found = ids.into_iter().filter_map(|id| if self.goes_to(id) { self.api_entity(id) } else { None }).collect();
+            // (Also where it is no right selector.)
+            let found = ids.map(|ids| ids.into_iter().filter_map(|id| if self.goes_to(id) { self.api_entity(id) } else { None }).collect());
             self.stay_in(None);
-            return Ok(found);
+            return found;
         }
+        let ids = ids?;
         Ok(ids.into_iter().filter_map(|id| self.in_ent_level(id, |s| s.api_entity(id))).collect())
+    }
+
+    fn count_entities(&mut self, selector: &str, at: pl::Location, by: Option<i32>) -> Result<u32, String> {
+        if !self.plug_peek(at.dimension) {
+            return Ok(0);
+        }
+        let found = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by);
+        if self.looks_over() {
+            self.stay_in(None);
+        }
+        Ok(found.map_err(|e| e.msg().to_plain())?.len() as u32)
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
@@ -3645,7 +3669,10 @@ impl pl::Host for Sim {
             let out = self.plug_quiet_command(&format!("execute in {} run summon minecraft:{short} {} {} {}{data}", dim.key(), at.x, at.y, at.z));
             self.enter(dim);
             return match self.entities.keys().copied().max() {
-                Some(id) if id > before => Ok(id),
+                Some(id) if id > before => {
+                    self.has_besides(id, &besides);
+                    Ok(id)
+                }
                 _ => Err(out.map_or_else(|e| e, |o| o.join(" "))),
             };
         }
@@ -3717,6 +3744,7 @@ impl pl::Host for Sim {
         let besides = in_the_games_words(kind, &mut patch)?;
         // Displays are moved often, many at a time: that needs none of the rest of them.
         if let Some(e) = self.mobs.list.get_mut(&id) && shown::glide(e, &patch) {
+            self.has_besides(id, &besides);
             return Ok(());
         }
         let mut root = self.ent_nbt(id).ok_or(pl::fails::NO_ENTITY)?;
@@ -4012,6 +4040,24 @@ impl pl::Host for Sim {
             return Err(pl::fails::NO_ENTITY.into());
         }
         self.set_attr_base(id, name, base)
+    }
+
+    fn add_bonus(&mut self, id: i32, attribute: &str, bonus: &pl::AttributeBonus) -> Result<(), String> {
+        if !self.plug_find(id) {
+            return Err(pl::fails::NO_ENTITY.into());
+        }
+        self.plug_add_bonus(id, attribute, bonus)
+    }
+
+    fn remove_bonus(&mut self, id: i32, attribute: &str, bonus: &str) -> Result<bool, String> {
+        if !self.plug_find(id) {
+            return Err(pl::fails::NO_ENTITY.into());
+        }
+        self.plug_remove_bonus(id, attribute, bonus)
+    }
+
+    fn bonuses(&mut self, id: i32, attribute: &str) -> Vec<pl::AttributeBonus> {
+        if self.plug_find(id) { self.plug_bonuses(id, attribute) } else { Vec::new() }
     }
 
     fn velocity(&mut self, id: i32) -> Option<pl::Vec3> {
@@ -4824,16 +4870,24 @@ impl pl::Host for Sim {
             return Err("this player cannot see pictures (those who took the server's resource pack can)".into());
         }
         let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
-        let shown = self.plugins.screens.pictures.entry(id).or_default();
+        let sc = &mut self.plugins.screens;
+        let shown = sc.pictures.entry(id).or_default();
+        let key = (plugin.to_string(), name.to_string());
+        // (What was an item under this name is a picture like any other from now on.)
+        if sc.items.get_mut(&id).is_some_and(|i| i.remove(&key).is_some()) {
+            shown.remove(&key);
+        }
+        let items = sc.items.get(&id);
         // (Those over the bars are counted by themselves: a map does not take their place.)
         let full = match picture.corner {
-            on @ (pl::ScreenCorner::Hearts | pl::ScreenCorner::HungerBar) => shown.values().filter(|p| p.corner == on).count() >= 2,
-            _ => shown.values().filter(|p| !pictures::on_a_bar(p)).count() >= 4,
+            on @ (pl::ScreenCorner::Hearts | pl::ScreenCorner::HungerBar | pl::ScreenCorner::BesideHotbar) => {
+                shown.iter().filter(|(k, p)| p.corner == on && !items.is_some_and(|i| i.contains_key(*k))).count() >= 2
+            }
+            _ => shown.iter().filter(|(k, p)| !pictures::on_a_bar(p) && !items.is_some_and(|i| i.contains_key(*k))).count() >= 4,
         };
-        let key = (plugin.to_string(), name.to_string());
         match shown.get(&key) {
             Some(old) if pl::pictures::same(old, picture) => return Ok(()),
-            None if full => return Err("a player has at most 4 pictures on the screen, and 2 on each bar".into()),
+            None if full => return Err("a player has at most 4 pictures on the screen, 2 on each bar and 2 beside the hotbar".into()),
             _ => {}
         }
         shown.insert(key, picture.clone());
@@ -4841,7 +4895,12 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn show_item(&mut self, plugin: &str, id: i32, name: &str, item: pl::item_pictures::OnScreen) -> Result<(), String> {
+        self.plug_show_item(plugin, id, name, item)
+    }
+
     fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {
+        self.item_gone(plugin, id, name);
         let Some(shown) = self.plugins.screens.pictures.get_mut(&id) else { return };
         if shown.remove(&(plugin.to_string(), name.to_string())).is_none() {
             return;
@@ -5000,6 +5059,10 @@ impl pl::Host for Sim {
 
     fn time_of_day(&self, dimension: Option<pl::Dimension>) -> u32 {
         self.plug_time_of_day(dimension)
+    }
+
+    fn day(&self, dimension: Option<pl::Dimension>) -> u64 {
+        self.plug_day(dimension)
     }
 
     fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<pl::Dimension>) -> Result<(), String> {

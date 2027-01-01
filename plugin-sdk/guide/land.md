@@ -89,7 +89,7 @@ server::set_weather(Some(Weather::Clear), None, Some(world))?;         // and ne
   health, what is left of them when they die. Whoever goes somewhere else has the rules of that place at once.
 - **Nothing in place of the value** gives it back to the server: `server::set_time_of_day(None, Some(world))`. What the server's
   owner changes with `/gamerule`, `/difficulty` or `/time` is the server's, and leaves alone what a dimension has for itself.
-- **Asking** takes a dimension too: `server::game_rule("pvp", Some(world))`, `time_of_day`, `get_weather`, `get_difficulty`.
+- **Asking** takes a dimension too: `server::game_rule("pvp", Some(world))`, `time_of_day`, `day`, `get_weather`, `get_difficulty`.
 - **The weather** stays for as many ticks as you say, or without a number for good. In one valley only it is
   [another matter](#weather-in-one-place).
 - It is saved with the world and there again after a restart, goes with the world when it is removed, and a copy has it from the

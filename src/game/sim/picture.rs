@@ -60,7 +60,7 @@ impl Sim {
         let parts = self.small_parts(true);
         self.finish_picture(&mut s, parts);
         // (They move when all the turns are over.)
-        s.ships = self.ships();
+        s.set_ships(self.ships());
         s
     }
 
@@ -213,6 +213,7 @@ impl Sim {
 
     /// Everything may be about to look different (data packs are read anew).
     pub(super) fn forget_scene(&mut self) {
+        self.wake_all_beside();
         self.mobs.kept = None;
         self.mobs.list.touched.all();
         self.scene_rests();
@@ -297,8 +298,8 @@ impl Sim {
             }
         }
         // (One that was made, moved or taken away since is there for the next turn, whoever's it is.)
-        if new_tick || mobs.iter().any(|id| self.mobs.moving.contains_key(id) || s.ships.iter().any(|h| h.id == *id)) {
-            s.ships = self.ships();
+        if new_tick || mobs.iter().any(|id| self.mobs.moving.contains_key(id) || s.has_ship(*id)) {
+            s.set_ships(self.ships());
         }
         other.into_iter().for_each(|e| s.put(e));
         gone.into_iter().for_each(|id| s.take_out(id));

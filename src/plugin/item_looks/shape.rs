@@ -244,6 +244,10 @@ pub struct Part {
     /// How far it is turned round each axis (first round x, then y, then z), and round which point.
     pub turned: Option<([f32; 3], [f32; 3])>,
     pub faces: Vec<(Face, FaceTex)>,
+    /// For each of its faces the side where a neighbour hides it (`cullface`), if it has one. Empty: none has.
+    pub hidden: Vec<Option<Face>>,
+    /// It is an edge of its block (`flint:edges`): beside the same block on this side it is not there.
+    pub beside: Option<Face>,
 }
 
 #[derive(Clone, Debug)]
@@ -273,6 +277,8 @@ pub struct Shape {
 struct Whole {
     textures: BTreeMap<String, String>,
     elements: Option<Json>,
+    /// What only our companion mod and Bedrock draw (`flint:edges`): a plain Java game reads over it.
+    edges: Option<Json>,
     display: Map<String, Json>,
     light: Option<String>,
     /// Whether its corners are darker where blocks meet, if it says.
@@ -309,6 +315,9 @@ impl Whole {
     }
 }
 
+/// What a model calls its edges.
+const EDGES: &str = "flint:edges";
+
 /// A block's model: its boxes, and what is on them by name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Boxes {
@@ -325,17 +334,21 @@ impl Boxes {
     /// The model `id` of a block.
     pub fn read(id: &str, files: &Files) -> Result<Boxes, String> {
         let w = whole(id, files)?;
-        let elements = w.elements.as_ref().and_then(Json::as_array).map_or(&[][..], Vec::as_slice);
-        if elements.len() > MOST_BOXES {
+        let list = |all: &'_ Option<Json>| all.as_ref().and_then(Json::as_array).cloned().unwrap_or_default();
+        let (elements, edges) = (list(&w.elements), list(&w.edges));
+        if elements.len() + edges.len() > MOST_BOXES {
             return Err(format!("its model \"{id}\" has more than {MOST_BOXES} boxes"));
         }
         let mut out = Boxes { bits: w.picture("#particle"), corners: w.corners.unwrap_or(true), ..Boxes::default() };
-        for e in elements {
+        let beside = |e: &Json| e["beside"].as_str().and_then(Face::named);
+        let edges = edges.iter().filter_map(|e| Some((e, Some(beside(e)?))));
+        for (e, beside) in elements.iter().map(|e| (e, None)).chain(edges) {
             let (Some(from), Some(to)) = (three(&e["from"]), three(&e["to"])) else { continue };
             let mut faces = Vec::new();
             // (In one order, so that two that say the same are the same.)
             let mut said: Vec<_> = w.faces(e, from, to).collect();
             said.sort_by_key(|f| f.0 as u8);
+            let hidden = said.iter().map(|f| Face::named(e["faces"][f.0.java()]["cullface"].as_str()?)).collect();
             for (face, of, tint, uv, rotation) in said {
                 let one = (of, tint.filter(|t| *t >= 0));
                 let key = out.pictures.iter().position(|p| *p == one).unwrap_or_else(|| {
@@ -344,14 +357,15 @@ impl Boxes {
                 });
                 faces.push((face, FaceTex { key, uv, rotation }));
             }
-            out.parts.push(Part { from, to, turned: None, faces }.turned(&e["rotation"]));
+            out.parts.push(Part { from, to, turned: None, faces, hidden, beside }.turned(&e["rotation"]));
         }
         Ok(out)
     }
 
-    /// Whether both are drawn alike. (Of the game's own not all is known of the bits.)
+    /// Whether both are drawn alike. (Of the game's own not all is known of the bits, nor of what hides a face.)
     pub fn is_like(&self, o: &Boxes) -> bool {
-        self.parts == o.parts && self.pictures == o.pictures && self.corners == o.corners && (self.bits == o.bits || self.bits.is_none() || o.bits.is_none())
+        let seen = |p: &Part, o: &Part| p.from == o.from && p.to == o.to && p.turned == o.turned && p.faces == o.faces && p.beside == o.beside;
+        self.parts.len() == o.parts.len() && self.parts.iter().zip(&o.parts).all(|(p, o)| seen(p, o)) && self.pictures == o.pictures && self.corners == o.corners && (self.bits == o.bits || self.bits.is_none() || o.bits.is_none())
     }
 }
 
@@ -463,6 +477,7 @@ fn whole(id: &str, files: &Files) -> Result<Whole, String> {
         }
         if out.elements.is_none() && model["elements"].is_array() {
             out.elements = Some(model["elements"].clone());
+            out.edges = model[EDGES].is_array().then(|| model[EDGES].clone());
         }
         for (place, how) in model["display"].as_object().into_iter().flatten() {
             out.display.entry(place.clone()).or_insert_with(|| how.clone());
@@ -555,7 +570,7 @@ impl Shape {
                 };
                 faces.push((face, FaceTex { key, uv, rotation }));
             }
-            parts.push(Part { from, to, turned: None, faces }.turned(&e["rotation"]));
+            parts.push(Part { from, to, turned: None, faces, hidden: Vec::new(), beside: None }.turned(&e["rotation"]));
         }
         Ok(Shape { body: Body::Boxes(parts), pictures, display, handheld: w.handheld, front, like: None })
     }
@@ -573,7 +588,7 @@ impl Shape {
             // (The one below has its upper edge at the back.)
             let ends = [(Face::Up, [2.0, 0.0, 4.0, 2.0]), (Face::Down, [4.0, 2.0, 6.0, 0.0])];
             let faces = uv.into_iter().chain(ends).map(|(face, [a, b, c, d])| (face, FaceTex { key: 0, uv: [a + u, b, c + u, d], rotation: 0 }));
-            Part { from: [4.0 - off, -off, 4.0 - off], to: [12.0 + off, 8.0 + off, 12.0 + off], turned: None, faces: faces.collect() }
+            Part { from: [4.0 - off, -off, 4.0 - off], to: [12.0 + off, 8.0 + off, 12.0 + off], turned: None, faces: faces.collect(), hidden: Vec::new(), beside: None }
         };
         // (Of the skin only this much is needed.)
         let mut picture = Image::new(64, 64);
@@ -875,7 +890,7 @@ fn thick(image: &Image) -> Vec<Part> {
         let (right, bottom) = (left + wide as f32 * px, top + high as f32 * py);
         let uv = |face: &Face| if *face == Face::North { [right, top, left, bottom] } else { [left, top, right, bottom] };
         let faces = faces.iter().map(|f| (*f, FaceTex { key: 0, uv: uv(f), rotation: 0 })).collect();
-        Part { from: [left, 16.0 - bottom, 7.5], to: [right, 16.0 - top, 8.5], turned: None, faces }
+        Part { from: [left, 16.0 - bottom, 7.5], to: [right, 16.0 - top, 8.5], turned: None, faces, hidden: Vec::new(), beside: None }
     };
     let mut parts = vec![part(0, 0, w, h, &[Face::North, Face::South])];
     // Each edge of what is drawn, as long as it goes on.

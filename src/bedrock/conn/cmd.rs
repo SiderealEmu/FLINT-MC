@@ -37,6 +37,14 @@ fn gaussian() -> f32 {
     (-2.0 * u.ln()).sqrt() * (std::f32::consts::TAU * v).cos()
 }
 
+/// A colour for a particle's formulas, as Mojang's server writes what a script sets with
+/// `MolangVariableMap.setColorRGBA` (BDS 1.26.71).
+fn molang_colour(variable: &str, [r, g, b]: [f32; 3]) -> String {
+    let parts = [(".r", r), (".g", g), (".b", b), (".a", 1.0)].map(|(name, v)| serde_json::json!({ "name": name, "value": { "type": "float", "value": v } }));
+    let all = serde_json::json!([{ "name": format!("variable.{variable}"), "value": { "type": "member_array", "value": parts } }]);
+    format!("{all}\n")
+}
+
 /// Bedrock's "rebecca purple", the wither's; Java has no bar of that colour, so the view keeps
 /// it as a number of its own.
 const WITHER_PURPLE: u8 = 0x80;
@@ -188,10 +196,7 @@ impl Conn {
 
     /// Java's attack indicator, drawn by the look's pack out of a tip text.
     pub(super) fn attack_meter(&mut self, meter: crate::game::combat::Meter) {
-        let hotbar = match self.sword_place {
-            SwordPlace::Auto => self.no_crosshair,
-            place => place == SwordPlace::Hotbar,
-        };
+        let hotbar = self.sword_place.is_beside_hotbar(self.no_crosshair, self.hotbar_side_taken);
         self.typed_text(TEXT_TIP, &crate::looks::bedrock::sword_text(meter, hotbar));
     }
 
@@ -389,6 +394,20 @@ impl Conn {
     /// When the next one is due.
     pub(super) fn pictures_deadline(&self) -> Option<Instant> {
         self.titles.deadline().filter(|_| self.stage == Stage::Playing)
+    }
+
+    /// A real title or subtitle comes next, of `/title` or `/titleraw` (without a text here): its
+    /// times go ahead of it, and what plugins show makes room. False when it stands beside that
+    /// instead, and is not to be sent.
+    pub(super) fn before_title(&mut self, kind: &TitleKind, text: Option<&str>) -> bool {
+        let before = self.titles.before(kind, text, Instant::now());
+        if let Some(times) = before.times {
+            self.title(5, "", times);
+        }
+        if let Some(subtitle) = before.subtitle {
+            self.title(3, &subtitle, [-1; 3]);
+        }
+        !before.kept
     }
 
     /// `times`: fade in, stay and fade out in ticks (-1: left as they are).
@@ -670,6 +689,11 @@ impl Conn {
 
     /// A particle effect named by its id.
     pub(super) fn spark(&mut self, name: &str, at: [f32; 3]) {
+        self.spark_told(name, at, None);
+    }
+
+    /// The same with variables for its formulas (`molang_colour`).
+    fn spark_told(&mut self, name: &str, at: [f32; 3], variables: Option<&str>) {
         let dim = self.dim.bedrock_id();
         self.send(SPAWN_PARTICLE_EFFECT, |b| {
             b.u8(dim as u8);
@@ -678,7 +702,10 @@ impl Conn {
                 b.f32_le(v);
             }
             b.str(name);
-            b.bool(false);
+            b.bool(variables.is_some());
+            if let Some(said) = variables {
+                b.str(said);
+            }
         });
     }
 
@@ -695,15 +722,10 @@ impl Conn {
                     TitleKind::Subtitle => 3,
                     TitleKind::ActionBar => 4,
                 };
-                if *kind != TitleKind::ActionBar
-                    && let Some(times) = self.titles.title(Instant::now())
-                {
-                    self.title(5, "", times);
+                let text = text.to_bedrock();
+                if self.before_title(kind, Some(&text)) {
+                    self.title(action, &text, [-1; 3]);
                 }
-                if *kind != TitleKind::ActionBar && self.titles.clear_under() && *kind == TitleKind::Title {
-                    self.title(3, "", [-1; 3]);
-                }
-                self.title(action, &text.to_bedrock(), [-1; 3]);
             }
             CmdEvent::TitleTimes { fade_in, stay, fade_out } => {
                 let times = self.titles.times([*fade_in, *stay, *fade_out]);
@@ -714,7 +736,11 @@ impl Conn {
                 self.title(if *reset { 1 } else { 0 }, "", [-1; 3]);
             }
             CmdEvent::ForBedrock(what) => self.own_command(what),
-            CmdEvent::Pictures(list) => self.titles.show(list, Instant::now()),
+            CmdEvent::Pictures(list) => {
+                // (For good: the indicator does not jump about with every sign that comes and goes.)
+                self.hotbar_side_taken |= list.iter().any(|p| matches!(p.corner, crate::plugin::ScreenCorner::BesideHotbar));
+                self.titles.show(list, Instant::now());
+            }
             CmdEvent::FullPicture(p) => self.titles.show_full(p.as_deref(), Instant::now()),
             CmdEvent::Scene(told) => self.scene(told),
             CmdEvent::Fade(f) => self.fade(f),
@@ -794,7 +820,7 @@ impl Conn {
                 self.teleport(*pos);
                 self.update_chunks();
             }
-            CmdEvent::Particle { particle, force, pos, delta, count, .. } => {
+            CmdEvent::Particle { particle, force, pos, delta, speed, count } => {
                 let own = if self.java_look { crate::looks::bedrock::particle(particle.ty) } else { None };
                 let name = own.unwrap_or(particle.bedrock);
                 if name.is_empty() {
@@ -834,7 +860,11 @@ impl Conn {
                         }
                     }
                     let Some((event, data, below)) = crumb else {
-                        self.spark(name, p);
+                        let along_x = speed * if *count == 0 { delta[0] } else { gaussian() };
+                        match particle.coloured(along_x) {
+                            Some(c) => self.spark_told(c.bedrock, p, Some(&molang_colour(c.variable, c.rgb))),
+                            None => self.spark(name, p),
+                        }
                         continue;
                     };
                     self.send(LEVEL_EVENT, |b| {
@@ -1008,6 +1038,12 @@ mod tests {
     fn messages_are_neither_empty_nor_too_long() {
         assert_eq!((taken(""), taken("hi")), (" ", "hi"));
         assert_eq!(taken(&"日".repeat(30_000)).len(), 65_535);
+    }
+
+    #[test]
+    fn a_particles_colour_is_said_as_mojangs_server_does() {
+        let said = r#"[{"name":"variable.color","value":{"type":"member_array","value":[{"name":".r","value":{"type":"float","value":1.0}},{"name":".g","value":{"type":"float","value":0.5}},{"name":".b","value":{"type":"float","value":0.25}},{"name":".a","value":{"type":"float","value":1.0}}]}}]"#;
+        assert_eq!(molang_colour("color", [1.0, 0.5, 0.25]), format!("{said}\n"));
     }
 
     #[test]

@@ -338,7 +338,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   What Java's game tells of an item by itself, Flint writes on it for Bedrock's: enchantments of plugins and data packs, a potion's
   own effects (`{"minecraft:potion_contents":{custom_effects:[{id:"minecraft:haste",duration:600}]}}`) and changed attributes.
 - **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `select` (whom a selector finds,
-  as in a command: `player.select("@e[type=zombie,distance=..8]")`), `get_entity`,
+  as in a command: `player.select("@e[type=zombie,distance=..8]")`), `count_entities` (only how many), `get_entity`,
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`, or in [plain words](mobs.md#an-entitys-data-in-plain-words)), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
@@ -357,7 +357,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   your own into the world and turn them (see [models](machines.md#models-that-turn-and-spin)).
 - **Telling mobs what to do:** `walk_to`, `is_walking`, `stop_walking`, `look_at`,
   `swing_arm`, `attack_target` and `set_attack_target`; `attribute` and `set_attribute` for
-  the strengths of mobs and players: see [mobs of your own](mobs.md#mobs-of-your-own).
+  the strengths of mobs and players: see [mobs of your own](mobs.md#mobs-of-your-own), and `add_bonus` for what is only
+  [for a while](mobs.md#stronger-for-a-while).
   `enchantment` of a player or an entity is the level of one on what they hold and wear.
 - **Mobs and persons with a job:** `Entity::set_task` has them follow somebody, stay near a place, walk
   their rounds or keep away from others; `Entity::set_fighter` says whom they fight, and how: see
@@ -414,8 +415,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   others: `read_building`, `write_building` (see [Buildings from other programs](land.md#buildings-from-other-programs)); `read_chunk`,
   `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")`, `tag_members` and `tags` (which there are), for
-  blocks, items, entity types, fluids, biomes and damage types, with what the server's data
-  packs changed.
+  blocks, items, entity types, fluids, biomes, damage types and structures (whether a place of `structures_at` is any
+  village: `has_tag(TagKind::Structure, &here.id, "minecraft:village")`), with what the server's data packs changed.
 - **What there is:** `registry("block")` gives the names of all blocks, the game's first, then those of plugins and data packs:
   for a list to choose from, or to see whether a name is one. The same goes for `item`, `entity_type`, `enchantment`,
   `mob_effect`, `biome`, `sound_event`, `particle_type`, `recipe` and the game's other registries; the error for a
@@ -800,7 +801,8 @@ plugin does stays in order, as if there were one core.
 **Most calls have to do with one area or none and stop nobody:** nearly all that is about one player, one entity, one
 block or what is up to so far from a place, such as `get_player`, `give_item`, `set_block`, `entities_near`,
 `raycast`, `drop_item`, `play_sound`, `spawn_particle`. `entities` and `select` ask one area after the other: that
-takes longer the more entities there are in the world, but it does not put the areas together.
+takes longer the more entities there are in the world, but it does not put the areas together. Where you only want to know
+how many there are, `count_entities` is lighter: it hands over a number instead of all of them.
 
 **Some calls need the whole world in one piece.** All areas are put together for them and cut again in the next
 tick, which takes a busy server tens of milliseconds, whatever the call itself does. Now and then that is no
@@ -810,7 +812,7 @@ when it happens too often. So for what a plugin does all the time:
 
 | Needs the whole world | Do this instead |
 | --- | --- |
-| `run_command`, `run_quietly`, `run_command_as` | the call for it: `set_block`, `give_item`, `add_effect`, `teleport`, `play_sound`... These commands stop nobody: `execute if entity @e[...]` that only counts, `summon` of an item, an experience orb, TNT or a falling block, `advancement grant <name> only <id>` when it gives nothing |
+| `run_command`, `run_quietly`, `run_command_as` | the call for it: `set_block`, `give_item`, `add_effect`, `add_bonus`, `count_entities`, `grant_advancement`, `get_difficulty`, `teleport`, `play_sound`... These commands stop nobody: `execute if entity @e[...]` that only counts, `execute at @a if predicate {...}` with a `location_check` of nothing but `structures`, `biomes`, `dimension` or `position`, `summon` of an item, an experience orb, TNT or a falling block, `advancement grant <name> only <id>` when it gives nothing |
 | `place_template`, `place_building` and the other calls that build, `set_biome`, `explode` with somebody behind it | `set_block`, `set_blocks` and `fill_blocks` (no more than a few hundred blocks wide) stop nobody; what is large, once and not again and again. `explode` with nobody behind it stops nobody |
 | `spawn_structure`, `lift_structure`, `land_structure`, and `move_structure` with 0 ticks | `move_structure` with 1 tick or more for one that moves |
 | `spawn_entity` of an item, an experience orb, TNT or a falling block outside the overworld, or with `UUID` or `Passengers` in its data | `drop_item` for items; all other entities stop nobody |

@@ -13,7 +13,7 @@
 //! - Bedrock: falling blocks that do not fall, until it moves. From then on something unseen
 //!   holds each of them up (`bedrock::held`), which is told where it is and how it is turned
 //!   (`MobUpdate::Piece`) and glides there. What nothing can hold as it looks (a door), and
-//!   the blocks of a very large structure (`HELD_MOST`), stay falling blocks: the client never
+//!   the blocks of a very large structure (`HELD_MOST`, but see `bedrock::hull`), stay falling blocks: the client never
 //!   moves one, so they are sent anew in short steps (`bedrock::conn::steps`), and never turns
 //!   one, so they stand the nearest way that blocks can (`turn::Quarter`).
 //!
@@ -27,8 +27,9 @@ use super::super::kinds::Kind;
 use super::super::track::{MobSpawn, MobUpdate};
 use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
-use super::plates::{self, Plate};
+use super::plates::{self, Along, Plate};
 use super::solid::Shape;
+use crate::bedrock::hull;
 use crate::data::blocks::{flag, registry};
 use crate::data::java_blocks::is_held_apart;
 use crate::data::{behavior, outlines};
@@ -51,8 +52,8 @@ const LEAD: u32 = 5;
 const LEAD_TURN: f64 = 15.0;
 /// Bedrock connections are told where the blocks are every this many ticks.
 const BEDROCK_EVERY: u32 = 2;
-/// Bedrock clients glide the blocks of structures of up to so many that can be seen: each is
-/// a creature to them.
+/// Bedrock clients glide the blocks of structures of up to so many that can be seen, or of so many
+/// whole pieces for who sees these (`bedrock::hull`): each is a creature to them.
 const HELD_MOST: usize = 600;
 /// How far players see the blocks (Java's view range: 1 is 64 blocks). The entity is
 /// tracked for 160.
@@ -110,6 +111,8 @@ pub enum Joined {
     Under,
     /// The first block (the lowest each way) of a plate that goes so far along the axes.
     First([u8; 3]),
+    /// The first of a row of fences, and what that is joined to beyond its ends (`hull::links`).
+    Fences { size: [u8; 3], ends: u8 },
 }
 
 /// How Bedrock shows an entity of a structure (`Synced::piece`).
@@ -120,13 +123,16 @@ pub enum Piece {
     Middle,
     /// One of its blocks: as this state, the middle of its bottom this far from where the
     /// structure's own entity is said to be. `tall`: how high it is to stand on (0: it is
-    /// not solid). `many`: the structure is too large for its blocks to be held (`HELD_MOST`).
+    /// not solid). `many`: the structure is too large for its blocks to be held (`HELD_MOST`);
+    /// `gathered`: but not for clients that see whole pieces.
     Block {
         state: u16,
         at: [f32; 3],
         tall: f32,
         #[serde(default)]
         many: bool,
+        #[serde(default)]
+        gathered: bool,
         #[serde(default)]
         joined: Joined,
     },
@@ -163,6 +169,8 @@ pub struct Moving {
     joins: bool,
     plates: Vec<Plate>,
     joined: Vec<Joined>,
+    /// Whether these and the blocks by themselves are few enough to glide (`HELD_MOST`).
+    gathered: bool,
     /// Parts came, went or changed since `drawn` was worked out.
     changed: bool,
     /// Where Java clients are told it is going to be, and in how many ticks they are told
@@ -232,6 +240,7 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         joins: false,
         plates: Vec::new(),
         joined: vec![Joined::Not; drawn.len()],
+        gathered: false,
         changed: false,
         all_click: false,
         solid: None,
@@ -250,7 +259,7 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         restated: Vec::new(),
         flown: false,
     }));
-    if crate::bedrock::hull::offered() {
+    if hull::offered() {
         join(m);
     }
 }
@@ -314,12 +323,12 @@ pub fn settle(m: &mut Mob) -> Option<Settled> {
     s.changed = false;
     (s.drawn, s.room) = (visible(&s.parts), room(&s.parts));
     s.solid = s.solid.is_some().then(|| s.shape());
-    let joined = std::mem::take(&mut s.joined);
+    let (was_gathered, joined) = (s.gathered, std::mem::take(&mut s.joined));
     s.lay_plates();
     let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
     let was = std::mem::replace(&mut s.shown, now);
     // Bedrock clients are shown the blocks of a very large structure in another way.
-    let other_way = (was.len() > HELD_MOST) != (s.shown.len() > HELD_MOST);
+    let other_way = (was.len() > HELD_MOST, was_gathered) != (s.shown.len() > HELD_MOST, s.gathered);
     let mut left: BTreeMap<[i32; 3], usize> = was.iter().enumerate().map(|(n, p)| (p.0, n)).collect();
     let (light, relit, restated) = (std::mem::take(&mut s.light), std::mem::take(&mut s.relit), std::mem::take(&mut s.restated));
     let mut new = Vec::new();
@@ -422,15 +431,41 @@ impl Moving {
     /// Work out which of the drawn blocks go together. The plates that are still whole stay: what
     /// is hit of a ship is not to change all of her.
     fn lay_plates(&mut self) {
-        let joins = self.joins && self.drawn.len() <= HELD_MOST;
-        let blocks = self.drawn.iter().map(|&i| &self.parts[i as usize]).filter(|p| joins && crate::bedrock::hull::cube(p.state).is_some());
-        let mut left: HashMap<[i32; 3], u16> = blocks.map(|p| (p.at, p.state)).collect();
-        self.plates.retain(|p| p.cells().all(|c| left.get(&c) == Some(&p.state)));
+        let blocks = self.drawn.iter().map(|&i| &self.parts[i as usize]).filter(|_| self.joins);
+        let mut left: HashMap<[i32; 3], (u16, Along)> = blocks.filter_map(|p| Some((p.at, hull::alike(p.state)?))).collect();
+        // (A row draws a bar between any two of its fences. Those that stand side by side without one stay alone.)
+        let apart = |at: &[i32; 3], &(state, along): &(u16, Along)| {
+            let Along::Line(axis @ (0 | 2)) = along else { return false };
+            let links = |at: [i32; 3]| self.part(at).map_or(0, |p| hull::links(p.state));
+            let (low, high) = (1 << axis, 2 << axis);
+            [(-1, low, high), (1, high, low)].into_iter().any(|(step, mine, its)| {
+                let mut next = *at;
+                next[axis] += step;
+                left.get(&next).is_some_and(|n| n.0 == state) && (links(*at) & mine == 0 || links(next) & its == 0)
+            })
+        };
+        let apart: Vec<[i32; 3]> = left.iter().filter(|(at, l)| hull::links(l.0) != 0 && apart(at, l)).map(|(at, _)| *at).collect();
+        apart.iter().for_each(|at| _ = left.remove(at));
+        self.plates.retain(|p| p.cells().all(|c| left.get(&c).is_some_and(|l| l.0 == p.state)));
         self.plates.iter().flat_map(Plate::cells).for_each(|c| _ = left.remove(&c));
         self.plates.extend(plates::lay(left));
         let mut all: HashMap<[i32; 3], Joined> = self.plates.iter().flat_map(Plate::cells).map(|c| (c, Joined::Under)).collect();
-        all.extend(self.plates.iter().map(|p| (p.from, Joined::First(p.size))));
+        all.extend(self.plates.iter().map(|p| (p.from, self.first(p))));
         self.joined = self.drawn.iter().map(|&i| all.get(&self.parts[i as usize].at).copied().unwrap_or_default()).collect();
+        let pieces = self.plates.len() + self.joined.iter().filter(|j| **j == Joined::Not).count();
+        self.gathered = self.joins && pieces <= HELD_MOST;
+    }
+
+    /// What the first block of a plate is told to be.
+    fn first(&self, p: &Plate) -> Joined {
+        let links = |at: Option<[i32; 3]>| at.and_then(|at| self.part(at)).map_or(0, |p| hull::links(p.state));
+        let (low, high) = (links(p.cells().next()), links(p.cells().last()));
+        if low | high == 0 {
+            return Joined::First(p.size);
+        }
+        // (A single one is taken for a part of a row along x if it is joined to something there.)
+        let ends = if p.size[2] > 1 || p.size[0] == 1 && low & 3 == 0 { low & 4 | high & 8 } else { low & 1 | high & 2 };
+        Joined::Fences { size: p.size, ends }
     }
 
     /// It was made in this tick or so: players may not have it yet.
@@ -579,7 +614,8 @@ impl Moving {
         d.set_float(meta::DISPLAY_VIEW_RANGE, VIEW_RANGE);
         let state = turn::turn_state(p.state, Quarter::nearest(self.lead_turn));
         let tall = self.solid.as_ref().map_or(0.0, |s| s.tall(p.at));
-        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.drawn.len() > HELD_MOST, joined: self.joined[n] });
+        let gathered = self.gathered;
+        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.drawn.len() > HELD_MOST, gathered, joined: self.joined[n] });
         d.snapshot()
     }
 
@@ -781,7 +817,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let small = s.drawn.len() <= 100;
     if s.flown && (s.motion == Motion::Still || s.age % BEDROCK_EVERY == 0 || s.solid.is_some() && small) {
         s.flown = false;
-        let held = s.drawn.len() <= HELD_MOST;
+        let held = s.drawn.len() <= HELD_MOST || s.gathered;
         let turn = s.turn.map(|v| v as f32);
         for n in 0..s.drawn.len() {
             let (id, p) = (ids[n], s.bottom(&s.parts[s.drawn[n] as usize], s.turn));
@@ -948,7 +984,7 @@ mod tests {
         assert!(list[0].uuid != list[1].uuid && list[0].uuid != m.uuid);
         let d = &list[1].data;
         assert_eq!(vec3(d, meta::DISPLAY_TRANSLATION), [1.5, -0.5, -0.5]);
-        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0, many: false, joined: Joined::Not }));
+        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0, many: false, gathered: false, joined: Joined::Not }));
     }
 
     /// Java clients are told once every few ticks where it will be; Bedrock ones every other
@@ -1078,6 +1114,94 @@ mod tests {
         // Clients hear of the two that are something else now.
         let told: Vec<i32> = changes(&mut m).iter().filter(|u| matches!(u, MobUpdate::Data { .. })).map(|u| u.id()).collect();
         assert_eq!(told.len(), 2, "{told:?}");
+    }
+
+    /// A very large structure of few pieces glides for who sees these, and is told of its fences' ends.
+    #[test]
+    fn a_large_hull_is_gathered() {
+        let deck = (0..40).flat_map(|x| (0..20).map(move |z| part([x, 0, z], "oak_planks")));
+        let fence = |z: i32, sides: &[&str]| Part::new([0, 1, z], sides.iter().fold(block("oak_fence"), |s, side| registry().with_prop(s, side, "true")));
+        let rail = [fence(0, &["south"]), fence(1, &["north", "south"]), fence(2, &["north", "south"]), fence(3, &["north", "east"])];
+        let mut m = structure(deck.chain(rail).collect());
+        let piece = |m: &Mob, at: [i32; 3]| {
+            let s = of(m).unwrap();
+            let n = s.drawn.iter().position(|&i| s.parts[i as usize].at == at).unwrap();
+            match s.data(n).piece {
+                Some(Piece::Block { many, gathered, joined, .. }) => (many, gathered, joined),
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!(piece(&m, [0, 0, 0]), (true, false, Joined::Not));
+        join(&mut m);
+        assert_eq!(piece(&m, [0, 0, 0]), (true, true, Joined::First([6, 1, 6])));
+        assert_eq!(piece(&m, [0, 1, 0]).2, Joined::Fences { size: [1, 1, 3], ends: 8 });
+        assert_eq!(piece(&m, [0, 1, 3]).2, Joined::Not);
+        set_motion(&mut m, Motion::Drive { velocity: [0.1, 0.0, 0.0], axis: [0.0, 1.0, 0.0], degrees: 0.0 });
+        let mut all = Vec::new();
+        for _ in 0..3 {
+            tick(&mut m, true);
+            all.extend(changes(&mut m));
+        }
+        assert!(all.iter().any(|u| matches!(u, MobUpdate::Piece { .. })) && !all.iter().any(|u| matches!(u, MobUpdate::Flight { .. })));
+    }
+
+    /// Every fence that goes into a row has all of its bars, each of them drawn once, and no other: beside walls and
+    /// other rows, in corners, in rows too long for one piece, and where one stands beside another without a bar.
+    #[test]
+    fn rows_of_fences_have_all_their_bars() {
+        let (mut rng, mut rows) = (7u32, 0);
+        let mut roll = |n: u32| {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (rng >> 16) % n
+        };
+        let sides = [("west", [-1, 0, 0]), ("east", [1, 0, 0]), ("north", [0, 0, -1]), ("south", [0, 0, 1])];
+        for scene in 0..60 {
+            let mut there: HashMap<[i32; 3], &str> = HashMap::new();
+            for at in (0..9).flat_map(|x| (0..5).map(move |z| [x, 0, z])) {
+                // (First a plain rail of nine, then more and more mixed.)
+                let name = if scene == 0 { (at[2] == 2).then_some("oak_fence") } else { [Some("oak_fence"), Some("oak_fence"), Some("stone"), None][roll(4) as usize] };
+                name.map(|n| there.insert(at, n));
+            }
+            let mut parts: Vec<Part> = there.iter().map(|(&at, &name)| part(at, name)).collect();
+            parts.sort_by_key(|p| p.at);
+            for p in parts.iter_mut().filter(|p| there[&p.at] == "oak_fence") {
+                for (side, step) in sides {
+                    let on = there.contains_key(&[0, 1, 2].map(|i| p.at[i] + step[i])) && (scene < 40 || roll(8) > 0);
+                    p.state = registry().with_prop(p.state, side, if on { "true" } else { "false" });
+                }
+            }
+            let mut m = structure(parts.clone());
+            join(&mut m);
+            let s = of(&m).unwrap();
+            let fences = |p: &&Part| there[&p.at] == "oak_fence";
+            let mut pieces = Vec::new();
+            let mut alone = BTreeSet::new();
+            for p in parts.iter().filter(fences) {
+                let Some(n) = s.drawn.iter().position(|&i| s.parts[i as usize].at == p.at) else { continue };
+                match s.joined[n] {
+                    Joined::Not => _ = alone.insert(p.at),
+                    Joined::Under => {}
+                    Joined::First(size) => pieces.push((p.at, hull::tests::drawn(p.state, size, 0))),
+                    Joined::Fences { size, ends } => {
+                        rows += 1;
+                        pieces.push((p.at, hull::tests::drawn(p.state, size, ends)));
+                    }
+                }
+            }
+            for p in parts.iter().filter(fences).filter(|p| s.places.contains_key(&p.at)) {
+                let drawn = |off: [f64; 3]| pieces.iter().filter(|(at, hit)| hit([0, 1, 2].map(|i| (p.at[i] - at[i]) as f64 + off[i]))).count();
+                let joined = !alone.contains(&p.at);
+                assert_eq!(drawn([0.0; 3]), joined as usize, "the post at {:?} of scene {scene}", p.at);
+                for (side, step) in sides {
+                    let want = (joined && registry().prop(p.state, side) == Some("true")) as usize;
+                    for far in [0.2, 0.49] {
+                        let off = step.map(|v| v as f64 * far);
+                        assert_eq!(drawn([off[0], 0.35, off[2]]), want, "{side} of {:?} in scene {scene}", p.at);
+                    }
+                }
+            }
+        }
+        assert!(rows > 100, "{rows}");
     }
 
     #[test]

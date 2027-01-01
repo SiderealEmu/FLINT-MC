@@ -48,7 +48,7 @@ pub mod bindings {
         additional_derives: [PartialEq],
         // (One player is equal to another record of the same one: below.)
         additional_derives_ignore: ["player", "entity"],
-        with: { "flint:plugin/types@0.157.0/error": crate::Error },
+        with: { "flint:plugin/types@0.161.0/error": crate::Error },
     });
 }
 
@@ -78,7 +78,7 @@ pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupM
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
 pub use bindings::flint::plugin::types::{
-    Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
+    Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeBonus, AttributeChange, AvoidTask, Ban, BedBlock, BlockArea, BlockClick,
     BlockSounds, Blow, BoltCause, Border, BorderMove, Breath, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment,
     DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound,
     ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FollowTask, FoundPlace, GlowingPicture, HealCause,
@@ -433,7 +433,7 @@ impl ChangeRule {
 pub mod prelude {
     pub use crate::{Call, server, tasks};
     pub use crate::{
-        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, AvoidTask, BlockArea, BlockClick, Blow, BoltCause, Border, Breath, Building,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeBonus, AttributeChange, AvoidTask, BlockArea, BlockClick, Blow, BoltCause, Border, Breath, Building,
         BuildingFormat, CameraShot, Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer,
         EnchantOutcome, EnchantmentFound, ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FollowTask, FoundPlace, HealCause,
         HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine,
@@ -2699,6 +2699,16 @@ impl Player {
     pub fn enchantment(&self, id: &str) -> u8 {
         server::enchantment_level(self.id, id)
     }
+    /// Add to an attribute the player has, or take from it, until [`remove_bonus`](Player::remove_bonus) or until your plugin
+    /// stops: `add_bonus("block_interaction_range", "grip", AttributeChange::Add, 3.0)`. The name is your own; what
+    /// others add stays as it is.
+    pub fn add_bonus(&self, attribute: &str, name: &str, change: AttributeChange, amount: f64) -> Result<(), Error> {
+        server::add_bonus(self.id, attribute, &AttributeBonus { id: name.to_string(), change, amount })
+    }
+    /// Whether they had one of that name from your plugin.
+    pub fn remove_bonus(&self, attribute: &str, name: &str) -> Result<bool, Error> {
+        server::remove_bonus(self.id, attribute, name)
+    }
     /// One of their statistics: `player.statistic("mined", "minecraft:stone")`,
     /// `("killed", "minecraft:zombie")`, `("play_time", "")`, `("mined", "")` for every block. 0 if there
     /// is no such statistic.
@@ -2907,6 +2917,16 @@ impl Entity {
     /// works. 0: none.
     pub fn enchantment(&self, id: &str) -> u8 {
         server::enchantment_level(self.id, id)
+    }
+    /// Add to an attribute a mob has, or take from it, until [`remove_bonus`](Entity::remove_bonus) or until your plugin
+    /// stops: `add_bonus("block_interaction_range", "grip", AttributeChange::Add, 3.0)`. The name is your own; what
+    /// others add stays as it is.
+    pub fn add_bonus(&self, attribute: &str, name: &str, change: AttributeChange, amount: f64) -> Result<(), Error> {
+        server::add_bonus(self.id, attribute, &AttributeBonus { id: name.to_string(), change, amount })
+    }
+    /// Whether it had one of that name from your plugin.
+    pub fn remove_bonus(&self, attribute: &str, name: &str) -> Result<bool, Error> {
+        server::remove_bonus(self.id, attribute, name)
     }
     /// What a person who is no player is like ([`Npc::spawn`]). None for anybody else.
     pub fn npc(&self) -> Option<Npc> {
@@ -3306,6 +3326,7 @@ impl Content {
             TagKind::Fluid => "fluid",
             TagKind::Biome => "worldgen/biome",
             TagKind::DamageType => "damage_type",
+            TagKind::Structure => "worldgen/structure",
         };
         let tag = tag.trim_start_matches('#');
         let (namespace, name) = tag.split_once(':').unwrap_or(("minecraft", tag));

@@ -88,6 +88,8 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   this way never wears down.
 - **A sky of their own:** `ticks` is the time of day it starts at. It goes on from there as
   the world's time does when `moving` is true, and stands still when it is false.
+  From 24000 on it is a time of another day than the world's, and the player sees that day's moon:
+  `ticks: 4 * 24000 + 18000` is a midnight without one. `server::day(None)` says which day it is.
 - **The player list:** `set_list_name` has it show another name (Java's Tab key, Bedrock's
   pause screen). A Bedrock player is sent the renamed player's skin again with it, so do not
   use it for something that changes every second. `set_list_order` moves a player up or down

@@ -241,6 +241,10 @@ fn rocket(data: &mut Compound) -> Result<(), String> {
 pub(crate) struct Besides {
     health: Option<f64>,
     attributes: Vec<(&'static str, f64)>,
+    /// Whether the world keeps it (`set-saved`).
+    saved: Option<bool>,
+    /// The only players who see it (`set-seen-by`).
+    seen_by: Option<Vec<String>>,
 }
 
 impl Besides {
@@ -354,6 +358,19 @@ fn turn(kind: &str, data: &mut Compound, early: Option<&str>) -> Result<Besides,
                 besides.attributes.extend(number.map(|n| ("minecraft:scale", n)));
                 continue;
             }
+            "saved" => {
+                besides.saved = number.map(|n| n != 0.0);
+                continue;
+            }
+            "seenBy" | "seen_by" => {
+                let who = match &value {
+                    Tag::List(_, all) => all.iter().map(Tag::as_str).collect::<Option<Vec<_>>>(),
+                    one => one.as_str().map(|one| vec![one]),
+                };
+                let who = who.filter(|who| who.iter().all(|one| uuid::Uuid::parse_str(one).is_ok()));
+                besides.seen_by = Some(who.ok_or_else(|| format!("{key} is a list of players' UUIDs, as their `uuid` has it"))?.into_iter().map(String::from).collect());
+                continue;
+            }
             "maxHealth" | "max_health" => {
                 besides.attributes.extend(number.map(|n| ("minecraft:max_health", n)));
                 besides.health = besides.health.or(number);
@@ -396,6 +413,13 @@ fn turn(kind: &str, data: &mut Compound, early: Option<&str>) -> Result<Besides,
 impl Sim {
     /// `health: 200` for a zombie means that it can have as much.
     pub(super) fn has_besides(&mut self, id: i32, besides: &Besides) {
+        // (It is there and no player, so neither fails.)
+        if let Some(saved) = besides.saved {
+            let _ = self.plug_set_saved(id, saved);
+        }
+        if let Some(who) = &besides.seen_by {
+            let _ = self.plug_set_seen_by(id, Some(who.clone()));
+        }
         // (Who is not alive has no attributes: what is meant for them says nothing of others.)
         for (name, base) in &besides.attributes {
             let _ = self.set_attr_base(id, name, *base);

@@ -10,7 +10,8 @@
 //! arrive is asked for again while the server runs, and who joins after that gets it.
 //!
 //! The packs are separate from the one plugins fill (`plugin::content`): this one is the same
-//! on every Flint server of a version, so a player's game downloads it once.
+//! on every Flint server of a version (but for the picture of the off hand's slot, which goes by
+//! `[combat] bedrock_offhand`), so a player's game downloads it once.
 
 pub mod bedrock;
 pub mod java;
@@ -21,6 +22,7 @@ use crate::plugin::content::{BedrockPack, JavaPack};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, OnceLock, RwLock};
 use std::time::Duration;
 use tokio::sync::watch;
@@ -43,12 +45,22 @@ pub enum SwordPlace {
     Hotbar,
 }
 
+impl SwordPlace {
+    /// Whether that is beside the hotbar for this player. Not once a plugin had something there
+    /// (`screen-corner.beside-hotbar`): the indicator would cover it.
+    pub fn is_beside_hotbar(self, no_crosshair: bool, taken: bool) -> bool {
+        !taken && (self == SwordPlace::Hotbar || self == SwordPlace::Auto && no_crosshair)
+    }
+}
+
 /// (Never freed: connections hold on to the pack they told their client of. There is another only
 /// when something that was missing has arrived.)
 static BEDROCK: RwLock<Option<&'static bedrock::Made>> = RwLock::new(None);
 static JAVA: OnceLock<JavaPack> = OnceLock::new();
 /// The look of this server, and whose numbers its weapons go by.
 static STYLE: OnceLock<(Style, Flavor)> = OnceLock::new();
+/// Whether Bedrock players may hold anything in the off hand, whose empty slot then shows a hand.
+static ANY_OFFHAND: AtomicBool = AtomicBool::new(false);
 
 /// Whether the packs are put together, or will not be (`settled`).
 static SETTLED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::new(true));
@@ -58,6 +70,7 @@ static SETTLED: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sender::
 /// network.
 pub fn prepare(cfg: &Config, aside: bool) {
     let Ok((Some(style), _)) = cfg.looks.read(&cfg.combat) else { return };
+    ANY_OFFHAND.store(cfg.combat.rules().is_ok_and(|r| r.any_offhand), Relaxed);
     let _ = STYLE.set((style, cfg.combat.rules().map_or(Flavor::Java, |r| r.damage)));
     let build = match style {
         Style::Java if cfg.bedrock.enabled => prepare_bedrock as fn(bool) -> bool,
@@ -147,7 +160,7 @@ fn save(name: &str, zip: &crate::memory::Cold) {
 /// Whether nothing is missing. Only the `first` time says in the log what is.
 fn prepare_bedrock(first: bool) -> bool {
     let from = bedrock::Sources { texture: &crate::vanilla::client::texture, sample: &crate::vanilla::bedrock::sample, sound: &crate::vanilla::bedrock::sound };
-    match bedrock::build(&from) {
+    match bedrock::build(&from, ANY_OFFHAND.load(Relaxed)) {
         Ok(made) => {
             let whole = made.missing.is_empty();
             for (what, e) in made.missing.iter().filter(|_| first) {
@@ -241,5 +254,13 @@ mod tests {
         let text = format!("{pack}\n{a}\nbroken\n{b}\n");
         assert_eq!(takers(&text, pack), HashSet::from([a, b]));
         assert!(takers(&text, other).is_empty() && takers("", pack).is_empty());
+    }
+
+    #[test]
+    fn the_indicator_makes_way_for_a_plugins_sign_beside_the_hotbar() {
+        let beside = |place: SwordPlace| [(false, false), (true, false), (true, true), (false, true)].map(|(no_crosshair, taken)| place.is_beside_hotbar(no_crosshair, taken));
+        assert_eq!(beside(SwordPlace::Auto), [false, true, false, false]);
+        assert_eq!(beside(SwordPlace::Hotbar), [true, true, false, false]);
+        assert_eq!(beside(SwordPlace::Crosshair), [false; 4]);
     }
 }

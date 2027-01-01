@@ -147,11 +147,12 @@ fn blocks_outside_rest() {
     }
     step(&mut t, 40);
     assert_eq!((t.count_of([5, -60, -5], "stick"), t.count_of([13, -60, -5], "stick")), (4, 0));
-    // An item that falls into its bowl goes in all the same.
-    t.put([13, -59, -5], 0);
-    t.spawn_entity([13.5, -58.5, -4.5], [0.0; 3], Body::Item { stack: stack("diamond", 1), pickup_delay: 0 });
+    // An item that falls into the bowl goes in all the same. (Only one: a hopper that has no turns never
+    // gets over the pause after it. So the sticks must not fall out of the chest above the other one.)
+    t.put([13, -60, -2], st("hopper", &[]));
+    t.spawn_entity([13.5, -58.5, -1.5], [0.0; 3], Body::Item { stack: stack("diamond", 1), pickup_delay: 0 });
     step(&mut t, 20);
-    assert_eq!(t.count_of([13, -60, -5], "diamond"), 1);
+    assert_eq!(t.count_of([13, -60, -2], "diamond"), 1);
 }
 
 /// An armor stand turns with its boat, but no further than 105 degrees from it.

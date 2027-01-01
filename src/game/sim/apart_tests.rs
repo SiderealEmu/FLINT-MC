@@ -711,6 +711,64 @@ fn short_moves_by_plugins_keep_the_areas() {
     assert_eq!(s.players[&rider].snap.pos.x, 12.5);
 }
 
+/// Whoever walks off the land of their area gets other land and leaves behind what is on the old, and the
+/// areas of the others stay as they are.
+#[test]
+fn who_leaves_their_land_takes_nobody_elses_apart() {
+    use crate::plugin::{Dimension, Host, Location};
+    let d = Dim::Overworld;
+    let mut s = sim("areas-walks");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let told: Vec<(i32, Rx)> = [0.5, 1200.5, 2400.5].map(|x| join(&mut s, d, [x, -60.0, 0.5])).into();
+    let stands = [8.5, 1208.5, 2408.5].map(|x| {
+        let at = Location { dimension: Dimension::Overworld, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+        Host::spawn_entity(&mut *s, "minecraft:armor_stand", at, Some("{NoGravity:1b}")).unwrap()
+    });
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    let walker = told[1].0;
+    let area_of = |s: &mut Sim, id: i32| {
+        let mut at = None;
+        let mut n = 0;
+        s.in_each_area(d, |s| {
+            at = at.or(s.mobs.list.contains_key(&id).then_some(n));
+            n += 1;
+        });
+        at
+    };
+    let of = |s: &Sim, id: i32| s.players.get_near(&id).expect("they are here").area as usize;
+    assert_eq!(stands.map(|id| area_of(&mut s, id)), [0, 1, 2].map(|i: usize| Some(of(&s, told[i].0))), "each is with the one beside it");
+    // Room that the level needed once goes back, and does not come to another area with each trade.
+    s.enter_area(d, 0);
+    s.eng.listeners.blocks.reserve(1 << 14);
+    let mut trades = 0;
+    for step in 1..=80 {
+        assert!(s.scattered(d), "step {step}: no areas");
+        let others: Vec<(usize, _)> = [stands[0], stands[2]].map(|id| area_of(&mut s, id).expect("it is there")).map(|a| (a, { s.enter_area(d, a); s.mobs.list.touched.mark() })).into();
+        s.enter_player(walker);
+        s.players.get_mut(&walker).unwrap().snap.pos.x = 1200.5 + 4.0 * step as f64;
+        trades += s.home_of(walker).is_none() as u32;
+        s.may_have_left_home(walker);
+        assert!(s.scattered(d) && s.home_of(walker).is_some(), "step {step}: put together");
+        for (a, mark) in others {
+            s.enter_area(d, a);
+            assert!(s.mobs.list.touched.since(mark).is_some_and(<[i32]>::is_empty), "step {step}: area {a} had nothing to do with it");
+        }
+        s.run_tick();
+    }
+    assert!((2..50).contains(&trades), "{trades} times off their land");
+    let mut room = Vec::new();
+    s.in_each_area(d, |s| room.push(s.eng.listeners.blocks.capacity()));
+    assert!(room.iter().all(|&r| r < 1000), "{room:?}");
+    assert_eq!([0, 2].map(|i| area_of(&mut s, stands[i])), [0, 2].map(|i: usize| Some(of(&s, told[i].0))));
+    // (Its chunk may have been put away in the meantime.)
+    assert!(area_of(&mut s, stands[1]).is_none_or(|a| a == 0), "nobody is near it any more");
+}
+
 /// What plugins show and do in one area leaves the others alone, and comes to the same as in a level that is whole.
 #[test]
 fn what_plugins_show_keeps_the_areas() {
@@ -1114,6 +1172,12 @@ fn questions_about_a_place_keep_the_areas() {
         assert_eq!((found.len(), s.scattered(Dim::Overworld)), (many, stays), "{selector}");
         s.all_whole();
         assert_eq!(found, ids(&mut s), "{selector}");
+        // How many it is asks the same way.
+        split(&mut s);
+        s.about_to_select(selector, to(x));
+        let counted = Host::count_entities(&mut *s, selector, to(x), None).unwrap() as usize;
+        s.has_looked();
+        assert_eq!((counted, s.scattered(Dim::Overworld)), (many, stays), "{selector}");
     }
     split(&mut s);
     s.about_to_list();
@@ -1146,5 +1210,100 @@ fn questions_about_a_place_keep_the_areas() {
             s.has_looked();
         }
         assert_eq!(s.scattered(Dim::Overworld), stays, "{line}");
+    }
+    // What the land is like where each player stands, in all levels.
+    let _there = join(&mut s, Dim::Nether, [0.5, 70.0, 0.5]);
+    for (line, many, stays) in [
+        ("execute at @a if predicate {type:\"minecraft:location_check\",predicate:{biomes:\"minecraft:plains\"}}", 2, true),
+        ("execute at @a if predicate {type:location_check,predicate:{biomes:plains,position:{x:{min:1000}}}}", 1, true),
+        ("execute at @a[x=0] unless predicate {type:location_check,predicate:{dimension:the_nether}}", 2, true),
+        ("execute at @a if predicate {type:location_check,predicate:{structures:\"#village\"}}", 0, true),
+        ("execute at @a unless predicate {type:location_check,predicate:{dimension:overworld}}", 1, true),
+        ("execute at @a if predicate {type:location_check,offsetX:600,predicate:{biomes:plains}}", 0, false),
+        ("execute at @a if predicate {type:location_check,predicate:{block:{blocks:air}}}", 2, false),
+        ("execute at @e[type=armor_stand] if predicate {type:location_check,predicate:{biomes:plains}}", 3, false),
+        ("execute at @a if predicate {type:location_check,predicate:{biomes:plains}} run say here", 0, false),
+    ] {
+        split(&mut s);
+        s.about_to_run(line);
+        let said = Host::run_command(&mut *s, line);
+        s.has_looked();
+        assert_eq!(s.scattered(Dim::Overworld), stays, "{line}");
+        assert_eq!(said.iter().filter(|l| l.contains("passed")).count(), many, "{line}: {said:?}");
+        s.all_whole();
+        assert_eq!(said, Host::run_command(&mut *s, line), "{line}");
+    }
+}
+
+/// Whatever a selector asks for, a plugin finds the same as a command does: with everybody in one place, where a level
+/// has no areas, and in areas.
+#[test]
+fn plugins_find_what_commands_find() {
+    use crate::plugin::{Dimension, Host, Location};
+    let mut s = sim("areas-finds");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let _one: Vec<(i32, Rx)> = vec![join(&mut s, Dim::Overworld, [0.5, -60.0, 0.5])];
+    let to = |dimension, x: f64| Location { dimension, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+    let (here, below) = (Dimension::Overworld, Dimension::Nether);
+    s.console_command("execute in the_nether run forceload add 0 0", false);
+    s.console_command("scoreboard objectives add n dummy", false);
+    s.console_command("team add red", false);
+    Host::spawn_entity(&mut *s, "minecraft:armor_stand", to(here, 4.5), Some("{Tags:[\"new\"],CustomName:\"Bo\",NoGravity:1b}")).unwrap();
+    Host::spawn_entity(&mut *s, "minecraft:text_display", to(here, 6.5), Some("{Tags:[\"new\",\"text\"]}")).unwrap();
+    Host::spawn_entity(&mut *s, "minecraft:item", to(here, 5.5), Some("{Item:{id:stone},Tags:[\"thing\"],NoGravity:1b}")).unwrap();
+    Host::spawn_entity(&mut *s, "minecraft:armor_stand", to(below, 4.5), Some("{Tags:[\"deep\"],NoGravity:1b}")).unwrap();
+    for line in ["tag @a add new", "scoreboard players set @e[type=armor_stand,tag=new] n 4", "team join red @e[tag=new,type=armor_stand]"] {
+        s.console_command(line, false);
+    }
+    let mut far = Vec::new();
+    for split in [false, true] {
+        if split {
+            far.push(join(&mut s, Dim::Overworld, [1200.5, -60.0, 0.5]));
+        }
+        for (selector, many) in [
+            ("@e[tag=new]", 3),
+            ("@e[tag=new,limit=1,sort=nearest]", 1),
+            ("@e[tag=thing]", 1),
+            ("@e[tag=deep]", 1),
+            ("@e[tag=nobody]", 0),
+            ("@a[tag=new]", 1),
+            ("@e[tag=!new,type=armor_stand]", 1),
+            ("@e[type=text_display,tag=text]", 1),
+            ("@e[tag=new,distance=..9]", 3),
+            ("@e[tag=new,x=0]", 3),
+            ("@e[tag=deep,x=0]", 0),
+            ("@e[scores={n=4}]", 1),
+            ("@e[team=red]", 1),
+            ("@e[name=Bo]", 1),
+            ("@e[nbt={Tags:[\"text\"]}]", 1),
+        ] {
+            for at in [to(here, 0.5), to(below, 0.5)] {
+                for _ in 0..3 {
+                    s.run_tick();
+                }
+                assert_eq!(s.scattered(Dim::Overworld), split);
+                s.about_to_select(selector, at);
+                let found: Vec<i32> = Host::select(&mut *s, selector, at, None).unwrap().iter().map(|e| e.id).collect();
+                s.has_looked();
+                s.about_to_select(selector, at);
+                let counted = Host::count_entities(&mut *s, selector, at, None).unwrap() as usize;
+                s.has_looked();
+                let line = format!("execute if entity {selector}");
+                s.about_to_run(&line);
+                let said = Host::run_command(&mut *s, &line).join(" ");
+                s.has_looked();
+                s.all_whole();
+                let all: Vec<i32> = Host::select(&mut *s, selector, at, None).unwrap().iter().map(|e| e.id).collect();
+                assert_eq!((&found, counted), (&all, all.len()), "{selector} split: {split}");
+                if at.dimension == here {
+                    assert_eq!(all.len(), many, "{selector} split: {split}");
+                    // (The command is read at the world's spawn.)
+                    assert!(many == 0 || said.contains(&many.to_string()) || selector.contains("distance"), "{line}: {said}");
+                }
+            }
+        }
     }
 }

@@ -154,7 +154,8 @@ fn tell(id: i32, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     let Some(under) = shown.under.as_mut() else { return };
     let state = shown.display.as_ref().map(|d| d.get(m::BLOCK_DISPLAY_BLOCK_STATE).clone());
     let new = match (under.joined, state) {
-        (Joined::First(size), Some(Value::State(state))) => hull::Told::new(state, size, shown.pos, shown.turn, under.plate.as_deref()),
+        (Joined::First(size), Some(Value::State(state))) => hull::Told::new(state, size, 0, shown.pos, shown.turn, under.plate.as_deref()),
+        (Joined::Fences { size, ends }, Some(Value::State(state))) => hull::Told::new(state, size, ends, shown.pos, shown.turn, under.plate.as_deref()),
         _ => None,
     };
     let actor = plate_actor(id);
@@ -220,7 +221,7 @@ mod tests {
         let mut d = Synced::new(ty::BLOCK_DISPLAY);
         d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(stone);
         d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
-        d.piece = Some(Piece::Block { state: stone, at: [2.0, -0.5, 0.0], tall, many: false, joined });
+        d.piece = Some(Piece::Block { state: stone, at: [2.0, -0.5, 0.0], tall, many: false, gathered: false, joined });
         d
     }
 
@@ -300,5 +301,26 @@ mod tests {
         let mut s = shown(&d);
         s.own_hull = false;
         assert_eq!(said(&come_held(9, &mut s).unwrap()[0]), (ADD_ACTOR, 9, "minecraft:fox".into()));
+    }
+
+    /// The blocks of a very large structure glide for who sees whole pieces of it, also those that are none, and go
+    /// in steps for others.
+    #[test]
+    fn a_large_structure_glides_in_pieces() {
+        for (own_hull, joined, kind) in [(true, Joined::First([3, 1, 2]), hull::ACTOR), (true, Joined::Not, "minecraft:fox"), (false, Joined::First([3, 1, 2]), "")] {
+            let mut d = data(joined, 0.0);
+            if let Some(Piece::Block { many, gathered, .. }) = &mut d.piece {
+                (*many, *gathered) = (true, true);
+            }
+            let mut s = shown(&d);
+            s.own_hull = own_hull;
+            let out = told(&mut s, go(2.6, 30.0));
+            assert_eq!(out.first().map_or("", |o| &o.2), kind);
+            assert_eq!(lags(&s).is_some(), !own_hull);
+            d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.6, 0.0, 0.8]);
+            let mut s = shown(&d);
+            s.own_hull = own_hull;
+            assert_eq!(come_held(9, &mut s).is_some(), own_hull);
+        }
     }
 }

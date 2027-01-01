@@ -293,11 +293,13 @@ pub struct CombatConfig {
     pub block_reach_buffer: f64,
     /// How Bedrock players see the attack cooldown: "actionbar", "title" or "off".
     pub bedrock_cooldown_indicator: String,
+    /// What Bedrock players may hold in the off hand: "java" (anything) or "bedrock".
+    pub bedrock_offhand: String,
 }
 
 impl Default for CombatConfig {
     fn default() -> Self {
-        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into() }
+        Self { rules: "java".into(), attack_cooldown: None, sweep_attacks: None, weapon_damage: None, critical_hits: None, knockback: None, entity_reach_buffer: 3.0, block_reach_buffer: 1.0, bedrock_cooldown_indicator: "actionbar".into(), bedrock_offhand: "bedrock".into() }
     }
 }
 
@@ -342,6 +344,7 @@ impl CombatConfig {
             "off" | "none" | "false" => Indicator::Off,
             other => return Err(format!("[combat] bedrock_cooldown_indicator = \"{other}\": expected \"actionbar\", \"title\" or \"off\"")),
         };
+        r.any_offhand = flavor("bedrock_offhand", &self.bedrock_offhand)? == Flavor::Java;
         Ok(r)
     }
 }
@@ -686,7 +689,8 @@ pub struct JavaConfig {
     pub oldest_version: String,
     /// Tell players of the world without waiting for answers that are known (java/conn/ahead.rs).
     pub quick_join: bool,
-    /// Send one biome in place of several high above the land (`world/high_air.rs`).
+    /// Send one biome in place of several high above the land (`world/high_air.rs`), and in far terrain wherever
+    /// nothing has a colour of them (`world/tinted.rs`).
     pub plain_high_air: bool,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
@@ -714,7 +718,11 @@ pub struct BedrockConfig {
     pub display_entity: bool,
     /// Show plates of the same block of a moving structure as one entity (`bedrock/hull.rs`) to
     /// players who have the pack with what plugins add, instead of each block by itself.
-    pub hull_entity: bool,
+    pub whole_hulls: bool,
+    /// What that was called while it was to be tried out. Nobody reads it: the settings files of
+    /// that time all say `false`, because the default was written there.
+    #[serde(rename = "hull_entity")]
+    pub hulls_on_trial: Option<bool>,
     /// Name land to clients that keep it from earlier, and send only what they lack
     /// (`bedrock/conn/keep.rs`).
     pub client_cache: bool,
@@ -844,7 +852,8 @@ impl Default for BedrockConfig {
             lan_visibility: true,
             split_screen: true,
             display_entity: false,
-            hull_entity: false,
+            whole_hulls: true,
+            hulls_on_trial: None,
             client_cache: false,
             quick_join: true,
             public_address: String::new(),
@@ -1064,8 +1073,9 @@ oldest_version = "1.20"
 # trips there and back, so who is far away is in sooner. A proxy or bot that cannot take that
 # is noticed when it fails to join, and is asked step by step from then on.
 quick_join = true
-# Where biomes meet high above the land is only told to players who get up there: land where
-# biomes meet is up to a tenth smaller to send, and nobody sees a difference.
+# Where biomes meet high above the land is only told to players who get up there, and in far
+# terrain only where grass, leaves or water take their colour from it: land where biomes meet
+# is a tenth to a fifth smaller to send, and nobody sees a difference.
 plain_high_air = true
 
 [bedrock]
@@ -1089,11 +1099,11 @@ split_screen = true
 # it on a real phone or console yet; without it they move in small steps where they never
 # rest. Only for players who have a pack of Flint's (Java's look, or what plugins add).
 display_entity = false
-# To try out: the hulls of ships, and whatever else of blocks plugins move, are drawn in whole
-# pieces instead of block by block, so that a ship of 600 blocks is some 150 things to a console
-# or a phone. Nobody has seen it on a real one yet. Only for players who have the pack with what
-# plugins add.
-hull_entity = false
+# The hulls of ships and airships, and whatever else of blocks plugins move, are drawn in whole
+# pieces instead of block by block, so that a ship of 600 blocks is some 120 things to a console
+# or a phone, which slows down else while it is in view. Only for players who have the pack with
+# what plugins add.
+whole_hulls = true
 # To try out: a player's own game keeps the land it was sent, and who comes back to it is only
 # sent what changed (Bedrock's "client blob cache"). Nobody has seen it with a real phone or
 # console yet. Consoles that keep nothing are sent all land as ever.
@@ -1267,6 +1277,13 @@ block_reach_buffer = 1.0
 # see Java's sword fill up (see [looks]). Without that pack, Flint draws dots: "actionbar"
 # (above the hotbar) or "title" (under the crosshair). "off": neither the sword nor the dots.
 bedrock_cooldown_indicator = "actionbar"
+# What Bedrock players can put into the off hand (the shield slot of the inventory):
+#   "bedrock" - what Bedrock Edition lets them: shields, totems, arrows, maps, fireworks.
+#   "java"    - anything, as on Java Edition, by moving it into the slot in the inventory. Blocks
+#               can be placed and items used from there, and the button that swaps the two hands
+#               works (F on a keyboard; on a controller the left face button: X on an Xbox).
+# "java" turns on "Off-hand Parity", which Mojang calls an experiment. The change takes a restart.
+bedrock_offhand = "bedrock"
 
 # Looks across editions: a small resource pack gives one edition's players the other's look,
 # so that what they see fits the rules above. It is made on this server from Mojang's own
@@ -1456,6 +1473,16 @@ mod tests {
         assert_eq!(format!("{:?}", parsed.far_terrain), format!("{:?}", d.far_terrain));
     }
 
+    /// Files from when whole hulls were to be tried out say `false`, because that was the default
+    /// written there: nobody chose it.
+    #[test]
+    fn whole_hulls_are_on_unless_switched_off() {
+        let read = |text: &str| Config::parse(text).unwrap();
+        let old = read("[bedrock]\nhull_entity = false\n");
+        assert!(old.bedrock.whole_hulls && old.remarks.is_empty());
+        assert!(!read("[bedrock]\nwhole_hulls = false\n").bedrock.whole_hulls);
+    }
+
     /// Far terrain is on by itself, and never shows more than the owner allows or runs less of
     /// the world than they ask for.
     #[test]
@@ -1499,6 +1526,16 @@ mod tests {
         assert_eq!(read("[combat]\nrules = \"bedrock\"\n[looks]\nstyle = \"java\"\nattack_indicator = \"hotbar\""), Ok((Some(Style::Java), SwordPlace::Hotbar)));
         assert_eq!(read("[looks]\nstyle = \"off\"").unwrap().0, None);
         assert!(read("[looks]\nstyle = \"pocket\"").is_err() && read("[looks]\nattack_indicator = \"left\"").is_err());
+    }
+
+    #[test]
+    fn anything_goes_into_the_off_hand_only_when_asked_for() {
+        let read = |text: &str| toml::from_str::<Config>(text).unwrap().combat.rules().map(|r| r.any_offhand);
+        for text in ["", DEFAULT_FILE, "[combat]\nrules = \"java\"", "[combat]\nbedrock_offhand = \"bedrock\""] {
+            assert_eq!(read(text), Ok(false));
+        }
+        assert_eq!(read("[combat]\nrules = \"bedrock\"\nbedrock_offhand = \"Java\""), Ok(true));
+        assert!(read("[combat]\nbedrock_offhand = \"any\"").is_err());
     }
 
     #[test]

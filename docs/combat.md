@@ -16,6 +16,7 @@ rules = "java"                 # "java" (default) or "bedrock"
 entity_reach_buffer = 3.0      # latency reach buffer for entity hits (blocks)
 block_reach_buffer = 1.0       # latency reach buffer for block interaction (blocks)
 bedrock_cooldown_indicator = "actionbar"   # fallback without pack: "actionbar", "title", or "off"
+bedrock_offhand = "bedrock"    # "java": Bedrock players hold anything in the off hand (see below)
 
 [looks]
 style = "rules"                # resource pack UI/visuals: "rules", "java", "bedrock", or "off"
@@ -39,6 +40,17 @@ attack_indicator = "auto"      # Bedrock placement under Java rules: "auto", "cr
 
 Shared across both rulesets: armor/toughness formula, Fire Aspect, durability wear, 5-tick shield raise delay, 5-second axe shield disable, spear jab/charge (including spear-charging mobs), mace smash, difficulty scaling for mob-to-player damage, and reach checks.
 
+## The Off Hand on Bedrock
+
+Bedrock Edition only lets shields, totems, arrows, maps, fireworks and nautilus shells into the off hand. With `bedrock_offhand = "java"` Flint turns on the game's own "Off-hand Parity" (an experiment Mojang added in 1.26.70), and Bedrock players get what Java players have:
+
+- Any item can be moved into the off hand's slot in the inventory, and blocks, food and tools are used from there.
+- As on Java, the button that uses things tries the main hand first, and the off hand only if that did nothing: a crafting table opens and the torch in the other hand is not placed.
+- A button swaps the two hands: F on a keyboard, the left face button on a controller (X on an Xbox).
+- With Java's look on (`[looks]`), the empty slot shows a hand and not a shield.
+
+It is off by default because Mojang still calls it an experiment. The setting is read at the start of the server.
+
 ## Server-Side Player Motion & Knockback
 
 Like vanilla Java, Flint tracks a server-side velocity vector per player (`src/game/sim/player_motion.rs`) accounting for gravity (`-0.0784` while grounded), jumps, ladders, water/bubble columns, cobwebs, honey, soul sand, and slime blocks. Knockback combines with this velocity, which is why grounded players lift 0.36 blocks instead of 0.4 and jumping players carry momentum into knockback.
@@ -54,7 +66,7 @@ Reach is measured from attacker eye position to target bounding box (3.0 blocks 
 ## Client-Side Quirks Flint Normalizes
 
 - **Bedrock swing order:** Bedrock sends an arm swing packet *before* an attack packet. Flint prevents the paired swing from resetting the attack cooldown.
-- **Cooldown display:** Under Java rules, Bedrock players receive Java's crosshair/hotbar attack indicator via Flint's generated resource pack (falling back to 10 actionbar dots if declined). Under Bedrock rules, Java players receive a high `attack_speed` attribute so the cooldown bar stays hidden.
+- **Cooldown display:** Under Java rules, Bedrock players receive Java's crosshair/hotbar attack indicator via Flint's generated resource pack (falling back to 10 actionbar dots if declined). Players who have a plugin's picture beside the hotbar see it under the crosshair from then on. Under Bedrock rules, Java players receive a high `attack_speed` attribute so the cooldown bar stays hidden.
 - **Sprinting:** Sprint state stays client-controlled; standing-still Bedrock sprint flags don't trigger sprint-knockback.
 - **Shields:** Sneaking Bedrock players automatically re-raise shields when an axe's 5-second disable expires (matching BDS).
 - **Sounds & precision:** Hit sounds map cleanly across editions, and Bedrock receives exact floating-point health and Mojang's `1.62001` eye offset.

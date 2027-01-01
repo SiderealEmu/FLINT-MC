@@ -58,7 +58,6 @@ macro_rules! attributes {
     ($($id:ident $name:literal $kind:ident $range:expr, $default:expr;)*) => {
         #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
         enum Place { $($id),* }
-        #[allow(dead_code)] // some only mean something to clients
         impl Attr { $(pub const $id: Attr = Attr(Place::$id as u8);)* }
         pub const ATTRIBUTES: &[Def] = &[$(Def { name: $name, kind: Kind::$kind, range: $range, positional: !matches!(Place::$id, Place::SKY_LIGHT_LEVEL | Place::FAST_LAVA), default: || $default }),*];
     };

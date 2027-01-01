@@ -1996,16 +1996,19 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         out.put(key::CLOUD_CHANGE_RATE, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
         out.put(key::CLOUD_CHANGE_ON_PICKUP, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
         let particle = match d.get(m::AREA_EFFECT_CLOUD_PARTICLE) {
-            Value::Particle(p) => Some((p.ty, p.color)),
-            // (It carries something Bedrock's has no room for.)
-            Value::ParticleWith(all) => crate::net::buf::Reader::new(all).var().ok().map(|ty| (ty, -1)),
+            Value::Particle(p) => Some((p.ty, crate::game::effect::particle_has_color(p.ty as u16).then_some(p.color))),
+            // (Of what else one carries, Bedrock's has room for a colour.)
+            Value::ParticleWith(all) => {
+                let mut r = crate::net::buf::Reader::new(all);
+                r.var().ok().map(|ty| (ty, if cloud_colour(ty) { r.i32_be().ok() } else { None }))
+            }
             _ => None,
         };
         if let Some((ty, c)) = particle {
             if let Some(bp) = cloud_particle(ty) {
                 out.put(key::CLOUD_PARTICLE, META_T_I32, |b| b.zz32(bp));
             }
-            if crate::game::effect::particle_has_color(ty as u16) {
+            if let Some(c) = c {
                 out.put(key::EFFECT_COLOR, META_T_I32, |b| b.zz32(c));
             }
         }
@@ -2214,24 +2217,31 @@ fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
     Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
 }
 
-/// The Bedrock particle type a cloud shows for a Java particle (Geyser's particle mappings;
-/// gophertunnel `ParticleType` numbers).
+/// The number of the Bedrock particle a cloud shows for a Java particle. (The kinds are Geyser's
+/// particle mappings. The numbers move when Bedrock gets new particles: BDS 1.26.71 has 35 for a
+/// lingering potion's.)
 fn cloud_particle(java: i32) -> Option<i32> {
     Some(match crate::game::particle::name(java as u16) {
-        "entity_effect" | "effect" => 32, // mob_spell
-        "instant_effect" => 34,           // mob_spell_instantaneous
-        "witch" => 43,                    // witch_spell
-        "dragon_breath" => 47,
+        "entity_effect" | "effect" => 35, // mob_spell_ambient
+        "instant_effect" => 36,           // mob_spell_instantaneous
+        "dust" | "dust_color_transition" => 33, // falling_dust
+        "witch" => 45,                    // witch_spell
+        "dragon_breath" => 49,
         "smoke" => 5,
-        "large_smoke" => 10,
+        "large_smoke" => 11,
         "flame" => 8,
-        "heart" => 18,
-        "portal" => 21,
-        "note" => 42,
-        "end_rod" => 46,
-        "totem_of_undying" => 49,
+        "heart" => 20,
+        "portal" => 23,
+        "note" => 44,
+        "end_rod" => 48,
+        "totem_of_undying" => 51,
         _ => return None,
     })
+}
+
+/// Whether the first thing one of these carries is its colour.
+fn cloud_colour(java: i32) -> bool {
+    matches!(crate::game::particle::name(java as u16), "effect" | "instant_effect" | "dust" | "dust_color_transition")
 }
 
 /// Geyser's `Potion.toTippedArrowId`: a Java arrow colour to the Bedrock tipped arrow
@@ -2548,6 +2558,12 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
     b.bool(true); // rider initiated (BDS says so of every link)
     b.f32_le(0.0); // vehicle angular velocity
     b
+}
+
+/// Whether a rider sees the hearts of what they ride: only of what is alive, which displays, boats,
+/// minecarts and armor stands are not.
+pub fn has_hearts(vehicle: u16) -> bool {
+    vehicle != ty::ARMOR_STAND && types::get(vehicle).has(types::MobType::LIVING)
 }
 
 /// How far off the camera is behind a rider's back, and how softly it follows (0: as usual).
@@ -3238,6 +3254,17 @@ fn tall(data: &Synced) -> f32 {
     }
 }
 
+impl Shown {
+    /// Whether this is a block of a structure of too many for this client to have them held, so that they go in
+    /// steps. (One that nothing can hold is `many` too, but goes on to be asked after.)
+    fn too_many(&self) -> bool {
+        match self.display.as_ref().and_then(|d| d.piece) {
+            Some(Piece::Block { many, gathered, .. }) => many && gathered && !self.own_hull,
+            _ => false,
+        }
+    }
+}
+
 /// The data of a structure's block, for what holds it.
 fn in_hands(data: &Synced) -> Synced {
     let piece = match data.piece {
@@ -3250,7 +3277,7 @@ fn in_hands(data: &Synced) -> Synced {
 /// What tells of a structure's block that just came into view how it is turned, if that is a
 /// way no falling block can stand.
 pub fn askew(id: i32, shown: &Shown) -> Option<MobUpdate> {
-    let data = shown.display.as_ref().filter(|d| matches!(d.piece, Some(Piece::Block { many: false, .. })))?;
+    let data = shown.display.as_ref().filter(|d| matches!(d.piece, Some(Piece::Block { many, gathered, .. }) if !many || gathered && shown.own_hull))?;
     let turn = super::display::quat(data, m::DISPLAY_LEFT_ROTATION);
     let straight = super::display::from_quat(turn).iter().flatten().all(|v| (v - v.round()).abs() < 0.01);
     (!straight).then_some(MobUpdate::Piece { id, pos: shown.pos, turn })
@@ -3328,7 +3355,7 @@ fn let_go(shown: &mut Shown) {
     (shown.held, shown.hand, shown.form) = (None, None, Form::Own);
     // (What it is drawn as by itself.)
     if let Some((data, Piece::Held { state, at, tall })) = shown.display.as_ref().and_then(|d| Some((d, d.piece?))) {
-        shown.display = Some(std::sync::Arc::new(Synced { piece: Some(Piece::Block { state, at, tall, many: true, joined: Default::default() }), ..(**data).clone() }));
+        shown.display = Some(std::sync::Arc::new(Synced { piece: Some(Piece::Block { state, at, tall, many: true, gathered: false, joined: Default::default() }), ..(**data).clone() }));
     }
     shown.still = Some(Still { at: shown.pos, block: (None, -1.0) });
 }
@@ -3406,6 +3433,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 shown.display = Some(data.clone());
             }
         }
+        // (Others see whole pieces of it, which are few enough.)
+        MobUpdate::Piece { id, pos, .. } if shown.too_many() => update_actor(&MobUpdate::Flight { id: *id, pos: *pos, yaw: 0.0, pitch: 0.0 }, shown, out),
         MobUpdate::Piece { id, pos, turn } => {
             if shown.form == Form::Held && shown.is_about_at(*pos, *turn) {
                 return;
@@ -3795,6 +3824,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_cloud_has_the_particle_and_the_colour_bedrock_knows() {
+        use crate::game::mob::data::Particle;
+        use crate::game::particle::{by_name, parse};
+        let told = |v: Value| {
+            let mut d = Synced::new(ty::AREA_EFFECT_CLOUD);
+            d.vals[m::AREA_EFFECT_CLOUD_PARTICLE as usize] = v;
+            let all = metadata(&d, 9, [0.0; 2]);
+            [key::CLOUD_PARTICLE, key::EFFECT_COLOR].map(|k| all.entries.iter().find(|e| e.0 == k).map(|e| crate::net::buf::Reader::new(&all.values[e.2.clone()]).zz32().unwrap()))
+        };
+        let ty = |n: &str| by_name(&format!("minecraft:{n}")).unwrap();
+        // BDS 1.26.71: a lingering water bottle's.
+        let water = 0xff385dc6u32 as i32;
+        assert_eq!(told(Value::Particle(Particle { ty: ty("entity_effect") as i32, color: water })), [Some(35), Some(water)]);
+        assert_eq!(told(Value::Particle(Particle { ty: ty("flame") as i32, color: 0 })), [Some(8), None]);
+        let with = |n: &str, options: &str| {
+            let options = crate::command::snbt::parse_str(options).ok().unwrap();
+            told(Value::ParticleWith(parse(ty(n), options.as_compound()).unwrap().java.into()))
+        };
+        assert_eq!(with("dust", "{color:[0.0,0.0,1.0],scale:1.0}"), [Some(33), Some(0xff0000ffu32 as i32)]);
+        assert_eq!(with("instant_effect", "{color:[1.0,0.0,0.0]}"), [Some(36), Some(0xffff0000u32 as i32)]);
+        assert_eq!(with("block", "{block_state:\"minecraft:stone\"}"), [None, None]);
+    }
+
     fn near(a: Option<[f32; 3]>, b: [f32; 3]) -> bool {
         a.is_some_and(|a| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-4))
     }
@@ -4007,6 +4060,16 @@ mod tests {
     }
 
     #[test]
+    fn only_what_is_alive_has_hearts_for_its_rider() {
+        for seat in [ty::TEXT_DISPLAY, ty::ITEM_DISPLAY, ty::BLOCK_DISPLAY, ty::INTERACTION, ty::ARMOR_STAND, ty::OAK_BOAT, ty::MINECART] {
+            assert!(!has_hearts(seat), "{}", types::get(seat).name);
+        }
+        for mount in [ty::HORSE, ty::CAMEL, ty::PIG, ty::STRIDER, ty::HAPPY_GHAST, ty::NAUTILUS] {
+            assert!(has_hearts(mount), "{}", types::get(mount).name);
+        }
+    }
+
+    #[test]
     fn armor_stands_take_the_nearest_pose_and_turn_their_heads() {
         let parts = [m::ARMOR_STAND_HEAD_POSE, m::ARMOR_STAND_BODY_POSE, m::ARMOR_STAND_LEFT_ARM_POSE, m::ARMOR_STAND_RIGHT_ARM_POSE];
         let parts: Vec<u8> = parts.into_iter().chain([m::ARMOR_STAND_LEFT_LEG_POSE, m::ARMOR_STAND_RIGHT_LEG_POSE]).collect();
@@ -4125,7 +4188,7 @@ mod tests {
         assert!(stays(&d));
         // The blocks of a moving structure, solid ones too.
         for tall in [0.0, 1.0] {
-            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall, many: false, joined: Default::default() });
+            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall, many: false, gathered: false, joined: Default::default() });
             assert!(stays(&d));
         }
         // An armor stand falls.
@@ -4164,7 +4227,7 @@ mod tests {
     fn a_block_that_moves_comes_anew() {
         use crate::game::mob::decor::moving::Piece;
         let mut d = Synced::new(ty::BLOCK_DISPLAY);
-        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0, many: false, joined: Default::default() });
+        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0, many: false, gathered: false, joined: Default::default() });
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
         let mut shown = Shown::of(&s, false);
@@ -4189,7 +4252,7 @@ mod tests {
         assert_eq!([r.f32_le().unwrap(), r.f32_le().unwrap(), r.f32_le().unwrap()], [3.0, 64.0, 0.5]);
         // As another block, or one to stand on.
         for (state, tall) in [(2, 0.0), (1, 1.0)] {
-            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, joined: Default::default() });
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, gathered: false, joined: Default::default() });
             tell(&mut shown, MobUpdate::Data { id: 9, data: d.clone().into(), dirty: 1, health: 0.0, max_health: 0.0 });
             assert_eq!(lags(&shown), Some((8, Lag::Far)));
         }
@@ -4207,7 +4270,7 @@ mod tests {
         let data = |state: u16, tall: f32| {
             let mut d = Synced::new(ty::BLOCK_DISPLAY);
             d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(state);
-            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, joined: Default::default() });
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, gathered: false, joined: Default::default() });
             d
         };
         let mut s = spawn(data(stone, 1.0));
@@ -4284,7 +4347,7 @@ mod tests {
         let mut shown = Shown::of(&spawn(d.clone()), false);
         assert!(come_held(9, &mut shown).is_none() && shown.form == Form::Own && actor(9, &shown) == 9);
         // (Nothing holds those of a very large structure.)
-        d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true, joined: Default::default() });
+        d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true, gathered: false, joined: Default::default() });
         assert!(askew(9, &Shown::of(&spawn(d), false)).is_none());
     }
 

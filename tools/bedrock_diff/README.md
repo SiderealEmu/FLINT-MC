@@ -58,6 +58,8 @@ bedrock_diff visits -flint <binary> -land world -keep -roam 25   # a player who 
 bedrock_diff seen -flint <binary> -land world   # a spectator on a server that leaves out hidden rock (plain_buried_rock) and on one that does not, at the same places in the air and in the rock: every block in sight must be the same
 ```
 
+- `EXPERIMENTS=offhand_parity` (environment) turns experiments of the game on in the world of Mojang's
+  server, by name; Flint is told by its own settings (`BEDROCK_DIFF_FLINT_CONFIG`).
 - `LAG=75` (environment) puts the players on a line that takes 75 ms each way.
 - `-shard 2/6` plays the second of six parts of about the same length (CI plays the six
   side by side).
@@ -216,6 +218,8 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `siesta` | a measurement: a player lies down, somebody comes meanwhile, and the player gets up: what the sleeper, a bystander and the newcomer are told of it |
 | `sleepers` | a measurement (half a minute): three players go to bed, get up, die, travel and leave: what each is told of how many sleep (level event 9801) |
 | `arrive` | a measurement: somebody comes to 60 kinds of blocks with data of their own that stood there before: the block actor the chunk brings along for each; `ARRIVE="bell\|chest"` picks some |
+| `offhand` | with `EXPERIMENTS=offhand_parity`: any item goes into the off hand, the hands swap, and it is placed, eaten, used on a log and fed to a cow from there |
+| `bothhands` | with `EXPERIMENTS=offhand_parity`: one press that clicks with both hands: a block that answers the main hand leaves the torch in the other |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
 | `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |
 | `mace` | a measurement (only with `-only mace`): the mace swung from different heights, the shockwave, Density, Breach and Wind Burst |

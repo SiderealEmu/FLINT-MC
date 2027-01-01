@@ -511,7 +511,6 @@ impl ItemStack {
 
     /// Read a stack in `OPTIONAL_STREAM_CODEC` form. Components Flint cannot decode make the
     /// whole read fail, since this format has no lengths to skip them by.
-    #[allow(dead_code)]
     pub fn read_java(r: &mut Reader) -> DResult<ItemStack> {
         Self::read_java_impl(r, false)
     }

@@ -56,7 +56,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.157.0;
+package flint:plugin@0.161.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -651,6 +651,9 @@ interface types {
         fluid,
         biome,
         damage-type,
+        /// The kinds of structures that the land is made with: `minecraft:village` has the villages of
+        /// all biomes. With `structures-at`: whether somebody is in any village.
+        structure,
     }
 
     /// The tabs of the creative inventory, as Bedrock has them (`server.items`).
@@ -3122,6 +3125,16 @@ interface types {
         multiply,
     }
 
+    /// What something adds to an attribute of a player or a mob, beside its base value: a plugin
+    /// (`server.add-bonus`), an item, an effect, sprinting, `/attribute`.
+    record attribute-bonus {
+        /// Whose and what it is: `create:grip`, `minecraft:effect.speed`. An attribute has one of each.
+        id: string,
+        change: attribute-change,
+        /// By how much. Less than 0 takes away.
+        amount: f64,
+    }
+
     record enchantment-attribute {
         /// `minecraft:jump_strength`.
         attribute: string,
@@ -3776,6 +3789,13 @@ interface types {
         hearts,
         /// Over the row of ten drumsticks, which is as large. The first is at the right.
         hunger-bar,
+        /// Beside the hotbar, at its right end: 34 pixels wide and 16 high, for a sign that somebody has to
+        /// see in a fight, such as how long something rests. It is there in every game mode, and on the
+        /// narrowest screen too. Where exactly differs a little by device: on phones it stands further to the
+        /// right, beside the button that opens the inventory. What may lie over it on Java: the attack
+        /// indicator of players who have set it to the hotbar, and what left-handed players have in their
+        /// other hand.
+        beside-hotbar,
     }
 
     /// A small picture on a player's screen, drawn over the game like the hotbar is.
@@ -4163,6 +4183,9 @@ interface types {
     /// A time of day only one player sees (`set-player-time`).
     record player-time {
         /// 0 sunrise, 6000 noon, 12000 sunset, 18000 midnight.
+        /// Below 24000 it is a time of the day the world has. From there on it is one of another day
+        /// (4 * 24000 + 18000: the midnight of day 4, see `day`), and the moon is that day's. For a
+        /// clock (`set-player-clock`) it is what that shows, and there are no days.
         ticks: u32,
         /// It goes on from there as the world's time does; otherwise it stands still.
         moving: bool,
@@ -5209,7 +5232,7 @@ interface types {
 /// A call that asks for something is called by what it gives (`block`, `inventory`). Only where a type
 /// has that name already stands a `get-` before it (`get-player`, `get-weather`).
 interface server {
-    use types.{error, viewers, difficulty, body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
+    use types.{error, viewers, difficulty, body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, attribute-bonus, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, screen-corner, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5616,6 +5639,20 @@ interface server {
     /// seconds that one with other letters than English ones shows there.
     show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, error>;
     hide-picture: func(player: s32, id: string) -> result<_, error>;
+    /// Put an item on a player's screen as a slot shows it: 16 by 16 pixels, and across its foot the bar
+    /// that says how worn it is. `id` is a name as `show-picture` has them, and so is the place it is put
+    /// at, but `y` goes down to 200; `hide-picture` takes it away. Under the same name another item takes
+    /// its place; the same one in the same place again costs next to nothing.
+    ///
+    /// The game's own pictures come from Mojang the first time that somebody is shown one, so an item
+    /// may turn up a moment later. Leather has its colour, and a block is shown by one of its sides. An
+    /// armour trim, the gleam of an enchantment, the face on a head and the number of a stack are not
+    /// drawn.
+    ///
+    /// For those for whom `show-picture` works, with the same `pictures` in `content`. A player has at
+    /// most 12 of them, which do not count among the four pictures. None can be over the hearts or the
+    /// hunger bar; beside the hotbar there is room for two. Fails for an item nobody knows.
+    show-item: func(player: s32, id: string, item: item-stack, corner: screen-corner, x: s32, y: u8) -> result<_, error>;
     /// Fill a player's screen with a picture, for a map to look over, a board to play on: it covers
     /// the world, the hotbar and what else the game shows there, boss bars and other plugins'
     /// pictures too, and what it leaves free is dark. Chat, titles, forms and menus are above it.
@@ -6139,6 +6176,9 @@ interface server {
     /// `@p`, a name or a UUID. It is read at `at`; `by` is who `@s` is, if anybody. Players are
     /// among them. Fails if the selector is not a right one.
     select: func(selector: string, at: location, by: option<s32>) -> result<list<entity>, error>;
+    /// How many `select` would find. Where only that matters, this is the lighter way: nothing is
+    /// told of each of them.
+    count-entities: func(selector: string, at: location, by: option<s32>) -> result<u32, error>;
     /// Why a mob is in the world, by the game's own names: `natural`, `chunk_generation`,
     /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
     /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
@@ -6203,7 +6243,8 @@ interface server {
     set-equipment: func(id: s32, slot: equipment-slot, item: option<item-stack>, drop-chance: option<f32>) -> result<_, error>;
     /// Spawn an entity (`minecraft:zombie`, or a plugin's own mob, `gems:ruby_knight`), with
     /// vanilla entity data as SNBT if wanted (`{NoAI:1b,CustomName:"Bob"}`), or in plain words
-    /// (`{name:"Bob",health:40,ai:false}`: the guide has them all). Returns its id.
+    /// (`{name:"Bob",health:40,ai:false}`: the guide has them all). `saved:false` and
+    /// `seenBy:["<uuid>"]` in there are `set-saved` and `set-seen-by` in the same call. Returns its id.
     spawn-entity: func(kind: string, at: location, data: option<string>) -> result<s32, error>;
     /// Drop an item stack into the world. Returns the item entity's id.
     drop-item: func(item: item-stack, at: location) -> result<s32, error>;
@@ -6328,6 +6369,21 @@ interface server {
     /// Set an attribute's base value, before what they wear and effects are counted in. The
     /// world keeps it. Fails for an unknown attribute or one the entity does not have.
     set-attribute: func(entity: s32, name: string, base: f64) -> result<_, error>;
+    /// Add to an attribute of a player or a mob, or take from it, for as long as there is a reason: more
+    /// reach while they hold a tool of yours, less weight on a ship. Unlike with `set-attribute`, plugins do
+    /// not get in each other's way, and nobody has to know what it was before. `bonus.id` is a name of
+    /// your own (`grip` is `create:grip` for the plugin `create`); one with the same id takes its place.
+    /// It stays when they die, and is gone with `remove-bonus`, when a player leaves, when a mob's
+    /// chunk is no longer loaded, or when your plugin stops: the world does not keep it. More
+    /// `minecraft:max_health` given in `on-join` is there in time, so nobody loses the health
+    /// they left with. At most 64 of a plugin's on one player or mob. Fails for an unknown attribute or one the entity
+    /// does not have.
+    add-bonus: func(entity: s32, attribute: string, bonus: attribute-bonus) -> result<_, error>;
+    /// Take one of your plugin's bonuses away again, also one that `/attribute` gave under its id. False:
+    /// there was none.
+    remove-bonus: func(entity: s32, attribute: string, id: string) -> result<bool, error>;
+    /// All that adds to an attribute now, whoever it is from. Empty for what has no such attribute.
+    bonuses: func(entity: s32, attribute: string) -> list<attribute-bonus>;
     /// Give an entity a name shown above it, or take it away.
     set-entity-name: func(id: s32, name: option<string>) -> result<_, error>;
     /// The game's own tags of an entity or a player (`/tag`), by which commands and data packs find
@@ -6755,6 +6811,11 @@ interface server {
     /// Every item there is: the game's in the order of the creative inventory, then those in no
     /// tab, then the plugins' own, plugin by plugin. It stays the same while the server runs.
     items: func() -> list<item-info>;
+    /// How much an item takes before it breaks, counted as its `damage` is: `damage` of this many is the
+    /// end of it. An iron helmet 165, a plugin's own piece what the plugin gave it, and a stack whose
+    /// components say otherwise what those say. None for what does not wear, an unbreakable tool among it, and
+    /// for an item nobody knows.
+    item-durability: func(item: item-stack) -> option<u32>;
     /// Lines that players of both editions read below an item's name, the game's (`minecraft:bread`)
     /// or a plugin's, wherever they see one: below what the item itself says. They are only shown
     /// and are not part of any stack. At most 8 of up to 128 characters, grey unless `§` codes in
@@ -6911,6 +6972,9 @@ interface server {
     /// has a clock of its own (`set-time-of-day`) it is that one's, and in all others, as without
     /// one, the server's.
     time-of-day: func(dimension: option<dimension>) -> u32;
+    /// How many days have gone by on that clock: 0 on the first day, and one more at each sunrise. The moon
+    /// goes by it, on both editions: with `day % 8` it is full at 0, a half moon at 2, new at 4 and a half moon at 6.
+    day: func(dimension: option<dimension>) -> u64;
     /// Set the clock. With a dimension, that one has a clock of its own from then on, whatever time it is
     /// elsewhere: its sky, its mobs, its beds and its daylight sensors go by it. It stands still
     /// where the game rule `advance_time` is off, which a dimension can have for itself (`set-game-rule`).

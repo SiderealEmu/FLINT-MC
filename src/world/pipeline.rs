@@ -17,7 +17,7 @@ use super::ChunkPos;
 use super::chunk::{BLOCK_MIN_BITS, Blocks, Chunk, Inside, Packed};
 use super::light::{self, LightView};
 use super::region::Raw;
-use super::stow::{self, Made, Small};
+use super::stow::{self, Made, Small, Stowed};
 use super::ticks;
 use super::worldgen::biome::{BiomeId, zoom_seed};
 use super::worldgen::feature::level::{Hm, facts};
@@ -260,6 +260,10 @@ pub trait Host: Send + Sync {
     }
     /// A requested chunk is finished: it becomes part of the world.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk);
+    /// The same for a surface chunk, stowed away too: the pipeline keeps that same piece.
+    fn deliver_stowed(&self, pos: ChunkPos, chunk: Chunk, _small: Option<Stowed>) {
+        self.deliver(pos, chunk);
+    }
     /// The same for one that nobody waits for (`Pipeline::make_ahead`): it is put where `existing`
     /// finds it, if there is none.
     fn put_by(&self, _pos: ChunkPos, _chunk: &Chunk) {}
@@ -417,8 +421,11 @@ impl Pipeline {
             self.generator.build_coarse(protos, &refs);
         }
         let refs = refs.first().filter(|_| !coarse).map_or(&[][..], |(_, r)| r);
-        let protos = protos.iter_mut().map(|b| &mut **b).collect();
-        if self.whole { self.generator.decorate(protos, Some(refs)) } else { self.generator.decorate_far(protos, Some(refs)) }
+        let all = protos.iter_mut().map(|b| &mut **b).collect();
+        if self.whole { self.generator.decorate(all, Some(refs)) } else { self.generator.decorate_far(all, Some(refs)) }
+        for p in protos {
+            p.extra.never_ticks();
+        }
     }
 
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>, scouting: bool) -> Arc<Self> {
@@ -498,7 +505,7 @@ impl Pipeline {
     }
 
     /// Hand a finished chunk to the world, then let waiters and listeners know.
-    fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+    fn deliver(&self, pos: ChunkPos, chunk: Chunk, small: Option<Stowed>) {
         let ahead = self.inner.lock().ahead == Some(pos);
         if ahead && let Some(h) = self.host() {
             h.put_by(pos, &chunk);
@@ -519,7 +526,7 @@ impl Pipeline {
             self.inner.lock().wanted.remove(&pos);
         }
         if let Some(h) = self.host() {
-            h.deliver(pos, chunk);
+            if self.far { h.deliver_stowed(pos, chunk, small) } else { h.deliver(pos, chunk) }
         }
         if !self.far {
             self.inner.lock().wanted.remove(&pos);
@@ -807,6 +814,13 @@ impl Pipeline {
             self.found_full(g, pos, &existing);
             return Some(c);
         }
+        // (It was whole already, and has been let go since it was looked for: meanwhile the last chunk
+        // beside it became whole too, see `collect`. Planned once more, it is found in the world.)
+        if !g.slots.contains_key(&pos)
+            && let Some(&prio) = g.wanted.get(&pos)
+        {
+            g.plan_q.push_back((pos, prio));
+        }
         for p in around(pos, 2) {
             self.check_features(g, p);
         }
@@ -1013,7 +1027,7 @@ impl Pipeline {
                 // Generated before and dropped here: the world has it (memory or disk).
                 if self.inner.lock().full_gone.contains(&pos) {
                     match self.existing(pos) {
-                        Some(Found::Full(c)) => self.deliver(pos, c),
+                        Some(Found::Full(c)) => self.deliver(pos, c, None),
                         _ => {
                             let mut g = self.inner.lock();
                             g.full_gone.remove(&pos);
@@ -1057,7 +1071,7 @@ impl Pipeline {
                         c.copy()
                     };
                     c.settle(self.spot(pos));
-                    self.deliver(pos, c);
+                    self.deliver(pos, c, None);
                 }
             }
             Job::Terrain(p) => {
@@ -1194,20 +1208,29 @@ impl Pipeline {
                     }
                     (s.chunk.clone().unwrap(), s.lit)
                 };
-                let finished = {
-                    let mut c = chunk.lock();
-                    let c = c.open();
+                let (finished, small) = {
+                    let mut held = chunk.lock();
+                    let c = held.open();
                     if !lit {
                         // Nothing in a surface chunk ever ticks or is saved: the
                         // ticks and post-processing marks of generation are dropped.
                         // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
                         c.extra = Default::default();
+                        c.fresh = None;
                         light::relight_chunk_standalone(c);
                         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                             l.normalize();
                         }
                     }
-                    c.clone()
+                    // The chunks beside it hardly need it any more, whoever it is for soon has it
+                    // packed: it is stowed away once, for all.
+                    match Stowed::pack(c) {
+                        Some(s) => match std::mem::replace(&mut *held, Made::Stowed(s.clone())) {
+                            Made::Open(c) => (*c, Some(s)),
+                            _ => unreachable!("it was opened"),
+                        },
+                        None => (c.clone(), None),
+                    }
                 };
                 let mut g = self.inner.lock();
                 let s = g.slots.get_mut(&p).unwrap();
@@ -1218,7 +1241,7 @@ impl Pipeline {
                 Self::collect(&mut g, p);
                 drop(g);
                 if wanted {
-                    self.deliver(p, finished);
+                    self.deliver(p, finished, small);
                 }
             }
             Job::Full(p) => {
@@ -1276,7 +1299,7 @@ impl Pipeline {
                 Self::collect(&mut g, p);
                 drop(g);
                 if wanted {
-                    self.deliver(p, finished);
+                    self.deliver(p, finished, None);
                 }
             }
         }
@@ -1449,14 +1472,15 @@ impl Pipeline {
     }
 
     /// To be called every five seconds: chunks that wait for a neighbour nobody has asked for yet
-    /// (the edge of what players see) leave the memory after a minute. At most `limit` at once.
+    /// (the edge of what players see) leave the memory after a minute, if nobody else keeps them (who
+    /// then sees to that). At most `limit` at once.
     /// Returns how many did.
     pub fn rest(&self, limit: usize) -> usize {
         let all: Vec<Small> = {
             let g = self.inner.lock();
             let of = |s: &Slot| match (&s.proto, &s.chunk) {
                 (Some(Held::Packed(k)), _) => Some(k.body.clone()),
-                (_, Some(c)) => c.try_lock().and_then(|c| c.packed()),
+                (_, Some(c)) => c.try_lock().and_then(|c| c.packed_alone()),
                 _ => None,
             };
             g.slots.values().filter(|s| !s.busy).filter_map(of).collect()
@@ -2054,6 +2078,25 @@ pub(super) mod tests {
         p.stop();
     }
 
+    /// A whole chunk that is asked for once more is handed over, also if the pipeline lets go of it just then, as the
+    /// last chunk beside it is whole too.
+    #[test]
+    fn asked_for_while_it_is_let_go() {
+        let (c, last, corner) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 1, z: 1 }, ChunkPos { x: -3, z: -3 });
+        let (host, p) = slow("pipe-let-go", Slow::default());
+        around(c, 1).filter(|q| *q != last).for_each(|q| p.request(q));
+        until("the first ones are not made", || p.stats().1 == 0);
+        // (As `tidy` forgets chunks nobody needs: this one is looked up for the request.)
+        p.inner.lock().slots.remove(&corner);
+        *host.slow.lock() = Some(corner);
+        p.request(c);
+        std::thread::sleep(Duration::from_millis(50));
+        p.request(last);
+        until("a request was forgotten", || p.stats().1 == 0);
+        assert_eq!(host.given.lock().iter().filter(|q| **q == c).count(), 2);
+        p.stop();
+    }
+
     struct Flat;
     impl crate::world::worldgen::own::MakesLand for Flat {
         fn make(&self, _: &crate::world::worldgen::own::Wanted) -> Result<crate::world::worldgen::own::Land, crate::world::worldgen::own::Trouble> {
@@ -2267,6 +2310,15 @@ pub(super) mod tests {
             }
         }
         eprintln!("land {land:016x}");
+        // And of how bright it is there, sky light and block light.
+        let mut light = 0xcbf29ce484222325u64;
+        for c in &order {
+            let chunks = sink_any.0.lock();
+            for l in chunks[c].sky.iter().chain(chunks[c].block_light.iter()) {
+                l.levels().into_iter().for_each(|two| light = (light ^ two as u64).wrapping_mul(0x100000001b3));
+            }
+        }
+        eprintln!("light {light:016x}");
         let delivered: usize = sink_any.0.lock().values().map(size).sum();
         let kept: usize = g.slots.values().filter_map(|s| s.chunk.as_ref()).map(|c| size(&c.lock().copy())).sum();
         let packed: usize = g

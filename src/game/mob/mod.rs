@@ -1212,7 +1212,7 @@ pub struct Cx<'a> {
 impl Cx<'_> {
     /// The blocks as who looks for a way sees them, with those of moving structures.
     pub fn ways(&self) -> ways::Ways<'_> {
-        ways::Ways::new(self.view, &self.scene.ships)
+        ways::Ways::new(self.view, self.scene.ships())
     }
     /// Whose doing some harm is (`DamageSource.getEntity`), in whatever dimension they are.
     pub fn doer(&self, d: &Damage) -> Option<&scene::Ent> {

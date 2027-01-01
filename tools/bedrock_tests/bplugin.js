@@ -621,7 +621,8 @@ async function atlas(c, run, pack, eye) {
   // Gold on the grass five blocks east and three south of the player.
   await run('/setblock ~5 ~-1 ~3 minecraft:gold_block')
   // On the screen it is a title with a mark, whose characters are pixels: the pack that came
-  // with it has a picture for each. A real title keeps its time, and the picture waits.
+  // with it has a picture for each. A real title's words go below it, as a
+  // subtitle with a mark; one too long for that keeps its time, and the picture waits.
   const sheets = {}
   for (const p of pack.all) for (const [n, f] of Object.entries(unzip(Buffer.concat(p.chunks.map(x => Buffer.from(x.payload)))))) sheets[n] = f
   const pictures = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint_pic_r_')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
@@ -638,7 +639,12 @@ async function atlas(c, run, pack, eye) {
     short(r) + ' ' + shown.map(s => s.length + 'x' + (s[10] || []).length) + ' ' + short(land))
   await run('/title @s times 0 20 0', 100)
   c.got.set_title = []
-  await run('/title @s title "Look here"', 50)
+  await run('/title @s subtitle "and there"', 50)
+  await run('/title @s title "Look here"', 1500)
+  const words = c.got.set_title.map(t => t.text), said = words.findIndex(t => t.startsWith('flint_pic_t_Look here\n'))
+  check('a short title stands beside a picture, for its time', said >= 0 && words[said].includes('and there') && words[said + 1].startsWith('flint_pic_r_') && words[said + 1].length > 1000 && !words.includes('Look here') && words.slice(said + 1).includes(''), short(words.map(t => t.slice(0, 40))))
+  c.got.set_title = []
+  await run('/title @s title "Look here, for this is more than stands beside it"', 50)
   await run('/atlas off', 600)
   const early = pictures().length
   await sleep(1200)

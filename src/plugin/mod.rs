@@ -56,6 +56,7 @@ pub mod in_hand;
 pub mod item_boards;
 pub mod item_lines;
 pub mod item_looks;
+pub mod item_pictures;
 pub mod item_uses;
 mod java;
 mod java_pack;
@@ -133,6 +134,8 @@ pub mod worn;
 pub mod zip;
 pub use evs::Evs;
 pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Standing, count_ticks, next_tick};
+#[cfg(test)]
+mod one_piece_tests;
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 #[cfg(test)]
@@ -950,6 +953,10 @@ pub trait Host {
     fn set_saved(&mut self, id: i32, saved: bool) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// Of an entity that is in the active area.
+    fn is_saved(&self, id: i32) -> bool {
+        true
+    }
     fn entity_by_uuid(&mut self, uuid: &str) -> Option<Entity> {
         None
     }
@@ -1190,6 +1197,10 @@ pub trait Host {
     fn select(&mut self, selector: &str, at: Location, by: Option<i32>) -> Result<Vec<Entity>, String> {
         Err("not supported".into())
     }
+    /// How many `select` would find.
+    fn count_entities(&mut self, selector: &str, at: Location, by: Option<i32>) -> Result<u32, String> {
+        Err("not supported".into())
+    }
     fn spawn_entity(&mut self, kind: &str, at: Location, data: Option<&str>) -> Result<i32, String> {
         Err("not supported".into())
     }
@@ -1365,6 +1376,16 @@ pub trait Host {
     }
     fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
         Err("not supported".into())
+    }
+    /// The bonus has its whole name, `create:grip`.
+    fn add_bonus(&mut self, entity: i32, attribute: &str, bonus: &AttributeBonus) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_bonus(&mut self, entity: i32, attribute: &str, id: &str) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn bonuses(&mut self, entity: i32, attribute: &str) -> Vec<AttributeBonus> {
+        Vec::new()
     }
     fn velocity(&mut self, id: i32) -> Option<Vec3> {
         None
@@ -1630,6 +1651,10 @@ pub trait Host {
         Err("not supported".into())
     }
     fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {}
+    /// An item as a slot shows it (the runtime checked the place).
+    fn show_item(&mut self, plugin: &str, id: i32, name: &str, item: item_pictures::OnScreen) -> Result<(), String> {
+        Err("not supported".into())
+    }
     /// The same for the picture that fills the screen.
     fn show_full_picture(&mut self, plugin: &str, id: i32, picture: FullPicture) -> Result<(), String> {
         Err("not supported".into())
@@ -1754,6 +1779,9 @@ pub trait Host {
     }
     /// (Of these, those with a dimension are about what it has for itself, wherever it has that.)
     fn time_of_day(&self, dimension: Option<Dimension>) -> u32 {
+        0
+    }
+    fn day(&self, dimension: Option<Dimension>) -> u64 {
         0
     }
     fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), String> {
@@ -2242,6 +2270,8 @@ pub struct Screens {
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
+    /// The items among those (`show_item`), and those whose pictures are still on their way.
+    pub items: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), item_pictures::OnScreen>>,
     /// Whose picture fills a player's screen.
     pub full_pictures: std::collections::BTreeMap<i32, String>,
     /// Who holds a player still (`hold_still`).

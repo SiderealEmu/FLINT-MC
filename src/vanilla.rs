@@ -113,15 +113,34 @@ fn sha1_of(bytes: &[u8]) -> String {
     crate::skin::hex(&<sha1::Sha1 as sha1::Digest>::digest(bytes))
 }
 
+/// The seconds between the tries to get the server jar: without it there is no server, and a
+/// network that has only just come up may not find Mojang yet.
+const JAR_WAITS: [u64; 3] = [2, 5, 10];
+
 fn download() -> Result<Vec<u8>, String> {
-    let fail = |e: String| format!("cannot download {JAR_URL}: {e}. Put the {VERSION} server jar somewhere and set FLINT_SERVER_JAR to its path");
-    let mut resp = get(JAR_URL, 600).call().map_err(|e| fail(e.to_string()))?;
-    let jar = resp.body_mut().with_config().limit(256 << 20).read_to_vec().map_err(|e| fail(e.to_string()))?;
-    let hash = sha1_of(&jar);
-    if hash != JAR_SHA1 {
-        return Err(fail(format!("SHA-1 is {hash}, expected {JAR_SHA1}")));
+    let once = || {
+        let jar = get(JAR_URL, 600).call().and_then(|mut r| r.body_mut().with_config().limit(256 << 20).read_to_vec());
+        // (A refusal stays one.)
+        let jar = jar.map_err(|e| (e.to_string(), !matches!(e, ureq::Error::StatusCode(400..=428))))?;
+        let hash = sha1_of(&jar);
+        if hash == JAR_SHA1 { Ok(jar) } else { Err((format!("SHA-1 is {hash}, expected {JAR_SHA1}"), true)) }
+    };
+    let jar = patiently(&JAR_WAITS.map(std::time::Duration::from_secs), once);
+    jar.map_err(|e| format!("cannot download {JAR_URL}: {e}. Put the {VERSION} server jar somewhere and set FLINT_SERVER_JAR to its path"))
+}
+
+/// What `once` gets, which is tried again after each of the `waits` while it fails and says that
+/// it may go better the next time.
+fn patiently<T>(waits: &[std::time::Duration], mut once: impl FnMut() -> Result<T, (String, bool)>) -> Result<T, String> {
+    for wait in waits {
+        match once() {
+            Ok(got) => return Ok(got),
+            Err((e, true)) => log::warn!("The download failed ({e}), trying again in {} s", wait.as_secs()),
+            Err((e, false)) => return Err(e),
+        }
+        std::thread::sleep(*wait);
     }
-    Ok(jar)
+    once().map_err(|(e, _)| e)
 }
 
 /// Writes the packs from a server jar: the bundler jar Mojang publishes, or the server jar
@@ -320,6 +339,12 @@ struct Entry<'a> {
     offset: u32,
 }
 
+/// One file out of a zip.
+pub fn file_in(zip: &[u8], name: &str) -> Option<Vec<u8>> {
+    let zip = Zip::parse(zip).ok()?;
+    zip.read(zip.find(name)?).ok()
+}
+
 /// Just enough of a zip reader for Mojang's jars (stored and deflated entries, no zip64).
 struct Zip<'a> {
     data: &'a [u8],
@@ -389,6 +414,24 @@ impl<'a> Zip<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_failed_download_is_tried_again_unless_it_was_refused() {
+        // How often it is asked for when these are the answers, and what comes of it.
+        let of = |answers: &[Result<u8, (&str, bool)>]| {
+            let mut asked = 0;
+            let got = super::patiently(&[std::time::Duration::ZERO; 2], || {
+                asked += 1;
+                answers[asked - 1].map_err(|(e, again)| (e.to_string(), again))
+            });
+            (asked, got)
+        };
+        let lost = Err(("no such host", true));
+        assert_eq!(of(&[Ok(1)]), (1, Ok(1)));
+        assert_eq!(of(&[lost, lost, Ok(2)]), (3, Ok(2)));
+        assert_eq!(of(&[lost, lost, lost]), (3, Err("no such host".to_string())));
+        assert_eq!(of(&[lost, Err(("http status: 404", false)), Ok(3)]), (2, Err("http status: 404".to_string())));
+    }
+
     #[test]
     fn packs_hold_vanilla_files() {
         let d = super::datapack();

@@ -6,6 +6,8 @@ state, on any face and spot of it, from any direction, sneaking or not, in survi
   TRANSFORMERS=my:own,.. (tools that turn blocks into others by a data pack's own rules)
   STEPS=3 (so many clicks in every box, one after another, each with another item)
   DIG=1 (breaks the block instead, at one blow, with tools of all kinds)
+  INTO=1 (blocks of all kinds, put where something soft or wet is)
+  GRID=1 (each item that does something of its own on a block of each class, standing and sneaking: some 37 rounds from seed 0 on)
   ONLY=oak_slab,.. (items)  ON=candle,.. (blocks clicked)  OTHER=shield (other hand)  CASES=5,17 (only these boxes of the round)
 
 Both servers: a superflat world that does not pause when empty, offline mode, spawn protection off
@@ -14,6 +16,8 @@ else there. A round is 756 closed boxes of bedrock with a few blocks in each; th
 middle with a long arm and clicks once in every box. The blocks of every box, what the player holds
 afterwards and what came into being are compared. What differs is played again a few times: what rolls
 dice comes out alike sooner or later.
+What hangs or stands by where the head looks (signs, banners, torches, skulls, paintings) often comes out
+another way on vanilla here, as if it went by an older look of this test player: Flint goes by the one sent.
 """
 import json
 import math
@@ -71,17 +75,26 @@ if AIR:
     ITEMS = '''bucket bucket bucket bucket water_bucket water_bucket lava_bucket powder_snow_bucket cod_bucket axolotl_bucket tadpole_bucket milk_bucket oak_boat oak_boat bamboo_raft oak_chest_boat lily_pad lily_pad
 glass_bottle glass_bottle glass_bottle frogspawn frogspawn ender_eye ender_pearl snowball egg experience_bottle splash_potion wind_charge firework_rocket fishing_rod map writable_book goat_horn bundle iron_helmet elytra
 apple crossbow bow trident spyglass shield brush pig_spawn_egg cod_spawn_egg minecart stone stick air'''.split()
+# INTO=1: blocks of all kinds, put where something soft or wet is already.
+INTO, SOFT = 'INTO' in os.environ, '''water water water water lava lava snow snow short_grass fern tall_grass large_fern dead_bush seagrass tall_seagrass kelp kelp_plant fire soul_fire vine glow_lichen
+sculk_vein resin_clump light structure_void bubble_column leaf_litter crimson_roots warped_roots nether_sprouts hanging_roots short_dry_grass tall_dry_grass bush pale_hanging_moss cobweb powder_snow
+oak_slab candle sea_pickle pink_petals turtle_egg scaffolding tube_coral dead_tube_coral_fan torch redstone_wire rail tripwire'''.split()
+# GRID=1: all of these on a block of each class.
+GRID, GRIDS, ACTS = 'GRID' in os.environ, [], '''iron_axe iron_shovel iron_hoe shears honeycomb bone_meal flint_and_steel fire_charge potion glass_bottle bucket water_bucket lava_bucket powder_snow_bucket
+brush ink_sac glow_ink_sac red_dye debug_stick lead compass filled_map written_book writable_book enchanted_book book music_disc_13 ender_eye end_crystal armor_stand item_frame painting firework_rocket
+pig_spawn_egg minecart name_tag candle oak_sign oak_hanging_sign white_banner shulker_box wet_sponge skeleton_skull torch string cake glow_berries oak_slab stone_pressure_plate stick air'''.split()
 IN = (1.5, 1.0, 1.5)  # (Where the player's feet are.)
 OFF = ['shield', 'torch', 'stone', 'bone_meal', 'oak_slab']
 
 
 class Click:
     """A box and the click in it."""
-    def __init__(self, blocks, r):
+    def __init__(self, blocks, r, nth=None):
         def one(names): return r.choice([n for n in names if n in blocks.states])
         item = r.choice(os.environ['ONLY'].split(',')) if 'ONLY' in os.environ else r.choice(ITEMS) if r.random() < 0.75 else r.choice(EVERY)
         # (Java's game uses these up in a second message, after the click on the block.)
         while not AIR and 'BEDROCK' in os.environ and re.search('bucket|boat|raft|lily_pad|glass_bottle|frogspawn', item) and 'ONLY' not in os.environ: item = r.choice(ITEMS)
+        if INTO and 'ONLY' not in os.environ: item = r.choice([i for i in EVERY if i in blocks.states])
         extra = r.choice(MORE.get(item, ['']))
         if DIG and 'ONLY' not in os.environ:
             item = r.choice(TOOLS)
@@ -95,23 +108,33 @@ class Click:
         if item in blocks.states and r.random() < 0.25: on = item
         self.blocks = {(2, 1, 2): blocks.pick(r, r.choice(boxes.UNDER), True), (2, 2, 2): blocks.pick(r, on, r.random() < 0.35)}
         self.target = (2, 2, 2)
+        if nth is not None:
+            item, kind, sneak = GRIDS[nth % len(GRIDS)]
+            extra = r.choice(MORE.get(item, ['']))
+            self.item = item + ('[' + extra.replace(':', '=', 1) + ']' if extra else '') + (' 1' if item in SINGLE else ' 2')
+            self.blocks[2, 2, 2] = blocks.pick(r, r.choice(kind), False)
         for _ in range(r.choice([0, 0, 1, 2, 5, 9])):
             at = tuple(r.choice([1, 2, 3]) for _ in range(3))
             if at != self.target: self.blocks[at] = blocks.pick(r, one(ON + boxes.UNDER), r.random() < 0.7)
         # (These blow up here, and set fires by dice.)
         self.blocks = {p: re.sub(r'charges=\d', 'charges=0', b) for p, b in self.blocks.items()}
-        if r.random() < 0.25:
+        if r.random() < 0.25 and nth is None:
             self.target = r.choice([(2, 1, 2), (1, 0, 2), (0, 2, 2), (2, 4, 2)])  # (The ground, or a wall.)
             if self.target != (2, 1, 2): self.blocks[self.target] = blocks.pick(r, r.choice(['stone', 'dirt', 'oak_log', 'glass', 'oak_leaves', 'jungle_log']), True)
             self.face = {(2, 1, 2): 1, (1, 0, 2): 1, (0, 2, 2): 5, (2, 4, 2): 0}[self.target]
         else:
             self.face = r.choice([0, 1, 1, 2, 3, 4, 5])
+        if INTO:
+            # (Most of what is put somewhere goes to the block before the face that is clicked.)
+            axis, high = [(1, 0), (1, 1), (2, 0), (2, 1), (0, 0), (0, 1)][self.face]
+            into = tuple(v + (2 * high - 1) * (i == axis) for i, v in enumerate(self.target))
+            if all(1 <= v <= 3 for v in into): self.blocks[into] = blocks.pick(r, r.choice(SOFT), False)
         spot = [r.choice([0.0, 0.1, 0.3, 0.45, 0.5, 0.55, 0.7, 0.9, 1.0]) for _ in range(3)]
         axis, high = [(1, 0), (1, 1), (2, 0), (2, 1), (0, 0), (0, 1)][self.face]
         if r.random() < 0.8: spot[axis] = float(high)
         self.spot = spot
         self.yaw, self.pitch = round(r.uniform(-180, 180), 1), round(r.choice([r.uniform(-90, 90), r.uniform(-40, 40)]), 1)
-        self.sneak = r.random() < 0.3
+        self.sneak = r.random() < 0.3 if nth is None else sneak
         if AIR:
             self.blocks = {p: b for p, b in self.blocks.items() if p not in ((1, 1, 1), (1, 2, 1))}
             to = [a + b - c for a, b, c in zip(self.target, spot, IN)]
@@ -124,7 +147,8 @@ class Click:
         return [f'setblock {" ".join(str(a + b) for a, b in zip(at, p))} {b} strict' for p, b in self.blocks.items()]
 
     def hold(self):
-        return [f'clear {ME}', f'gamemode {self.mode} {ME}', f'item replace entity {ME} weapon.mainhand with {self.item}', f'item replace entity {ME} weapon.offhand with {self.other}']
+        # (Milk may have washed away what keeps the player alive.)
+        return [f'effect give {ME} resistance infinite 4 true', f'clear {ME}', f'gamemode {self.mode} {ME}', f'item replace entity {ME} weapon.mainhand with {self.item}', f'item replace entity {ME} weapon.offhand with {self.other}']
 
     def __str__(self):
         if self.later: return self.told() + ''.join(f'\n   then {c.told().split("; ")[0]}' for c in self.later)
@@ -163,7 +187,7 @@ class Player(javabot.Client):
         return until is None
 
     def stand(self, at):
-        if not self.take(5, lambda: self.pos and max(abs(a - b) for a, b in zip(self.pos, at)) < 0.01): raise RuntimeError('never got there')
+        return self.take(2, lambda: self.pos and max(abs(a - b) for a, b in zip(self.pos, at)) < 0.01)
 
     def turn(self, c):
         self.sneak(c.sneak)
@@ -216,7 +240,9 @@ class Hands:
         self.wrong += len(wrong)
         if not wrong: self.names |= {real[p][0]: known[p][0] for p in real}
 
-    def stand(self, at): self.tell(Do='stand', Place=at)
+    def stand(self, at):
+        self.tell(Do='stand', Place=at)
+        return True
 
     def turn(self, c): self.tell(Do='turn', Yaw=c.yaw, Pitch=c.pitch, Sneak=c.sneak)
 
@@ -248,8 +274,11 @@ def play(side, clicks):
             # (Blocks are put by where the head looks, and vanilla turns it in the player's own tick.)
             if AIR:
                 there = [a + b for a, b in zip(boxes.corner(k), IN)]
-                r(f'tp {ME} {" ".join(map(str, there))} {d.yaw} {d.pitch}')
-                side.player.stand(there)
+                # (An ender pearl thrown in the box before may take the player away again.)
+                for _ in range(5):
+                    r(f'tp {ME} {" ".join(map(str, there))} {d.yaw} {d.pitch}')
+                    if side.player.stand(there): break
+                else: raise RuntimeError(f'never got to box {k}, the one before: {clicks[k - 1]}')
             side.player.turn(d)
             r(f'function b:u{k}_{i}')
             time.sleep(0.01)
@@ -264,7 +293,8 @@ def play(side, clicks):
     # (A Bedrock player's id is another one.)
     for box in out: box.update({at: re.sub(r'"Owner": \[[^]]*\]', '"Owner"', v if isinstance(v, str) else json.dumps(v)) for at, v in box.items() if 'Owner' in str(v)})
     for k, h in held.items():
-        for i, x in enumerate(h): out[k][f'{"other" if i % 2 else "held"} {i // 2 + 1}'] = x if x != '{}' else ''
+        # (How many maps each world has already does not matter.)
+        for i, x in enumerate(h): out[k][f'{"other" if i % 2 else "held"} {i // 2 + 1}'] = re.sub(r'"map_id": "\d+"', '"map_id"', x) if x != '{}' else ''
     return out
 
 
@@ -281,12 +311,31 @@ def items_of(reports):
         if comps.get('minecraft:max_stack_size', 1) == 1: SINGLE.add(f[:-5])
 
 
+def classes_of(blocks, reports):
+    """The blocks of each class (which class a block is of stands in one of Flint's own tables)."""
+    with open(f'{reports}/registries.json') as f: ids = json.load(f)['minecraft:block']['entries']
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../src/assets/block_extra.bin'), 'rb') as f: raw = f.read()
+    at, out = 2, {}
+    for name in sorted(ids, key=lambda n: ids[n]['protocol_id']):
+        at += 16
+        said = []
+        for _ in range(2):
+            said.append(raw[at + 1:at + 1 + raw[at]].decode())
+            at += 1 + raw[at]
+        if name.split(':')[1] in blocks.states: out.setdefault(said[0], []).append(name.split(':')[1])
+    return [out[k] for k in sorted(out)]
+
+
 def main():
     ports, password, reports, worlds = [p.split(':') for p in sys.argv[1:3]], sys.argv[3], sys.argv[4], sys.argv[5:7]
     rounds, seed = (int(sys.argv[i]) if len(sys.argv) > i else d for i, d in ((7, 1), (8, 1)))
     items_of(reports)
     block_fuzz.OUT = OUT
     blocks = Blocks(reports)
+    if GRID:
+        GRIDS.extend((i, k, s) for i in (os.environ['ONLY'].split(',') if 'ONLY' in os.environ else ACTS) for k in classes_of(blocks, reports) for s in (False, True))
+        random.Random(1).shuffle(GRIDS)
+        print(f'{len(GRIDS)} clicks wait, {math.ceil(len(GRIDS) / CELLS)} rounds')
     sides = [Side(p[1], password, w) for p, w in zip(ports, worlds)]
     for s, p in zip(sides, ports):
         r = s.rcon.cmd
@@ -294,6 +343,9 @@ def main():
         r('tick rate 20')
         s.player = Hands(*os.environ['BEDROCK'].split(',')) if 'BEDROCK' in os.environ and s is sides[1] else Player(int(p[0]))
         s.player.take(3)
+        if isinstance(s.player, Player) and ': 0.0f' in r(f'data get entity {ME} Health'):
+            s.player.send(12, b'\0')
+            s.player.take(1)
         x, y, z = STAND
         r(f'forceload add 0 0 {boxes.CHUNKS * 16 - 1} 31')
         r(f'setblock {int(x)} {int(y) - 1} {int(z)} barrier')
@@ -308,7 +360,7 @@ def main():
     only = [int(k) for k in os.environ.get('CASES', '').split(',') if k]
     with ThreadPoolExecutor(2) as pool:
         for n in range(seed, seed + rounds):
-            clicks = [Click(blocks, random.Random(n * 100000 + k)) for k in range(CELLS)]
+            clicks = [Click(blocks, random.Random(n * 100000 + k), n * CELLS + k if GRID else None) for k in range(CELLS)]
             for k, c in enumerate(clicks):
                 for i in range(1, STEPS):
                     c.later.append(Click(blocks, random.Random(n * 100000 + k + i * 10000000)))

@@ -49,7 +49,7 @@ impl<'s> Density<'s> {
     pub fn new(of: &'s Sampler, ctx: &mut Ctx, all: &Volume, layers: i32) -> Self {
         let mut d = Self::with(of, ctx, &Volume { size_y: layers, ..*all }, NO_GROUND);
         if let Some(cell) = d.cell {
-            let bounds = d.bounds(ctx, cell);
+            let bounds = Self::bounds(of, ctx, &d.vol, cell);
             d.sample_cells(ctx, cell, &bounds, |i| {
                 if i.min > MARGIN {
                     Some(SOLID)
@@ -66,14 +66,14 @@ impl<'s> Density<'s> {
     /// Of an ore vein: of the blocks of `vol` (and a few above it), where those of 0 or less may be any
     /// other number of 0 or less. None if there are no others.
     pub fn above_zero(of: &'s Sampler, ctx: &mut Ctx, vol: &Volume) -> Option<Self> {
+        let none = |i: &Interval| (i.max < -MARGIN).then_some(NONE);
+        let (cell, whole) = Self::cells(of, vol);
+        let bounds = cell.map(|cell| Self::bounds(of, ctx, &whole, cell));
+        if bounds.as_ref().is_some_and(|b| b.iter().all(|i| none(i).is_some())) {
+            return None;
+        }
         let mut d = Self::with(of, ctx, vol, ALL_VEIN);
-        if let Some(cell) = d.cell {
-            let bounds = d.bounds(ctx, cell);
-            let none = |i: &Interval| (i.max < -MARGIN).then_some(NONE);
-            if bounds.iter().all(|i| none(i).is_some()) {
-                ctx.release(d.values);
-                return None;
-            }
+        if let (Some(cell), Some(bounds)) = (cell, bounds) {
             d.sample_cells(ctx, cell, &bounds, none);
         }
         if d.values.iter().all(|&v| v <= 0.0) {
@@ -89,7 +89,8 @@ impl<'s> Density<'s> {
         Self::with(of, ctx, vol, f32::NAN)
     }
 
-    fn with(of: &'s Sampler, ctx: &mut Ctx, vol: &Volume, no_number: f32) -> Self {
+    /// The size of the cells, if there are any, and the volume with whole ones.
+    fn cells(of: &Sampler, vol: &Volume) -> (Option<[i32; 3]>, Volume) {
         let cell = cell_of(of).filter(|c| {
             [(vol.min_x, vol.size_x, vol.step_x), (vol.min_y, c[1], vol.step_y), (vol.min_z, vol.size_z, vol.step_z)]
                 .iter()
@@ -97,7 +98,11 @@ impl<'s> Density<'s> {
                 .all(|(&(min, size, step), &c)| step == 1 && c > 0 && min % c == 0 && size % c == 0)
         });
         let layers = cell.map_or(vol.size_y, |c| (vol.size_y + c[1] - 1) / c[1] * c[1]);
-        let vol = Volume { size_y: layers, ..*vol };
+        (cell, Volume { size_y: layers, ..*vol })
+    }
+
+    fn with(of: &'s Sampler, ctx: &mut Ctx, vol: &Volume, no_number: f32) -> Self {
+        let (cell, vol) = Self::cells(of, vol);
         let mut values = ctx.acquire(vol.size());
         match cell {
             None => {
@@ -166,9 +171,9 @@ impl<'s> Density<'s> {
     }
 
     /// What the values can be in each cell.
-    fn bounds(&self, ctx: &mut Ctx, cell: [i32; 3]) -> Vec<Interval> {
-        ctx.whole = Some(self.vol);
-        let bounds = bound::in_cells(self.of, ctx, &self.vol, cell);
+    fn bounds(of: &Sampler, ctx: &mut Ctx, vol: &Volume, cell: [i32; 3]) -> Vec<Interval> {
+        ctx.whole = Some(*vol);
+        let bounds = bound::in_cells(of, ctx, vol, cell);
         ctx.whole = None;
         bounds
     }

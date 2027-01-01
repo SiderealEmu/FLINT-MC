@@ -246,6 +246,9 @@ pub struct Player {
     pub late_dig: Option<Dig>,
     /// A plugin's block took the last click, which a Java client does not know.
     pub answered: Option<Answered>,
+    /// The tick in which a click of the main hand did something, which ends the press
+    /// (`sim/press.rs`).
+    pub main_did: Option<u64>,
     /// Items whose rest a Java client has yet to be told the end of, and the tick of it.
     pub resting: Vec<(std::borrow::Cow<'static, str>, u64)>,
     pub using: Option<Using>,
@@ -300,6 +303,8 @@ pub struct Player {
     /// What the attributes count as worn (`lastEquipmentItems`, in the order of `equipment`).
     pub worn: [ItemStack; 8],
     pub attr_values: [f64; super::attribute::COUNT],
+    /// What plugins add to them for the moment (`add-bonus`): the attribute, and what it is.
+    pub bonuses: Vec<(u8, super::attribute::Modifier)>,
     /// The scale the player's box has: the attribute as it was when the last turn ended
     /// (`refreshDimensions`).
     pub scale_now: f64,
@@ -769,6 +774,7 @@ impl Player {
             attrs: Vec::new(),
             attrs_used: 0,
             attr_values: super::attribute::values(&[]),
+            bonuses: Vec::new(),
             scale_now: 1.0,
             attrs_sent: Vec::new(),
             attrs_changed: false,
@@ -820,6 +826,7 @@ impl Player {
             dug: Default::default(),
             late_dig: None,
             answered: None,
+            main_did: None,
             resting: Vec::new(),
             using: None,
             meal: Default::default(),

@@ -271,6 +271,8 @@ struct Conn {
     sock: Option<Arc<UdpSocket>>,
     link: Link,
     cfg: Arc<Config>,
+    /// The player asked to swap the two hands and has not been told yet what they hold now.
+    hands_swap: bool,
     /// The server's view distance as it is now.
     server_view: i32,
     /// Where a plugin has the compass point, instead of to the world spawn.
@@ -350,6 +352,8 @@ struct Conn {
     /// The parts of the screen `/hud` hid, a bit for each, and what `/inputpermission` keeps the
     /// player's keys from.
     hidden_hud: u32,
+    /// It sits on something that isn't alive: no hearts of a mount on its screen (`seat_hearts`).
+    on_seat: bool,
     locks: u32,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
@@ -365,6 +369,8 @@ struct Conn {
     /// crosshair (which decides for `SwordPlace::Auto`).
     sword_place: SwordPlace,
     no_crosshair: bool,
+    /// A plugin had a picture beside the hotbar, so the indicator stays away from there.
+    hotbar_side_taken: bool,
     events: Option<crate::game::EventRx>,
     own_body: own_body::OwnBody,
     helmet_view: own_body::HelmetView,
@@ -709,15 +715,21 @@ fn raw_stick(r: &mut Reader) -> DResult<[f32; 2]> {
     Ok([r.f32_le()?, r.f32_le()?])
 }
 
-/// The experiments that are on, and whether any ever was: none, but for blocks that need one.
-fn put_experiments(b: &mut Vec<u8>) {
-    let needed = super::custom_blocks::needs_experiment();
-    b.u32_le(needed as u32);
-    if needed {
-        b.str(super::custom_blocks::EXPERIMENT);
+/// The experiment (1.26.70) with which the game lets anything into the off hand, uses it from there
+/// and swaps the two hands. Without it Mojang's server refuses all of that, and so does the game.
+const OFFHAND_PARITY: &str = "offhand_parity";
+
+/// The experiments that are on, and whether any ever was: none, but for blocks that need one and
+/// for `[combat] bedrock_offhand`.
+fn put_experiments(b: &mut Vec<u8>, any_offhand: bool) {
+    let blocks = super::custom_blocks::needs_experiment().then_some(super::custom_blocks::EXPERIMENT);
+    let on = blocks.into_iter().chain(any_offhand.then_some(OFFHAND_PARITY));
+    b.u32_le(on.clone().count() as u32);
+    for name in on.clone() {
+        b.str(name);
         b.bool(true);
     }
-    b.bool(needed);
+    b.bool(on.count() > 0);
 }
 
 impl Conn {
@@ -733,6 +745,7 @@ impl Conn {
             sock,
             link,
             cfg,
+            hands_swap: false,
             server_view: radius,
             own_compass: None,
             game,
@@ -783,6 +796,7 @@ impl Conn {
             in_scene: false,
             other_angle: false,
             hidden_hud: 0,
+            on_seat: false,
             locks: 0,
             titles: pictures::Titles::default(),
             pictures_sent: false,
@@ -790,6 +804,7 @@ impl Conn {
             look_sent: false,
             sword_place,
             no_crosshair: false,
+            hotbar_side_taken: false,
             events: None,
             own_body: Default::default(),
             helmet_view: Default::default(),
@@ -1463,10 +1478,16 @@ impl Conn {
         self.own_hull = super::hull::offered() && plugins;
     }
 
+    /// Whether this server lets Bedrock players hold anything in the off hand.
+    fn any_offhand(&self) -> bool {
+        self.cfg.combat.rules().is_ok_and(|r| r.any_offhand)
+    }
+
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack
     /// exchange.
     fn pack_stack(&mut self) {
         let (packs, required) = self.packs();
+        let any_offhand = self.any_offhand();
         self.send(RESOURCE_PACK_STACK, |b| {
             b.bool(required);
             b.uvar(packs.len() as u32);
@@ -1476,7 +1497,7 @@ impl Conn {
                 b.str(""); // sub-pack
             }
             b.str("*"); // base game version: any, as Mojang's server sends
-            put_experiments(b);
+            put_experiments(b, any_offhand);
             b.u8(0); // editor pack types
         });
     }
@@ -1959,6 +1980,7 @@ impl Conn {
         if let Some(day) = rules.iter_mut().find(|r| r.0 == super::rules::DAY) {
             day.1 = super::rules::Rule::Bool(day_cycle);
         }
+        let any_offhand = self.any_offhand();
         let newcomers = game_type(join.default_gamemode);
         self.default_gamemode = join.default_gamemode;
         self.send(START_GAME, |b| {
@@ -1998,7 +2020,7 @@ impl Conn {
             // Game rules: every rule Mojang's server lists, so the client never falls back
             // on a default of its own. Coordinates show as on Java's F3 screen.
             super::rules::put(b, &rules);
-            put_experiments(b);
+            put_experiments(b, any_offhand);
             b.bool(false); // bonus chest
             b.bool(false); // start with map
             b.u8(1); // permissions: member
@@ -2733,6 +2755,8 @@ impl Conn {
             }
         }
         self.vehicle = v;
+        let seat = v.and_then(|(v, _)| self.mobs.get(&v)).is_some_and(|m| !super::mobs::has_hearts(m.ty));
+        self.seat_hearts(seat);
     }
 
     /// The vehicle part of the client's input: a boat in this player's hands is moved by the
@@ -3215,6 +3239,7 @@ impl Conn {
                 self.game.send(ToGame::Swing { id: self.id, reset: true });
             }
             if has(INPUT_SWAP_OFFHAND) {
+                self.hands_swap = true;
                 self.game.send(ToGame::SwapHands { id: self.id });
             }
         }
@@ -3353,12 +3378,19 @@ impl Conn {
         }
     }
 
-    /// Tell of what the client's chunks leave out.
-    fn tell_bared(&mut self, mut list: Vec<crate::game::SectionChange>) {
-        let hashes = data::java_to_bedrock();
-        for s in &mut list {
-            s.blocks.sort_by_key(|b| (hashes[b.1 as usize], b.0));
-            self.blocks_changed(s);
+    /// Tell of what the client's chunks leave out. (It is all plain rock.)
+    fn tell_bared(&mut self, list: Vec<crate::game::SectionChange>) {
+        for s in list {
+            // (Something else may be shown in its place.)
+            let (own, rock): (Vec<_>, Vec<_>) = s.blocks.iter().map(|b| (s.pos(b.0), b.1, b.2)).partition(|&(at, state, layer)| {
+                layer || self.shown_at(at, state) != state || self.mirages.lights.contains_key(&at) || self.falls.contains_key(&at)
+            });
+            for (at, state, layer) in own {
+                self.block_changed(at, state, layer);
+            }
+            if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+                self.blocks_of_section(s.section, rock);
+            }
         }
     }
 
@@ -3768,6 +3800,7 @@ impl Conn {
     fn chunks_there(&mut self, list: &[ChunkPos]) {
         self.border_chunks_sent(list);
         for p in list {
+            self.unveil_sides(*p);
             let (open, again) = self.bared.meet(&self.world, *p, |p| self.loaded.contains(p));
             self.tell_bared(open);
             for p in again {
@@ -3783,6 +3816,7 @@ impl Conn {
             self.show_mirages(&mut sea, &Default::default());
             if !self.mirages.is_empty() {
                 let near: Vec<_> = self.mirages.beside_chunk(*p).collect();
+                self.unveil_beside(near.iter().copied());
                 let bare = self.bared.beside(&self.world, near);
                 self.tell_bared(bare);
             }
@@ -3806,6 +3840,7 @@ impl Conn {
     /// (With `Event::BlockChanged::layer`.) `prompt`: the cubes of 16 blocks to draw at once.
     fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)], prompt: &std::collections::HashSet<[i32; 3]>) {
         // (What can be seen beside them is to be there.)
+        self.unveil_beside(list.iter().map(|b| (b.0, b.1)));
         let bare = self.bared.beside(&self.world, list.iter().map(|b| (b.0, b.1)));
         self.tell_bared(bare);
         // (In the order that packs best, as with real ones: `blocks::Shared`.)

@@ -176,6 +176,9 @@ mod plugin_effect_tests;
 mod plugin_belongings;
 mod plugin_tops;
 pub(crate) use plugin_belongings::read_data;
+mod plugin_bonuses;
+#[cfg(test)]
+mod plugin_bonus_tests;
 mod plugin_fallen;
 #[cfg(test)]
 mod plugin_fallen_tests;
@@ -510,6 +513,9 @@ pub mod plugin_skins;
 #[cfg(test)]
 mod plugin_skin_tests;
 mod plugin_scenes;
+mod plugin_shown_items;
+#[cfg(test)]
+mod plugin_shown_items_tests;
 #[cfg(test)]
 mod plugin_scene_tests;
 mod plugin_scores;
@@ -547,6 +553,9 @@ mod redstone_ore_tests;
 mod touch;
 #[cfg(test)]
 mod touch_tests;
+mod press;
+#[cfg(test)]
+mod press_tests;
 mod display;
 mod entity_fire;
 #[cfg(test)]
@@ -1184,7 +1193,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     let mut period = sim.tick_period();
     sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
     // Keeps the chunks around players loaded (everything else unloads when idle).
-    let mut keep = tokio::time::interval(Duration::from_secs(5));
+    let mut turns = land::Turns::begin();
+    let mut keep = tokio::time::interval(land::Turns::EVERY);
+    keep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // Whether the land is there for those who want to join.
     let mut door = tokio::time::interval(Duration::from_millis(5));
     door.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1332,10 +1343,11 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             }
             Turn::Keep => {
                 sim.cmd.control.begin();
-                sim.keep_land();
+                let due = turns.due();
+                sim.keep_land_of(due.clone());
                 // Each dimension's force-loaded chunks.
                 let here = sim.place();
-                for d in Dim::all() {
+                for d in Dim::all().filter(|_| land::Turns::whole(&due)) {
                     if sim.any_forced(d) {
                         sim.in_each_area(d, |s| s.keep_forced_loaded());
                     }
@@ -2729,7 +2741,7 @@ impl Sim {
                 let d = self.world.dim();
                 let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
-                if hand == 1 && self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) {
+                if hand == 1 && (self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) || self.main_hand_did(id)) {
                     if resend {
                         self.resend_block(id, [x, y, z]);
                         self.resend_block(id, commands::face_step([x, y, z], face));
@@ -2740,6 +2752,7 @@ impl Sim {
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
                 self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.plugin_clicked(None);
@@ -2747,6 +2760,7 @@ impl Sim {
                     // (Not if the item was used on it: the client does that too, and is done.)
                     let took = custom && self.click.by_block;
                     self.block_took_click(id, took.then_some(seq));
+                    self.main_hand_clicked(id, shown, true);
                 }
                 self.eng.actor = None;
                 // Bedrock's server sends nothing back when the click opened a screen.
@@ -2765,11 +2779,16 @@ impl Sim {
             }
             ToGame::UseItem { id, hand, seq } => {
                 let step = if hand == 0 { player::ClickStep::MainItem } else { player::ClickStep::OffItem };
-                if self.click_was_answered(id, step, seq) || self.meal_click(id, hand) {
+                if self.click_was_answered(id, step, seq) || self.meal_click(id, hand) || hand == 1 && self.main_hand_did(id) {
                     return self.ack(id, seq);
                 }
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
+                self.block_answered = None;
                 self.use_item(id, hand);
+                if hand == 0 {
+                    self.main_hand_clicked(id, shown, false);
+                }
                 self.ack(id, seq);
             }
             // (A Bedrock player's shield stays up while it sneaks.)
@@ -3113,10 +3132,16 @@ impl Sim {
                     }
                 }
             }
+            ToGame::InteractEntity { hand: 1, id, .. } if self.main_hand_did(id) => {}
             ToGame::InteractEntity { id, target, hand, at } => {
                 self.arm_click(id, hand);
+                let shown = self.screens_shown();
+                self.block_answered = None;
                 if !self.grip_clicked(id, target, hand, false) && self.within_border(id, target) && self.plugin_interact_entity(id, target, hand) {
                     self.interact_mob_at(id, target, hand, at)
+                }
+                if hand == 0 {
+                    self.main_hand_clicked(id, shown, true);
                 }
             }
             ToGame::LookAt { id, target } => self.touch_look(id, target),
@@ -3343,8 +3368,8 @@ impl Sim {
 
     #[allow(clippy::too_many_arguments)]
     fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
-        // (Who played a Bedrock world alone has no name in it.)
-        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
+        // (First, so that nothing of who is turned away stays here.)
+        let (language, played_on) = (self.tongue(uuid), self.game_of(uuid));
         // Vanilla reports activity when the session server confirms a login (online mode).
         if resume.is_none() && self.cmd.admin.settings.online_mode {
             self.cmd.control.notify().login_activity();
@@ -3398,7 +3423,6 @@ impl Sim {
         let accounts = self.cmd.admin.settings.online_mode;
         self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name && (!accounts || p.snap.edition == edition));
         let saved = self.away_back(uuid).or(saved);
-        let (language, played_on) = (self.tongue(uuid), self.game_of(uuid));
         // A resumed player keeps the entity id its client knows itself by.
         let id = match resume {
             Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
@@ -3413,6 +3437,9 @@ impl Sim {
             // of another one then, as of all the rest.)
             _ => self.alloc_id(),
         };
+        // (Who played a Bedrock world alone has no name in it. They have it only once, so nobody gets it
+        // who is turned away.)
+        let saved = saved.or_else(|| crate::world::crossing::claim(&self.world.dir, &name, self.cmd.admin.is_op(uuid, &name)));
         // Whether they were here before the update, and never left as far as anybody knows; and
         // whether their game joins anew for it.
         let stays = resume.is_some() || self.expects(uuid);
@@ -3780,7 +3807,8 @@ impl Sim {
         // Vanilla `MinecraftServer.tickChildren`: functions (`#minecraft:load` after a reload,
         // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
         // level ticks (the overworld's moves the game time on).
-        self.enter_lightly(Dim::Overworld);
+        // (In the first of its areas, if it is in any: that has the level's own dice.)
+        self.go_back((Dim::Overworld, 0));
         let first = self.prepare_levels();
         self.give_bonus_chest();
         if runs {
@@ -3854,6 +3882,7 @@ impl Sim {
         }
         self.tick_all_maps(&ticked);
         self.tick_plugin_scenes();
+        self.tick_shown_items();
         self.tick_plugin_skins();
         self.tick_repaint();
         for d in ticked.into_iter().filter(|_| !to_the_end) {
@@ -4125,6 +4154,9 @@ impl Sim {
         self.tell_places();
         self.scene_rests();
         self.flush();
+        // (Whoever has walked into another section was there before those who come between two ticks.)
+        self.mobs.list.settle();
+        self.entities.settle();
     }
 
     /// After a tick: light what has waited long enough for it, where it is much on a thread that helps,
@@ -4132,6 +4164,7 @@ impl Sim {
     fn light_up_in_time(&mut self) {
         let before = std::mem::take(&mut self.lighting);
         for world in Dim::all().filter_map(|d| self.worlds.opened(d)) {
+            world.light_of_the_next_tick();
             if !world.light_up_in_time() {
                 continue;
             }
@@ -4202,10 +4235,7 @@ impl Sim {
         self.tickers.set(list);
         self.containers.in_order(&self.tickers);
         if self.tickers.watched_too_many() {
-            self.world.unwatch_blocks();
-            for pos in self.tickers.sleepers() {
-                self.wake_machine(&pos);
-            }
+            self.watch_anew();
         }
         self.ticking = active;
         for pos in lost {
@@ -4429,15 +4459,22 @@ impl Sim {
         self.tickers.wake(pos);
     }
 
+    /// The world forgets which blocks were watched: whoever rests by some has a turn, and says so again.
+    fn watch_anew(&mut self) {
+        self.world.unwatch_blocks();
+        for pos in self.tickers.sleepers() {
+            self.wake_machine(&pos);
+        }
+        self.wake_all_beside();
+    }
+
     /// Those that rest beside a block or a container that has changed have a turn again.
     fn wake_sleepers(&mut self) {
         for p in self.containers.news() {
             self.wake_machine(&p);
             self.tickers.changed(&p);
         }
-        for p in self.world.watched_changes() {
-            self.tickers.changed(&p);
-        }
+        self.wake_by_blocks();
     }
 
     /// The same for hoppers with an item on them or the chest of a vehicle beside them.
@@ -5425,6 +5462,13 @@ impl Sim {
     /// A block entity about to be removed with its block: open screens on it close (their
     /// changes written back) and its saved data is returned.
     fn take_block_entity(&mut self, pos: [i32; 3]) -> Option<crate::nbt::Compound> {
+        self.leave_block_entity(pos);
+        let [x, y, z] = pos;
+        self.world.block_entity(x, y, z)
+    }
+
+    /// The same for one whose data nobody wants.
+    fn leave_block_entity(&mut self, pos: [i32; 3]) {
         // Its lid falls with it: no closing animation or sound (vanilla `stopOpen`'s `remove`).
         self.openers.remove(&pos);
         let viewers: Vec<i32> = self.players.values().filter(|p| p.menu.block == Some(pos) || p.menu.sources.contains(&Store::Block(pos))).map(|p| p.snap.id).collect();
@@ -5433,8 +5477,6 @@ impl Sim {
         }
         self.store_container(pos, true);
         self.flush_spawner(pos);
-        let [x, y, z] = pos;
-        self.world.block_entity(x, y, z)
     }
 
     /// Vanilla `Containers.dropContents`: each stack spills in random clumps of 10 to 30.
@@ -5631,7 +5673,7 @@ impl Sim {
         let pass = pass || face == 1 && NOTE_BLOCK_TOPS.has(stack.id) && kind::of(clicked) == kind::Kind::NoteBlock;
         // Block interactions first (doors, gates...), unless sneaking with something in hand.
         if (!sneaking || both_empty) && !pass {
-            if self.use_on_fire_block(id, slot, [x, y, z], clicked) {
+            if self.use_on_fire_block(id, slot, [x, y, z], clicked) || self.light_tnt_with_item(id, slot, [x, y, z], clicked) {
                 return self.adv_used_on_block([x, y, z], &stack);
             }
             // `FenceBlock.useWithoutItem`: a click on a fence ties what the player holds on
@@ -5744,9 +5786,6 @@ impl Sim {
                 self.adv_used_on_block([x, y, z], &stack);
             }
             return;
-        }
-        if self.light_tnt_with_item(id, slot, [x, y, z], clicked) {
-            return self.adv_used_on_block([x, y, z], &stack);
         }
         match self.item_on_fire_block(id, slot, [x, y, z], clicked, face) {
             Some(true) => return self.adv_used_on_block([x, y, z], &stack),
@@ -5918,6 +5957,10 @@ impl Sim {
         let Some(changes) = place::place(&world, &c, block, wall_block, info.name) else { return };
         let Some(changes) = self.fit_in(changes) else { return };
         let main = changes[0];
+        // (`Level.setBlock` says no to what is there already: a vine that finds no further side.)
+        if self.bs([main.0, main.1, main.2]) == main.3 {
+            return;
+        }
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
         }

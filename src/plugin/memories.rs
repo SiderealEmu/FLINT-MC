@@ -3,10 +3,11 @@
 //!
 //! A plugin tells once what it brings to the game, and reads its files once. All of what that
 //! took stays in its memory, and WebAssembly has no way to give it back: of 100 MB that 28
-//! plugins had, 70 were not looked at again. So half a minute after the start their memory is put
-//! away, a little of it in each tick, and what they do look at is back at once. From then on it is
-//! looked after once a minute: when a plugin has clearly more of its own again than it usually
-//! needs, that is put away as well. When the last player has left and the game stops, all of it goes.
+//! plugins had, 70 were not looked at again. So it is put away as soon as a plugin is done with a step
+//! of the start (`step_done`), and once more half a minute later, a little of it in each tick. What
+//! they do look at is back at once. From then on it is looked after once a minute: when a plugin has
+//! clearly more of its own again than it usually needs, that is put away as well. When the last
+//! player has left and the game stops, all of it goes.
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use linux::*;
@@ -104,11 +105,28 @@ mod linux {
     }
 
     impl Memories {
+        /// How much of them takes memory of the server's own.
+        #[cfg(test)]
+        pub fn own(&self) -> usize {
+            self.all.iter().map(|m| m.lock().own().unwrap()).sum()
+        }
+
         /// All of it at once, while the game stands still.
         ///
         /// # Safety
         /// As for `tick`.
         pub unsafe fn all_away(&mut self) {
+            // SAFETY: as the caller says.
+            unsafe { self.step_done() };
+            (self.under_way, self.usual, self.put_away) = (None, None, true);
+        }
+
+        /// All of it, as the plugin is done with a step of its start. What `tick` does later stays as it
+        /// is: only then does it show what the plugin needs while the game runs.
+        ///
+        /// # Safety
+        /// As for `tick`.
+        pub unsafe fn step_done(&mut self) {
             for m in &self.all {
                 let (mut m, mut from) = (m.lock(), Some(0));
                 while let Some(at) = from {
@@ -116,7 +134,12 @@ mod linux {
                     from = unsafe { m.put_away(at, 16 * AT_ONCE) };
                 }
             }
-            (self.under_way, self.usual, self.put_away) = (None, None, true);
+        }
+
+        /// The same for a plugin that starts while there are players: from the next tick on, a little at
+        /// a time.
+        pub fn step_done_slowly(&mut self) {
+            (self.under_way, self.due, self.usual, self.put_away) = (None, 0, None, false);
         }
 
         /// In tick `now`, until one of them had something to do: whether these had.
@@ -161,6 +184,10 @@ mod elsewhere {
 
     impl Memories {
         pub unsafe fn all_away(&mut self) {}
+
+        pub unsafe fn step_done(&mut self) {}
+
+        pub fn step_done_slowly(&mut self) {}
 
         pub unsafe fn tick(&mut self, _now: u64) -> bool {
             false

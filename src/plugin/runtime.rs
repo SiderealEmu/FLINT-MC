@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.157.0";
+pub const API_VERSION: &str = "0.161.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1262,6 +1262,8 @@ impl Runtime {
             let from = pack.as_ref().and_then(|p| p.source());
             let told = call(p, &mut NoServer, For::Itself, None, |b, s| b.call_content(s));
             p.store.data_mut().timeout = usual;
+            // SAFETY: its `store` is here, so it does not run.
+            unsafe { p.memories.step_done() };
             let (packed, rest) = pack.map_or_else(Default::default, |pack| {
                 pack.close();
                 (pack.packed(), pack.rest())
@@ -1392,6 +1394,8 @@ impl Runtime {
     /// Call every plugin's `enable` (once, after loading), what they need first. Those that run
     /// already just go on.
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
+        // (With players on, nobody is to feel it.)
+        let alone = host.players().is_empty();
         for i in self.start.clone() {
             if self.plugins.at(i).enabled {
                 continue;
@@ -1441,6 +1445,12 @@ impl Runtime {
                     p.why = Some(format!("it did not start: {e}"));
                 }
                 None => {}
+            }
+            if alone {
+                // SAFETY: its `store` is here, so it does not run.
+                unsafe { p.memories.step_done() };
+            } else {
+                p.memories.step_done_slowly();
             }
             if p.store.data().commands_dirty {
                 self.commands_dirty = true;
@@ -1787,6 +1797,12 @@ impl Runtime {
     pub fn all_away(&mut self) {
         // SAFETY: as above.
         self.plugins.iter_mut().for_each(|mut p| unsafe { p.memories.all_away() });
+    }
+
+    /// How much of the plugins' memory is the server's own now.
+    #[cfg(all(test, target_os = "linux", target_pointer_width = "64"))]
+    pub fn own_memory(&self) -> usize {
+        self.plugins.iter_mut().map(|p| p.memories.own()).sum()
     }
 
     /// A tick begins, for the clocks that say how much of it the plugins take.
@@ -3715,6 +3731,16 @@ impl State {
         host.did(&self.id, what, done);
     }
 
+    /// The whole name of a bonus of this plugin's.
+    fn bonus_id(&self, id: &str) -> Result<String, String> {
+        let whole = super::arts::own_id(&self.id, id);
+        match whole.strip_prefix(&*self.id).and_then(|rest| rest.strip_prefix(':')) {
+            Some(name) if !name.is_empty() && name.len() <= 100 && crate::game::codec::is_id(&whole) => Ok(whole),
+            Some(_) => Err(format!("\"{id}\" is no name for a bonus: up to 100 of a to z, 0 to 9, _ - . and /, such as \"grip\"")),
+            None => Err(format!("the bonus {id} is not this plugin's: its bonuses are called {}:<name>, or just <name>", self.id)),
+        }
+    }
+
     /// An error in a job, for what only the plugin itself can do.
     fn not_in_a_job(&self) -> Result<(), String> {
         match (&self.job, self.land) {
@@ -3905,6 +3931,7 @@ fn tag_folder(kind: TagKind) -> &'static str {
         TagKind::Fluid => "fluid",
         TagKind::Biome => "worldgen/biome",
         TagKind::DamageType => "damage_type",
+        TagKind::Structure => "worldgen/structure",
     }
 }
 
@@ -4793,7 +4820,12 @@ impl server::Host for State {
         let by_command = matches!(kind.strip_prefix("minecraft:").unwrap_or(&kind), "item" | "experience_orb" | "tnt" | "falling_block");
         let far = by_command && (at.dimension != Dimension::Overworld || data.as_ref().is_some_and(|d| d.contains("UUID") || d.contains("Passengers")));
         let host = if far { self.host() } else { self.around(at.dimension, [at.x, at.z], 16.0) };
-        Ok(host.spawn_entity(&kind, at, data.as_deref())?)
+        let id = host.spawn_entity(&kind, at, data.as_deref())?;
+        // (`saved: false` in the data, as `set-saved` has it.)
+        if data.is_some_and(|d| d.contains("saved")) && !host.is_saved(id) {
+            self.did(Deed::Entity(id), true);
+        }
+        Ok(id)
     }
 
     fn drop_item(&mut self, item: ItemStack, at: Location) -> Result<i32, Error> {
@@ -4820,7 +4852,13 @@ impl server::Host for State {
         // (With these it may come to be somewhere else.)
         let moves = ["Pos", "Passengers"].iter().any(|k| data.contains(k));
         let host = if moves { self.host() } else { self.touching(id) };
-        Ok(host.merge_entity_data(id, &data)?)
+        host.merge_entity_data(id, &data)?;
+        // (`saved` in the data, as `set-saved` has it.)
+        if data.contains("saved") {
+            let gone = !host.is_saved(id);
+            self.did(Deed::Entity(id), gone);
+        }
+        Ok(())
     }
 
     fn set_entity_name(&mut self, id: i32, name: Option<String>) -> Result<(), Error> {
@@ -4969,6 +5007,15 @@ impl server::Host for State {
         Ok(h.select(&selector, at, by)?)
     }
 
+    fn count_entities(&mut self, selector: String, at: Location, by: Option<i32>) -> Result<u32, Error> {
+        if !sane(at) {
+            return Err("that is no place in a world".into());
+        }
+        let h = self.host.get();
+        h.about_to_select(&selector, at);
+        Ok(h.count_entities(&selector, at, by)?)
+    }
+
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
         self.touching(id).spawn_reason(id).map(str::to_string)
     }
@@ -5085,6 +5132,23 @@ impl server::Host for State {
             return Err("that is no value".into());
         }
         Ok(self.touching(entity).set_attribute(entity, &name, base)?)
+    }
+
+    fn add_bonus(&mut self, entity: i32, attribute: String, bonus: AttributeBonus) -> Result<(), Error> {
+        if !bonus.amount.is_finite() {
+            return Err("that is no amount".into());
+        }
+        let bonus = AttributeBonus { id: self.bonus_id(&bonus.id)?, ..bonus };
+        Ok(self.touching(entity).add_bonus(entity, &attribute, &bonus)?)
+    }
+
+    fn remove_bonus(&mut self, entity: i32, attribute: String, id: String) -> Result<bool, Error> {
+        let id = self.bonus_id(&id)?;
+        Ok(self.touching(entity).remove_bonus(entity, &attribute, &id)?)
+    }
+
+    fn bonuses(&mut self, entity: i32, attribute: String) -> Vec<AttributeBonus> {
+        self.touching(entity).bonuses(entity, &attribute)
     }
 
     fn add_velocity(&mut self, id: i32, by: Vec3) -> Result<(), Error> {
@@ -5587,7 +5651,9 @@ impl server::Host for State {
         if self.finding >= FINDS_MAX {
             return Err(format!("{FINDS_MAX} places are looked for already: wait for an answer").into());
         }
-        let find = self.host().find_place(near, kind, &what)?;
+        // (Structures and biomes are found by the seed, points of interest among those that are kept.)
+        let far = if kind == PlaceKind::PointOfInterest { 288.0 } else { 1.0 };
+        let find = self.around(near.dimension, [near.x as f64, near.z as f64], far).find_place(near, kind, &what)?;
         let (number, tell) = (self.find_next, self.found.0.clone());
         std::thread::Builder::new().name("find-place".into()).spawn(move || _ = tell.send((number, find()))).map_err(|e| e.to_string())?;
         self.find_next = self.find_next.wrapping_add(1).max(1);
@@ -5718,6 +5784,12 @@ impl server::Host for State {
         Ok(())
     }
 
+    fn show_item(&mut self, player: i32, id: String, item: ItemStack, corner: ScreenCorner, x: i32, y: u8) -> Result<(), Error> {
+        let item = super::item_pictures::OnScreen::new(&crate::game::game_stack(&item)?, corner, x, y)?;
+        let plugin = self.id.clone();
+        Ok(self.meeting(player).show_item(&plugin, player, &id, item)?)
+    }
+
     fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), Error> {
         let plugin = self.id.clone();
         Ok(self.meeting(player).show_full_picture(&plugin, player, picture)?)
@@ -5764,6 +5836,11 @@ impl server::Host for State {
 
     fn items(&mut self) -> Vec<ItemInfo> {
         if self.host.there() { super::lists::items() } else { Vec::new() }
+    }
+
+    fn item_durability(&mut self, item: ItemStack) -> Option<u32> {
+        let s = crate::game::game_stack(&item).ok()?;
+        s.is_damageable().then(|| s.max_damage().into())
     }
 
     fn recipes_for(&mut self, item: String) -> Vec<RecipeInfo> {
@@ -5919,6 +5996,10 @@ impl server::Host for State {
 
     fn time_of_day(&mut self, dimension: Option<Dimension>) -> u32 {
         self.lightly().time_of_day(dimension)
+    }
+
+    fn day(&mut self, dimension: Option<Dimension>) -> u64 {
+        self.lightly().day(dimension)
     }
 
     fn set_time_of_day(&mut self, ticks: Option<u32>, dimension: Option<Dimension>) -> Result<(), Error> {

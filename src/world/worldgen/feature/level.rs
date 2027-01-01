@@ -486,6 +486,16 @@ pub struct Extra {
     pub kept: crate::nbt::Compound,
 }
 
+impl Extra {
+    /// For land that is only seen from afar, after each of its steps: no tick of it will ever run. Only
+    /// those stay that the steps of the chunks around may still ask for (`Region::has_block_tick`).
+    pub fn never_ticks(&mut self) {
+        self.fluid_ticks = Vec::new();
+        self.block_ticks.retain(|t| super::shape_blocks::asks_for_ticks(t.1));
+        self.block_ticks.shrink_to_fit();
+    }
+}
+
 impl Proto {
     /// After the terrain step: prime the final heightmaps and copy the worldgen ones
     /// (`ChunkStatusTasks.generateNoise`), and count non-air blocks.
@@ -1367,15 +1377,6 @@ impl TreeBin {
     }
 }
 
-impl Bin {
-    fn len(&self) -> usize {
-        match self {
-            Bin::List(v) => v.len(),
-            Bin::Tree(t) => t.order.len(),
-        }
-    }
-}
-
 impl JSet {
     pub fn new() -> Self {
         Self::default()
@@ -1485,10 +1486,6 @@ impl JSet {
             }
         }
         out
-    }
-    #[allow(dead_code)]
-    fn bin_sizes(&self) -> Vec<usize> {
-        self.buckets.iter().map(|b| b.len()).collect()
     }
 }
 

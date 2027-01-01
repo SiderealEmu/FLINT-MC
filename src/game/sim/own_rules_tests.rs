@@ -180,6 +180,10 @@ fn a_world_has_its_own_noon_and_rain() {
     s.set_time_of_day(Some(6000), there).unwrap();
     ticks(&mut s, 5);
     assert_eq!((s.time_of_day(None), s.time_of_day(there)), (1008, 6005));
+    assert_eq!((Host::day(&*s, None), Host::day(&*s, there)), (0, 0));
+    s.set_time_of_day(Some(500), there).unwrap();
+    assert_eq!((Host::day(&*s, None), Host::day(&*s, there)), (0, 1), "each clock counts its own days");
+    s.set_time_of_day(Some(6005), there).unwrap();
     s.set_game_rule("advance_time", Some("false"), there).unwrap();
     ticks(&mut s, 5);
     assert_eq!((s.time_of_day(None), s.time_of_day(there)), (1013, 6005));

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/sandertv/gophertunnel/minecraft/nbt"
 	"io"
 	"net"
 	"os"
@@ -325,6 +326,22 @@ emit-server-telemetry=false
 		s.Stop()
 		return nil, err
 	}
+	// EXPERIMENTS=offhand_parity turns experiments of the game on, by their names with commas
+	// between (only a world that is there can be changed).
+	if names := os.Getenv("EXPERIMENTS"); names != "" {
+		s.Stop()
+		if err := experiments(filepath.Join(dir, "worlds", "diff"), strings.Split(names, ",")); err != nil {
+			return nil, err
+		}
+		s = &Server{Kind: "bds", Dir: dir, URL: s.URL}
+		if err := s.start(filepath.Join(dir, "bedrock_server")); err != nil {
+			return nil, err
+		}
+		if err := s.WaitLog("Server started.", 180*time.Second); err != nil {
+			s.Stop()
+			return nil, err
+		}
+	}
 	// FLAT_BIOME=6 makes the flat land another biome than plains, by its number (its settings can
 	// only be changed in a world that is there).
 	if biome := os.Getenv("FLAT_BIOME"); biome != "" {
@@ -365,4 +382,32 @@ func flatBiome(world, biome string) error {
 		return err
 	}
 	return os.RemoveAll(filepath.Join(world, "db"))
+}
+
+// experiments turns experiments on in a world Mojang's server made.
+func experiments(world string, names []string) error {
+	path := filepath.Join(world, "level.dat")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if len(raw) < 8 {
+		return errors.New("level.dat is too short")
+	}
+	var level map[string]any
+	if err := nbt.UnmarshalEncoding(raw[8:], &level, nbt.LittleEndian); err != nil {
+		return err
+	}
+	on := map[string]any{"experiments_ever_used": uint8(1), "saved_with_toggled_experiments": uint8(1)}
+	for _, n := range names {
+		on[n] = uint8(1)
+	}
+	level["experiments"] = on
+	body, err := nbt.MarshalEncoding(level, nbt.LittleEndian)
+	if err != nil {
+		return err
+	}
+	out := append([]byte{}, raw[:4]...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(body)))
+	return os.WriteFile(path, append(out, body...), 0o644)
 }

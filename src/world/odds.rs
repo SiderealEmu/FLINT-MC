@@ -13,7 +13,7 @@
 //! processor has at hand, and each look at another place of it takes long.
 
 use super::chunk::{Chunk, HM_WORLD_SURFACE, Section, random_ticks};
-use super::{LiveChunk, min_y};
+use super::{LiveChunk, due, min_y};
 use crate::data::blocks::{flag, registry};
 use crate::game::kind::{self, Kind};
 use crate::game::mob::Rng;
@@ -36,13 +36,16 @@ pub(super) struct Odds {
     /// The sections that may have a comparator, a bit each in the same way: what containers hold changes all
     /// the time, and hardly any stands beside one that reads it.
     comparing: AtomicU64,
+    /// Those that may have crops, which ask for light as soon as something beside them changes (`due`). One
+    /// stays marked when its last crop is gone: fields are sown again.
+    sown: AtomicU64,
     /// (Locked by who has the chunk to read or to write already.)
     layers: Mutex<Layers>,
 }
 
 impl Default for Odds {
     fn default() -> Odds {
-        Odds { quiet: AtomicU64::new(UNKNOWN), open: AtomicU64::new(UNKNOWN), growing: AtomicU64::new(UNKNOWN), comparing: AtomicU64::new(UNKNOWN), layers: Default::default() }
+        Odds { quiet: AtomicU64::new(UNKNOWN), open: AtomicU64::new(UNKNOWN), growing: AtomicU64::new(UNKNOWN), comparing: AtomicU64::new(UNKNOWN), sown: AtomicU64::new(UNKNOWN), layers: Default::default() }
     }
 }
 
@@ -221,6 +224,17 @@ impl LiveChunk {
         known >> section.min(63) & 1 != 0
     }
 
+    /// Whether there may be crops in any of these sections. (Bits as in `Odds::growing`.)
+    pub(super) fn may_be_sown(&self, sections: u64) -> bool {
+        let mut known = self.odds.sown.load(Ordering::Acquire);
+        if known == UNKNOWN {
+            let c = self.read();
+            known = c.sections.iter().enumerate().filter(|(_, s)| s.blocks.may_have(due::needs_light_to_stay)).fold(0, |all, (i, _)| all | 1 << i.min(63));
+            self.odds.sown.store(known, Ordering::Release);
+        }
+        known & sections != 0
+    }
+
     fn open(&self) -> u64 {
         let known = self.odds.open.load(Ordering::Acquire);
         if known != UNKNOWN {
@@ -306,6 +320,9 @@ impl LiveChunk {
             // (It may have been the last one.)
             self.odds.comparing.store(UNKNOWN, Ordering::Release);
         }
+        if due::needs_light_to_stay(state) {
+            self.odds.sown.fetch_or(1 << (y as usize / 16).min(63), Ordering::AcqRel);
+        }
         let (ticked, ticks) = (random_ticks(prev), random_ticks(state));
         if ticked != ticks {
             self.odds.quiet.store(UNKNOWN, Ordering::Release);
@@ -367,6 +384,7 @@ impl LiveChunk {
         self.odds.open.store(UNKNOWN, Ordering::Release);
         self.odds.growing.store(UNKNOWN, Ordering::Release);
         self.odds.comparing.store(UNKNOWN, Ordering::Release);
+        self.odds.sown.store(UNKNOWN, Ordering::Release);
         *self.odds.layers.lock() = Layers::default();
     }
 

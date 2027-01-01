@@ -435,9 +435,17 @@ impl Living {
 
 /// Chunks by their positions, sorted, and the chunks themselves.
 #[derive(Default)]
-struct Chunks {
-    at: Vec<ChunkPos>,
+pub(super) struct Chunks {
+    pub(super) at: Vec<ChunkPos>,
     held: Vec<Option<Arc<LiveChunk>>>,
+}
+
+impl PartialEq for Chunks {
+    /// The same chunks, and none of them went and came back.
+    fn eq(&self, o: &Chunks) -> bool {
+        let which = |c: &Option<Arc<LiveChunk>>| c.as_ref().map(Arc::as_ptr);
+        self.at == o.at && self.held.iter().map(which).eq(o.held.iter().map(which))
+    }
 }
 
 /// What the next random ticks come upon, looked up by the crew when it has time: nearly every
@@ -512,24 +520,58 @@ impl Sim {
 
     /// The chunks where entities tick (`chunk_lives`) and whose neighbours are all loaded: plants
     /// read across the border.
-    fn chunks_that_live(&mut self) -> Arc<Chunks> {
+    pub(super) fn chunks_that_live(&mut self) -> Arc<Chunks> {
         let mut going = self.kept_going();
         going.sort_unstable();
         going.dedup();
         let by = (self.world.travel(), going, self.s.simulation_distance, self.forced.version, self.eng.tick_all);
         if self.eng.living.by != by {
-            let mut at = self.world.loaded_positions();
-            let loaded: ChunkSet = at.iter().map(|c| (c.x, c.z)).collect();
-            let near = ChunkSet::around(by.1.iter().copied(), by.2);
-            at.retain(|&cp| {
-                let c = (cp.x, cp.z);
-                (by.4 || near.contains(c) || self.forced.entities_tick(c)) && loaded.contains_with_neighbours(c)
-            });
+            let mut at = self.there_and_going_on(&by.1, by.2);
             at.sort_unstable_by_key(|c| (c.x, c.z));
-            self.eng.living.here = Arc::new(Chunks { held: self.world.hold_all(&at), at });
+            let now = Chunks { held: self.world.hold_all(&at), at };
+            // (As a rule what came or went is none of these, and what was looked up ahead still holds.)
+            if *self.eng.living.here != now {
+                self.eng.living.here = Arc::new(now);
+            }
             self.eng.living.by = by;
         }
         self.eng.living.here.clone()
+    }
+
+    /// The chunks within `r` of these places and those that tickets keep going, as far as they are in memory with
+    /// their neighbours, in no order.
+    fn there_and_going_on(&self, players: &[(i32, i32)], r: i32) -> Vec<ChunkPos> {
+        let mut going = ChunkSet::around(players.iter().copied(), r);
+        let mut wide = ChunkSet::around(players.iter().copied(), r.saturating_add(1));
+        for c in self.forced.whose_entities_tick() {
+            going.insert(c);
+            (-1..=1).for_each(|dz| (-1..=1).for_each(|dx| wide.insert((c.0.saturating_add(dx), c.1.saturating_add(dz)))));
+        }
+        // While anybody travels, some chunk of the level comes or goes in nearly every tick, and each area asks
+        // again. It may have a hundredth of the chunks in memory, so it looks for its own and not through all.
+        if self.eng.tick_all || wide.len() > self.world.loaded_chunks() {
+            return self.all_going_on(&going);
+        }
+        #[cfg(test)]
+        let travel = self.world.travel();
+        let there: ChunkSet = wide.iter().filter(|&(x, z)| self.world.is_loaded(ChunkPos { x, z })).collect();
+        let at: Vec<ChunkPos> = going.iter().filter(|&c| there.contains_with_neighbours(c)).map(|(x, z)| ChunkPos { x, z }).collect();
+        #[cfg(test)]
+        {
+            let set = |v: &[ChunkPos]| v.iter().map(|c| (c.x, c.z)).collect::<BTreeSet<_>>();
+            let all = self.all_going_on(&going);
+            // (Other threads bring chunks at any time.)
+            assert!(set(&at) == set(&all) || self.world.travel() != travel, "both ways find the same chunks");
+        }
+        at
+    }
+
+    /// The same by going through all chunks in memory.
+    fn all_going_on(&self, going: &ChunkSet) -> Vec<ChunkPos> {
+        let mut at = self.world.loaded_positions();
+        let there: ChunkSet = at.iter().map(|c| (c.x, c.z)).collect();
+        at.retain(|c| (self.eng.tick_all || going.contains((c.x, c.z))) && there.contains_with_neighbours((c.x, c.z)));
+        at
     }
 
     /// Vanilla `ServerLevel.tickChunk` (the block part) for every chunk where entities tick
@@ -1539,7 +1581,7 @@ impl Sim {
         let air = || ids::AIR;
         Some(match plant(state) {
             Plant::Crop(_) => {
-                if self.raw_brightness(p) >= 8 && in_tag("supports_crops", self.bs(rel(p, DOWN))) {
+                if self.world.light_before(p[0], p[1], p[2]) >= 8 && in_tag("supports_crops", self.bs(rel(p, DOWN))) {
                     state
                 } else {
                     air()

@@ -7,7 +7,7 @@ real devices, and Flint's own extras. Small differences from vanilla are fixed a
 A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
 always shows where Flint stands.
 
-Last updated: 30 December 2026.
+Last updated: 1 January 2027.
 
 ## Milestones
 
@@ -1127,6 +1127,10 @@ side ([guide](../plugin-sdk/README.md), in chapters).
   any item's name (`hearts` and `hunger-bar`, `get-hunger`, `set-item-lines`, API 0.155, [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] Plugins draw a form's whole screen for Java themselves, with buttons anywhere and items over it (`button-form.drawn`, `item-board`,
   API 0.156, [guide](../plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
+- [x] Plugins put items on a player's screen with the bar of how worn they are, and know how much an item takes (`show-item`,
+  `item-durability`, API 0.160, [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
+- [x] A place for a plugin's sign beside the hotbar, the same on both editions (`beside-hotbar`, API 0.161,
+  [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
   ([guide](../plugin-sdk/js/README.md#keeping-things))
@@ -1206,6 +1210,8 @@ side ([guide](../plugin-sdk/README.md), in chapters).
   explosions with somebody to blame.
 - [x] What a plugin asks for fails in one way in all six languages, with a kind it can go by; events that nobody can call off want
   no answer; a dimension's number stays its own for good.
+- [x] Attributes for a while, for plugins (`add_bonus`), entities counted without a command, floating words that are made whole in one
+  call. Tested with scripted clients of both editions.
 
 ## Performance
 
@@ -1217,7 +1223,7 @@ What has been built since the list began, and the ideas that are left (see
 - [x] Path finding remembers what the ground is between searches (a path costs about half)
 - [x] Skip repeated work: sections know in which layers blocks tick at random, heightmaps follow
   each change, light is worked out once a tick and only for what changed
-- [ ] SIMD noise for world generation
+- [x] Noise for world generation worked out four, eight or sixteen values at a time
 - [x] Faster encryption: hardware AES, eight Java players side by side, pipelined decryption
 - [x] Compressed storage for idle chunks, and region files read and unpacked on all cores, off
       the connections (reading the NBT in place, without a tree in between, would save at most

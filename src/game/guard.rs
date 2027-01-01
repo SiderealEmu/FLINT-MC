@@ -500,6 +500,19 @@ impl Recent {
         self.lent = true;
     }
 
+    /// Other areas trade, and what the level knows is about to get longer. An area that has no part in
+    /// it lets go of it until `looks_on`: the more there are who hold an older one, the more copies of it
+    /// there would be.
+    pub fn lets_go(&mut self) {
+        self.list = Arc::default();
+    }
+
+    /// What it has noted itself stays as it is. (That is newer than all the level knows of its land.)
+    pub fn looks_on(&mut self, all: &Recent) {
+        self.list = all.list.clone();
+        self.lost = self.lost.max(all.lost);
+    }
+
     /// What an area noted comes back.
     pub fn after(&mut self, of: &mut Recent) {
         of.list = Arc::default();
@@ -515,6 +528,9 @@ impl Recent {
         fresh.sort_by_key(|f| f.tick);
         for c in fresh {
             self.push(c);
+        }
+        if let Some(list) = Arc::get_mut(&mut self.list) {
+            slim(list);
         }
     }
 
@@ -614,6 +630,33 @@ mod tests {
                 assert_eq!(r.any(since, a, hi), want, "{a:?} {hi:?} since {since}");
             }
         }
+    }
+
+    /// Two of three areas trade: the third goes on with what it knew, and there is still one list.
+    #[test]
+    fn who_has_no_part_in_a_trade_keeps_no_list_of_its_own() {
+        let knows = |r: &Recent, since, x| r.any(since, [x, 0, 0], [x, 0, 0]);
+        let mut all = Recent::default();
+        all.note(10, &[[1, 0, 0]]);
+        let mut areas = [Recent::default(), Recent::default()];
+        areas.iter_mut().for_each(|a| a.goes_beside(&all));
+        all.lend();
+        areas[0].note(11, &[[100, 0, 0]]);
+        areas[1].note(12, &[[200, 0, 0]]);
+        for t in 13..40 {
+            areas[1].lets_go();
+            all.after(&mut areas[0]);
+            all.whole_again();
+            assert_eq!(Arc::strong_count(&all.list), 1);
+            areas[0].goes_beside(&all);
+            areas[1].looks_on(&all);
+            all.lend();
+            assert!(areas.iter().all(|a| Arc::ptr_eq(&a.list, &all.list)));
+            areas[0].note(t, &[[100, 0, t as i32]]);
+        }
+        assert!(areas.iter().all(|a| knows(a, 10, 1) && !knows(a, 11, 1)));
+        assert!(knows(&areas[0], 11, 100) && !knows(&areas[0], 12, 100));
+        assert!(knows(&areas[1], 12, 200) && !knows(&areas[1], 13, 200));
     }
 
     #[test]

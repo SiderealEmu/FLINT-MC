@@ -399,18 +399,19 @@ Blocks and entities can be on one player's screen and on nobody else's: the outl
 they are about to build, a path to follow, words that float for them, a find that is only
 theirs.
 
-<!-- code: let outline: Vec<BlockPos>; let over: Location; self.words: String -->
+<!-- code: let outline: Vec<BlockPos>; let over: Location; let friend: Player; self.words: String -->
 ```rust
 p.show_block(pos, Some("minecraft:gold_block"))?;        // nothing in the world changes
 p.show_blocks(outline, Some("minecraft:lime_stained_glass"))?;
 p.show_block(pos, None)?;                                // the real one again
 p.show_real_blocks();                                    // everywhere
 
-let words = server::spawn_entity("minecraft:text_display", over, Some("{billboard:\"center\",text:\"Yours\"}"))?;
+// (`saved: false`: not left behind in the world.)
+let data = format!("{{billboard:'center',text:'Yours',saved:false,seenBy:['{}']}}", p.uuid);
+let words = server::spawn_entity("minecraft:text_display", over, Some(&data))?;
 let words = server::get_entity(words).ok_or("gone")?;
-words.show_only_to(&[&p.uuid])?;
-words.set_saved(false)?;                                 // not left behind in the world
-self.words = words.uuid;                                 // server::entity_by_uuid finds it again
+self.words = words.uuid.clone();                         // server::entity_by_uuid finds it again
+words.show_only_to(&[&p.uuid, &friend.uuid])?;           // later somebody else sees it, too
 ```
 
 ```rust
@@ -700,6 +701,13 @@ server::give_item(p.id, &item)?;
   `can_show_pictures` says who has it (from a moment after joining on). The corners are
   those of a 16:9 window at the GUI scale the game picks by itself; in a wider window the
   picture stands a little further in.
+- **Items:** `server::show_item(p.id, "helmet", &item, ScreenCorner::TopRight, 3, 82)` puts an item there as a slot shows it, 16x16
+  pixels, with the bar of how worn it is, the game's and every plugin's. `hide_picture` takes it away. At most twelve a player, which do
+  not count among the four, and down to 200 pixels from the top. The game's own pictures come from Mojang the first time, so an item
+  may turn up a moment later. Leather has its colour, and a block shows one of its sides; armour trims, the gleam
+  of enchantments, the faces of heads and the number of a stack are not drawn. `server::item_durability(&item)` says how much an item
+  takes before it breaks, to write beside it what is left: that less `item.damage`. Draw again when `on_inventory_change` tells of
+  something, and not in every tick.
 - **Over the hearts and the hunger bar:** `ScreenCorner::Hearts` and `ScreenCorner::HungerBar` put a picture of
   at most 81x9 exactly over these rows, to say more with them (what a food would fill, a poison to come). Signs are 8
   apart, hearts from the left and drumsticks from the right, and each row takes two pictures. They do not count
@@ -707,6 +715,10 @@ server::give_item(p.id, &item)?;
   of the hunger bar: take the picture away then. On Java these pictures come with the text above the
   hotbar (`send_action_bar`), which stands beside them if it is in plain English letters; with others the pictures
   are gone while it shows.
+- **Beside the hotbar:** `ScreenCorner::BesideHotbar` is a place of 34x16 pixels at the right end of the hotbar, for a sign that
+  somebody has to see in a fight, such as how long a move rests. It takes two pictures, which do not count among the four, and items too. It
+  is there in every game mode, and on Java it comes with the text above the hotbar as those over the bars do. Java's attack
+  indicator stands there for those who have set it to the hotbar, and so does what left-handed players have in their other hand.
 - The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
   before packing), so change it a few times a second at most, and draw long runs of one
   colour where you can.

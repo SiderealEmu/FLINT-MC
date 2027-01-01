@@ -112,10 +112,6 @@ impl Trial {
 
     /// Everything as at first.
     fn clear(&mut self) {
-        let gone: Vec<i32> = self.s.entities(pl::Dimension::Overworld).into_iter().filter(|e| e.kind != "minecraft:player").map(|e| e.id).collect();
-        for id in gone {
-            self.s.remove_entity(id);
-        }
         let layers = ["bedrock", "dirt", "dirt", "grass_block"].map(|b| st(b, &[]));
         for x in FROM[0] - 4..=TO[0] + 4 {
             for z in FROM[2] - 4..=TO[2] + 4 {
@@ -126,6 +122,11 @@ impl Trial {
                     }
                 }
             }
+        }
+        // (After the blocks: a hopper that goes spills what it holds, and some of that falls into the claim.)
+        let gone: Vec<i32> = self.s.entities(pl::Dimension::Overworld).into_iter().filter(|e| e.kind != "minecraft:player").map(|e| e.id).collect();
+        for id in gone {
+            self.s.remove_entity(id);
         }
     }
 

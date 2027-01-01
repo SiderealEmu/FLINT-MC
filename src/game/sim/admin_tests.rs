@@ -98,7 +98,7 @@ fn a_turn_of_more_than_a_circle_is_taken_back() {
 }
 
 /// Joins with the save `c`, and what the connection is told.
-fn join_saved(s: &mut Sim, name: &str, c: crate::nbt::Compound) -> (JoinInfo, EventRx) {
+pub(super) fn join_saved(s: &mut Sim, name: &str, c: crate::nbt::Compound) -> (JoinInfo, EventRx) {
     let ((tx, rx), (reply, mut told)) = (super::super::post::post(), tokio::sync::oneshot::channel());
     s.handle(ToGame::Join {
         uuid: crate::game::ids::new_uuid(),

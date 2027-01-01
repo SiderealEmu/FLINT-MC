@@ -109,3 +109,13 @@ test Silverfish are a match for whoever digs for rubies
   check entity @e[type=minecraft:silverfish,nbt={Health:20.0f}]
   console runs /damage @e[type=minecraft:silverfish,limit=1] 8
   check entity @e[type=minecraft:silverfish,nbt={Health:12.0f}]
+
+test A knight is twice as strong in a duel, however often it is told to fight
+  console runs /summon gems:ruby_knight 3 -60 0 {NoAI:1b}
+  console runs /summon minecraft:pig 3 -60 3 {NoAI:1b}
+  Alex joins as an operator
+  Alex runs /gems duel
+  Alex sees "The knight goes after minecraft:pig"
+  Alex runs /gems duel
+  console runs /attribute @e[type=gems:ruby_knight,limit=1] minecraft:attack_damage modifier value get gems:duel
+  console sees "is 1.0"
