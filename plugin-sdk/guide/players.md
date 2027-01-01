@@ -510,7 +510,7 @@ player.worn_models(); // what this plugin has them wear, by its names
   down for what is on the back. Make the two models of their own, so that one doesn't take the other with
   it. (A server doesn't know who looks at themself from outside: it is gone there too while they look down.)
 - It is a look and nothing else: it takes no slot, nobody can hit it, and it is no entity that
-  another call would find. What is in a backpack is up to you (a stash, say, as [item menus](screens.md#item-menus) show them).
+  another call would find. What is in a backpack is up to you (a stash, say, as [item menus](screens.md#menus-and-the-screen) show them).
 - It can't be seen on somebody who is invisible, [disguised](#disguises), a spectator, asleep or dead.
 - It stays through death and other worlds, and goes when they leave or your plugin stops: put it on again in
   `on_join` and for everybody who is online in `enable`.
