@@ -1,6 +1,6 @@
 # One World on Several Machines
 
-**Status: being built.** One door in front of one server [can be tried](#trying-a-door); more than that cannot yet. A server on one machine stays exactly as it is.
+**Status: being built.** [A door](#trying-a-door) and [a second machine](#trying-a-second-machine) can be tried; taking over from a machine that fails, and a busy place on two machines, cannot yet. A server on one machine stays exactly as it is.
 
 The goal: one world, without borders players can notice, on as many machines as it needs. Every machine ticks in step, so the whole world keeps one pace, and vanilla's rules hold everywhere. The machines stand in one data centre or one home network.
 
@@ -17,8 +17,8 @@ All of them can be one process on one machine, which is what a normal server is.
 
 1. [Multi-core ticking](multicore-ticking.md): done.
 2. [Record and replay](record-and-replay.md): done, apart from plugins.
-3. Doors (below).
-4. Patches of land that do not touch, on machines of their own.
+3. [Doors](#the-door): done, apart from what is listed there.
+4. Patches of land that do not touch, on machines of their own ([below](#patches)): can be tried, without plugins.
 5. Partners, and taking over from a machine that fails.
 6. Borders through a patch that is too big for one machine.
 7. Moving land by itself to where there is room.
@@ -56,7 +56,7 @@ The mirror is the same `World` type without generator, ticks or files. The machi
 1. Every `Event` can be written and read (`src/link`): done. Recordings leave some out; a link does not. In the tests everything that is sent to a player goes over a link on the way and has to come out as it was.
 2. The mirror (`src/world/mirror.rs`): done. It asks for the chunks its players look at, and hears of every part of them that changes. What it is told is never older than the events that follow. The tests build at random and compare the packets of both editions.
 3. The link over TCP, with its handshake, and a program that is only a door (`src/link`): done, apart from what is listed [below](#trying-a-door).
-4. Several links for one door: a player's messages go to the owner of the land they stand on. This comes together with the patches, as there is nothing to lead to before.
+4. Several links for one door: done. It has a mirror of each machine's land, and a player is in the game of the machine that has the land they stand on.
 5. A door that stays while the machine behind it is replaced: done for one machine that comes back at the same address. It uses what [live updates](live-updates.md) use: the players' connections stand still, and come back with the numbers they had. A door that updates itself to another build is still missing.
 
 ### Trying a Door <a id="trying-a-door"></a>
@@ -87,6 +87,53 @@ Players who join there are in the world of the first machine, together with thos
 What is missing: land beyond the simulated distance ([far terrain](technical.md)), worlds that plugins make while the server runs, and blocks that data packs add if the door's folder does not have them.
 
 Measured on one machine with 4 cores: 50 walking players cost the server as much through a door as without one (about 120 ms of CPU per second), and the door about 100 ms per second. A player joins in about 15 ms through a door, and in about 4 ms without. A server that was killed with 6 players behind its door and started again had all of them back 0.8 seconds later.
+
+## Patches
+
+Land is owned by **tiles** of 4 x 4 chunks, and the lead keeps the list. A chunk may only be loaded where its tile and the eight around it are owned, so that no two machines ever see each other's land. What hangs together of a machine's land is a **patch**: patches that do not touch have nothing to do with each other.
+
+- **Each machine runs a whole Flint game** that only has its own land. To its code, land of another machine is land that is not there yet, like land the generator has not finished; there is no second kind of game code.
+- **Land is asked for when somebody needs it**, and given back once nobody has for a while. What is free is given at once.
+- **Where two machines want the same land, their patches have met** and become one: the lighter of them moves to where the other one is. So everybody who can see each other is always on one machine.
+- **A patch that stands apart for ten seconds** moves to the machine with the fewest players, if that makes the numbers more even.
+- **To move a patch**, its players' connections stand still, everything in it is saved, and the other machine loads it. The players go on there, as after a [live update](live-updates.md), with the numbers they had.
+- **All machines tick in step.** The lead begins a tick when all have done the last one, and says with it what holds for the whole world: time, weather, game rules, difficulty, borders, boss bars, operators, who sleeps.
+- **Chat, the list of players and the scoreboard are the same everywhere.** A command that names a player on another machine is done there, and one that is about the whole world is done by the lead.
+- **Files are the lead's.** The others read and save land and players through it, and keep nothing.
+
+On one machine none of this is there: a server without `machines = true` has no tiles, no lead and nothing to ask.
+
+### Trying a Second Machine <a id="trying-a-second-machine"></a>
+
+An experiment, for test worlds. On the machine with the world, in `flint.toml`:
+
+```toml
+[link]
+bind = "10.0.0.11:25580"   # an address in your own network
+secret = "a long random text"
+machines = true
+```
+
+On each other machine, a folder with the same Flint and a `flint.toml` with the same `secret`. There:
+
+```
+flint --join 10.0.0.11:25580
+```
+
+It takes the world's settings from the first machine, and only the settings about itself from its own file (`link`, `log`, threads). Players join the first machine or a [door](#trying-a-door), as before; the second one has no address for them. `/tp` two players a few hundred blocks apart, and ten seconds later one of them is on the other machine.
+
+- The links are not encrypted: own network only, as for doors. Connections also go from the first machine and the doors to the helpers, at a port each helper picks (or its `[link] bind`).
+- Stopping a helper (`stop` at its console, or Ctrl+C) moves everybody on it to the first machine first. If it is killed, its players go on there with what was saved last.
+- Live updates and taking the world back to a backup need the helpers stopped first. Backups themselves work: every machine saves before one is taken.
+
+What is missing or different for now:
+
+- **Plugins.** A world with plugins stays on one machine, and says so at the start: a plugin sees one game.
+- **Selectors** (`@a`, `@e`) find players and mobs on the machine where the command runs. Functions that a data pack runs in every tick run on the first machine only.
+- **Command storage, stopwatches and random sequences** of a helper are a copy from when it started.
+- **Split screen** works on the first machine. If the first player is on another one, the second one is asked to try again in a few seconds, while their land moves.
+- **Recordings** (`/replay`) hold what one machine saw, and lie in that machine's folder. There is no journal. Players on another machine than the first cannot use `/backup` and `/history`.
+- **One busy place stays on one machine.** That is the step after the next.
 
 ### Later: a Door for Separate Servers
 

@@ -1,9 +1,12 @@
 //! The door's end of a link: for connections, the game behind it is like one in their own process.
 
 use super::frames::{Frame, Pipe, messages};
+use super::machines::Machines;
 use super::wire::End;
 use super::words::{Answer, Down, Home, Up};
-use crate::game::{EventTx, FrozenPlayer, GameHandle, JoinInfo, ToGame, post};
+use crate::cluster::Carried;
+use crate::cluster::owners::Machine;
+use crate::game::{EventTx, FrozenPlayer, GameHandle, JoinInfo, Refusal, ToGame, post};
 use crate::plugin::server_menu::Menu;
 use crate::text::Text;
 use crate::world::mirror::{Ask, Facts, News, Packs};
@@ -12,6 +15,7 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind, Result};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -28,7 +32,7 @@ const SLOW: Duration = Duration::from_millis(2);
 
 /// Who waits for an answer.
 enum Waits {
-    Join(EventTx, oneshot::Sender<std::result::Result<JoinInfo, Text>>),
+    Join(EventTx, oneshot::Sender<std::result::Result<JoinInfo, Refusal>>),
     Admit(oneshot::Sender<Option<Text>>),
     Menu(oneshot::Sender<Menu>),
 }
@@ -55,8 +59,12 @@ pub enum Sign {
     Frozen(BTreeMap<i32, FrozenPlayer>),
     /// It was not replaced.
     GoOn,
+    /// The helpers with their addresses.
+    Machines(BTreeMap<Machine, SocketAddr>),
+    /// These players are on another machine now.
+    Moved(Vec<Carried>, Machine),
     /// The link has ended. (The players' connections would take it for the game's end if these went.)
-    Gone(#[allow(dead_code)] FxHashMap<i32, EventTx>),
+    Gone(FxHashMap<i32, EventTx>),
 }
 
 impl Desk {
@@ -124,14 +132,14 @@ pub struct Line {
 impl Line {
     /// Over a link whose handshake is done. `settle`: what has to be done first with what the machine says
     /// of its world.
-    pub async fn open(pipe: Pipe, packs: Packs, settle: impl FnOnce(&Home) -> Result<()>) -> Result<Line> {
+    pub async fn open(pipe: Pipe, packs: Packs, machines: Arc<Machines>, settle: impl FnOnce(&Home) -> Result<()>) -> Result<Line> {
         let mut new = New::hear(pipe).await?;
         settle(&new.home)?;
         let (ask, asks) = mpsc::unbounded_channel();
         let desk = Arc::new(Desk::default());
         let worlds = Worlds::new(World::mirror(&new.facts, packs, ask));
         let (tx, rx) = post::post();
-        let game = GameHandle::at_door(tx, worlds, desk);
+        let game = GameHandle::at_door(tx, worlds, desk, machines);
         let (sign, signs) = mpsc::unbounded_channel();
         new.begin(&game)?;
         let home = new.home.clone();
@@ -379,6 +387,8 @@ impl Door {
             }
             Down::Pause => self.signs.push(Sign::Pause),
             Down::Frozen(all) => self.signs.push(Sign::Frozen(all)),
+            Down::Machines(all) => self.signs.push(Sign::Machines(all)),
+            Down::Moved(all, to) => self.signs.push(Sign::Moved(all, to)),
             Down::GoOn => self.signs.push(Sign::GoOn),
             Down::Leave => self.left = true,
             Down::Forget(all) => self.reads.forget(&all),

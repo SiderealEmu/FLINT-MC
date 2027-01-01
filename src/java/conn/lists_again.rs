@@ -60,7 +60,7 @@ pub(super) async fn tell(mut c: Conn, rec: Record, uuid: Uuid, peer: SocketAddr,
         Ok(setup) => {
             let properties = rec.properties.iter().map(|(n, v, s)| crate::java::auth::Property { name: n.clone(), value: v.clone(), signature: s.clone() }).collect();
             let who = Account { name: rec.name, uuid, properties };
-            let resume = crate::game::Resume { id: rec.entity_id, anew: true, sprinting: false, sneaking: false, from: None, busy: Default::default() };
+            let resume = crate::game::Resume { id: rec.entity_id, anew: true, sprinting: false, sneaking: false, from: None, busy: Default::default(), mail: Vec::new() };
             let arrival = Arrival { listed: false, pack, mod_channels: rec.mod_channels, resume: Some(resume) };
             enter(c, peer, cfg, game.clone(), shared, logging_in, who, setup, arrival).await
         }

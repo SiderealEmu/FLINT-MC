@@ -22,7 +22,20 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side {
     Door,
+    /// The one that was called.
     Machine,
+    /// Another machine that wants to run a part of the world.
+    Helper,
+}
+
+impl Side {
+    fn word(self) -> &'static [u8; 4] {
+        match self {
+            Side::Door => b"door",
+            Side::Machine => b"land",
+            Side::Helper => b"help",
+        }
+    }
 }
 
 fn wrong(why: impl Into<String>) -> Error {
@@ -31,6 +44,7 @@ fn wrong(why: impl Into<String>) -> Error {
 
 /// What both ends say first: who knows the secret can say what comes of the other's number.
 struct Hello {
+    side: Side,
     number: [u8; 32],
     build: String,
 }
@@ -38,6 +52,7 @@ struct Hello {
 impl Hello {
     fn bytes(&self) -> Vec<u8> {
         let mut out = MAGIC.to_vec();
+        out.extend(self.side.word());
         out.extend(self.number);
         out.extend((self.build.len() as u16).to_le_bytes());
         out.extend(self.build.as_bytes());
@@ -50,6 +65,9 @@ impl Hello {
         if &magic != MAGIC {
             return Err(wrong("the other end is no door and no machine of Flint"));
         }
+        let mut word = [0; 4];
+        s.read_exact(&mut word).await?;
+        let side = [Side::Door, Side::Machine, Side::Helper].into_iter().find(|s| *s.word() == word).ok_or_else(|| wrong("the other end is something else than a door or a machine"))?;
         let mut number = [0; 32];
         s.read_exact(&mut number).await?;
         let len = s.read_u16_le().await?;
@@ -58,30 +76,34 @@ impl Hello {
         }
         let mut build = vec![0; len as usize];
         s.read_exact(&mut build).await?;
-        Ok(Hello { number, build: String::from_utf8_lossy(&build).into_owned() })
+        Ok(Hello { side, number, build: String::from_utf8_lossy(&build).into_owned() })
     }
 }
 
 /// Both ends say who they are. `build`: what both have to have in common to understand each other.
-pub async fn shake(s: &mut (impl AsyncRead + AsyncWrite + Unpin), side: Side, secret: &str, build: &str) -> Result<()> {
+/// Returns what the other end is.
+pub async fn shake(s: &mut (impl AsyncRead + AsyncWrite + Unpin), side: Side, secret: &str, build: &str) -> Result<Side> {
     tokio::time::timeout(PATIENCE, shake_now(s, side, secret, build)).await.unwrap_or_else(|_| Err(ErrorKind::TimedOut.into()))
 }
 
-async fn shake_now(s: &mut (impl AsyncRead + AsyncWrite + Unpin), side: Side, secret: &str, build: &str) -> Result<()> {
+async fn shake_now(s: &mut (impl AsyncRead + AsyncWrite + Unpin), side: Side, secret: &str, build: &str) -> Result<Side> {
     if secret.is_empty() {
         return Err(wrong("there is no secret"));
     }
     let mut number = [0; 32];
     rand_core::RngCore::fill_bytes(&mut rand_core::OsRng, &mut number);
-    let mine = Hello { number, build: build.into() };
+    let mine = Hello { side, number, build: build.into() };
     s.write_all(&mine.bytes()).await?;
     s.flush().await?;
     let other = Hello::read(s).await?;
-    let (door, machine) = if side == Side::Door { (&mine, &other) } else { (&other, &mine) };
+    if (side == Side::Machine) == (other.side == Side::Machine) {
+        return Err(wrong("one has to call, and the other has to be the machine that is called"));
+    }
+    let (caller, machine) = if side == Side::Machine { (&other, &mine) } else { (&mine, &other) };
     let proof = |of: Side| {
         let mut m = <Hmac<Sha256> as Mac>::new_from_slice(secret.as_bytes()).expect("any length will do");
-        m.update(if of == Side::Door { b"door" } else { b"land" });
-        m.update(&door.bytes());
+        m.update(of.word());
+        m.update(&caller.bytes());
         m.update(&machine.bytes());
         m
     };
@@ -89,12 +111,11 @@ async fn shake_now(s: &mut (impl AsyncRead + AsyncWrite + Unpin), side: Side, se
     s.flush().await?;
     let mut said = [0; 32];
     s.read_exact(&mut said).await.map_err(|_| Error::new(ErrorKind::ConnectionAborted, "the other end hung up: does it have another secret?"))?;
-    let theirs = if side == Side::Door { Side::Machine } else { Side::Door };
-    proof(theirs).verify_slice(&said).map_err(|_| wrong("the other end has another secret"))?;
+    proof(other.side).verify_slice(&said).map_err(|_| wrong("the other end has another secret"))?;
     if other.build != build {
         return Err(wrong(format!("the other end is {}, and this is {build}: both have to be the same", other.build)));
     }
-    Ok(())
+    Ok(other.side)
 }
 
 /// Messages on their way into one frame.
@@ -211,7 +232,7 @@ pub fn pipe(s: impl AsyncRead + AsyncWrite + Send + 'static) -> Pipe {
 mod tests {
     use super::*;
 
-    async fn both(a: (&str, &str), b: (&str, &str)) -> (Result<()>, Result<()>) {
+    async fn both(a: (&str, &str), b: (&str, &str)) -> (Result<Side>, Result<Side>) {
         let (mut x, mut y) = tokio::io::duplex(1 << 16);
         let door = async {
             let r = shake(&mut x, Side::Door, a.0, a.1).await;
@@ -229,7 +250,7 @@ mod tests {
     #[tokio::test]
     async fn only_who_knows_the_secret_comes_in() {
         let (a, b) = both(("s", "1"), ("s", "1")).await;
-        assert!(a.is_ok() && b.is_ok());
+        assert_eq!((a.unwrap(), b.unwrap()), (Side::Machine, Side::Door));
         for (x, y, why) in [(("s", "1"), ("t", "1"), "secret"), (("s", "1"), ("s", "2"), "the same"), (("", "1"), ("", "1"), "no secret")] {
             let (a, b) = both(x, y).await;
             assert!(a.unwrap_err().to_string().contains(why) || why == "secret", "{why}");

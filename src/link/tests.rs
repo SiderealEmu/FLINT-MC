@@ -77,7 +77,7 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         let cfg = crate::config::Config { world: dir.to_string_lossy().into_owned(), ..Default::default() };
         machine::serve(pipe(a), game.clone(), &Home::of(&cfg).unwrap(), "a test".into()).unwrap();
         let packs = Packs { compression_level: 4, java_threshold: 256 };
-        let mut line = Line::open(pipe(b), packs, |_| Ok(())).await.unwrap();
+        let mut line = Line::open(pipe(b), packs, Default::default(), |_| Ok(())).await.unwrap();
         let beyond = line.game.clone();
         let mut near = join(&game, "near", 1).await;
         let mut far = join(&beyond, "far", 2).await;

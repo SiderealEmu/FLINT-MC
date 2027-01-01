@@ -809,7 +809,8 @@ impl Sim {
     }
 
     fn count_sleepers(&mut self) {
-        if self.players.is_empty() {
+        let beside = self.s.seat.as_ref().map_or([0; 3], |s| s.sleep_elsewhere(self.dim()));
+        if self.players.is_empty() && beside[0] == 0 {
             let d = self.dim().index();
             self.players.sleep[d] = SleepCount::default();
             return;
@@ -819,6 +820,8 @@ impl Sim {
             now.active += 1;
             now.sleeping += p.sleep.bed.is_some() as u32;
         }
+        now.active += beside[0];
+        now.sleeping += beside[1];
         let d = self.dim().index();
         let old = std::mem::replace(&mut self.players.sleep[d], now);
         if old != now {
@@ -866,7 +869,12 @@ impl Sim {
         if self.players.sleep[d.index()].sleeping < needed {
             return;
         }
-        let deep = self.players.values().filter(|p| p.sleep.bed.is_some() && p.sleep.counter >= 100).count() as u32;
+        let beside = self.s.seat.as_ref().map_or(0, |s| s.sleep_elsewhere(d)[2]);
+        if self.helps() {
+            // (The lead has the night end, and then everybody gets up: `Shared`.)
+            return;
+        }
+        let deep = self.players.values().filter(|p| p.sleeps_deeply()).count() as u32 + beside;
         if deep < needed || !self.plugin_night_skip() {
             return;
         }
@@ -878,18 +886,41 @@ impl Sim {
                 self.move_clock_to(clock, "wake_up_from_sleep");
             }
         }
-        // `wakeUpAllPlayers`.
-        self.players.sleep[d.index()].sleeping = 0;
-        let sleepers: Vec<i32> = self.players.values().filter(|p| p.sleep.bed.is_some()).map(|p| p.snap.id).collect();
-        for id in sleepers {
-            self.stop_sleep_in_bed(id, false, false);
+        if let Some(s) = &self.s.seat {
+            s.slept(d);
         }
+        self.wake_all();
         // (Weather that plugins say there is stays as they have it.)
         if self.rules.bool("advance_weather") && self.is_raining() && self.time.skies.of(d).is_none() {
             let was = self.time.weather;
             self.time.reset_weather_cycle();
             self.plugin_weather(was);
         }
+    }
+
+    /// `wakeUpAllPlayers`.
+    pub(super) fn wake_all(&mut self) {
+        let d = self.dim();
+        self.players.sleep[d.index()].sleeping = 0;
+        let sleepers: Vec<i32> = self.players.values().filter(|p| p.sleep.bed.is_some()).map(|p| p.snap.id).collect();
+        for id in sleepers {
+            self.stop_sleep_in_bed(id, false, false);
+        }
+    }
+
+    /// Who sleeps here, for the other machines.
+    pub(super) fn sleepers(&self) -> Vec<crate::cluster::Sleepers> {
+        let mut all = Vec::new();
+        for p in self.players.all().filter(|p| p.gamemode != 3 && !p.unnoticed_by.contains(crate::plugin::Onlookers::SLEEPERS)) {
+            let d = p.snap.dim.index();
+            if all.len() <= d {
+                all.resize(d + 1, [0; 3]);
+            }
+            all[d][0] += 1;
+            all[d][1] += p.sleep.bed.is_some() as u32;
+            all[d][2] += p.sleeps_deeply() as u32;
+        }
+        all
     }
 
     // ---------- spawn points ----------

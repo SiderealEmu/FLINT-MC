@@ -897,7 +897,7 @@ impl Play<'_> {
             let (seen, heard, sparks) = (std::mem::take(&mut g.seen), std::mem::take(&mut g.heard), std::mem::take(&mut g.sparks));
             *g = Guest { edition: g.edition, seen, heard, sparks, ..Guest::new(&g.name) };
             let (uuid, saved) = self.known(i);
-            let resume = crate::game::Resume { id, sprinting: p.sprinting, sneaking: p.sneaking, from: None, busy: p.busy, anew: false };
+            let resume = crate::game::Resume { id, sprinting: p.sprinting, sneaking: p.sneaking, from: None, busy: p.busy, anew: false, mail: Vec::new() };
             self.enter(i, uuid, saved, Some(resume))?;
         }
         Ok(())
@@ -938,7 +938,7 @@ impl Play<'_> {
             Some(Ok(info)) => (g.id, g.online, g.events) = (info.id, true, Some(rx)),
             // (Not a failure yet: that may be what the test is about.)
             Some(Err(why)) => {
-                g.seen.push(Seen { step, spot: Spot::Goodbye, text: told(&why) });
+                g.seen.push(Seen { step, spot: Spot::Goodbye, text: told(&why.text()) });
                 return Ok(());
             }
             None => return Err("nothing came of it".into()),

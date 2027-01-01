@@ -22,7 +22,7 @@ fn try_join(s: &mut Sim, uuid: Uuid, name: &str, edition: Edition) -> Result<Sea
     let ((tx, rx), (reply, mut told)) = (crate::game::post::post(), oneshot::channel());
     let saved = player::read_file(&player::data_path(&s.world.dir, &uuid));
     s.handle(ToGame::Join { uuid, name, edition, properties: Arc::new([]), bedrock: profile, skin: None, ip: None, saved, resume: None, tx, reply });
-    told.try_recv().unwrap().map(|i| Seat { id: i.id, rx }).map_err(|t| t.to_plain())
+    told.try_recv().unwrap().map(|i| Seat { id: i.id, rx }).map_err(|t| t.text().to_plain())
 }
 
 fn join(s: &mut Sim, uuid: Uuid, name: &str, edition: Edition) -> Seat {

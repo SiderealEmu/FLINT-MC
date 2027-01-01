@@ -2,6 +2,7 @@
 //! `flint --door <address>`, a program that is nothing but a door.
 
 use super::door::{Line, Sign};
+use super::machines::Machines;
 use super::frames::{Pipe, Side, pipe, shake};
 use super::words::Home;
 use super::machine;
@@ -34,7 +35,8 @@ fn build() -> String {
 }
 
 /// Lets doors in, from now on.
-pub async fn listen(cfg: &Config, game: crate::game::GameHandle) -> Result<SocketAddr> {
+/// `seat`: also other machines.
+pub async fn listen(cfg: &Config, game: crate::game::GameHandle, seat: Option<Arc<crate::cluster::lead::Lead>>) -> Result<SocketAddr> {
     let secret: Arc<str> = cfg.link.secret.as_str().into();
     if secret.is_empty() {
         return Err(Error::new(ErrorKind::InvalidInput, "[link] has no secret: doors have to prove that they know it"));
@@ -42,6 +44,11 @@ pub async fn listen(cfg: &Config, game: crate::game::GameHandle) -> Result<Socke
     let listener = crate::upgrade::tcp_listener("link", &cfg.link.bind).await?;
     let addr = listener.local_addr()?;
     let (build, home) = (build(), Arc::new(Home::of(cfg)?));
+    if let Some(s) = &seat {
+        // (Players who are connected to this machine may have to go to others, too.)
+        Machines::begin(&game, Arc::new(cfg.clone()), (*home).clone(), None);
+        s.leads(game.machines.clone());
+    }
     tokio::spawn(async move {
         let mut gate = crate::upgrade::gate();
         loop {
@@ -57,10 +64,14 @@ pub async fn listen(cfg: &Config, game: crate::game::GameHandle) -> Result<Socke
                 continue;
             };
             crate::net::lively(&sock);
-            let (secret, build, game, home) = (secret.clone(), build.clone(), game.clone(), home.clone());
+            let (secret, build, game, home, seat) = (secret.clone(), build.clone(), game.clone(), home.clone(), seat.clone());
             tokio::spawn(async move {
                 let opened = match shake(&mut sock, Side::Machine, &secret, &build).await {
-                    Ok(()) => machine::serve(pipe(sock), game, &home, peer.to_string()),
+                    Ok(Side::Helper) => match &seat {
+                        Some(s) => s.serve(pipe(sock), peer.to_string(), Some(peer.ip())),
+                        None => Err(Error::other("this world does not let other machines join ([link] machines)")),
+                    },
+                    Ok(_) => machine::serve(pipe(sock), game, &home, peer.to_string()),
                     Err(e) => Err(e),
                 };
                 if let Err(e) = opened {
@@ -72,11 +83,11 @@ pub async fn listen(cfg: &Config, game: crate::game::GameHandle) -> Result<Socke
     Ok(addr)
 }
 
-/// The world at this address, and that it is one this door can lead to.
-async fn call(address: &str, secret: &str) -> Result<Pipe> {
+/// The world at this address, for a door to it or for a machine that helps with it.
+async fn call(address: &str, secret: &str, side: Side) -> Result<Pipe> {
     let mut sock = TcpStream::connect(address).await?;
     crate::net::lively(&sock);
-    shake(&mut sock, Side::Door, secret, &build()).await?;
+    shake(&mut sock, side, secret, &build()).await?;
     Ok(pipe(sock))
 }
 
@@ -86,10 +97,10 @@ fn away(e: &Error) -> bool {
 }
 
 /// Calls until somebody answers. An error: this door is not for that world.
-async fn find(address: &str, secret: &str) -> Result<Pipe> {
+pub async fn find(address: &str, secret: &str, side: Side) -> Result<Pipe> {
     let (begun, mut hung_up) = (Instant::now(), 0);
     loop {
-        match call(address, secret).await {
+        match call(address, secret, side).await {
             // (Once may be a server that has just gone. Again and again it is the secret.)
             Err(e) if e.kind() == ErrorKind::ConnectionAborted && hung_up < 5 => hung_up += 1,
             Err(e) if away(&e) => log::debug!("{address}: {e}"),
@@ -108,7 +119,7 @@ pub async fn run(mut cfg: Config, address: &str) -> i32 {
     crate::looks::prepare(&cfg, true);
     log::info!("Looking for the world at {address}");
     let packs = Packs { compression_level: cfg.compression_level, java_threshold: cfg.java.compression_threshold };
-    let opened = async { Line::open(find(address, &cfg.link.secret).await?, packs, Home::settle).await };
+    let opened = async { Line::open(find(address, &cfg.link.secret, Side::Door).await?, packs, Default::default(), Home::settle).await };
     let mut line = match tokio::select! { o = opened => o, _ = stopped() => return 0 } {
         Ok(o) => o,
         Err(e) => {
@@ -121,6 +132,9 @@ pub async fn run(mut cfg: Config, address: &str) -> i32 {
     // (What land looks like from afar only the machine could say, and it does not yet.)
     cfg.far_terrain.enabled = false;
     let cfg = Arc::new(cfg);
+    // (Should the world run on several machines.)
+    let beside = tokio::net::lookup_host(address).await.ok().and_then(|mut all| all.next()).map(|a| a.ip());
+    Machines::begin(&game, cfg.clone(), line.home.clone(), beside);
     let mut open = 0;
     if cfg.java.enabled {
         match crate::java::listen(cfg.clone(), game.clone()).await {
@@ -171,6 +185,8 @@ async fn stay(line: &mut Line, cfg: &Arc<Config>, address: &str) -> Error {
                 line.parked();
             }
             Some(Sign::Frozen(all)) => frozen = Some(all),
+            Some(Sign::Machines(all)) => line.game.machines.know(all),
+            Some(Sign::Moved(all, to)) => line.game.machines.moved(all, to),
             Some(Sign::GoOn) => go_on(parked.take().unwrap_or_default(), Some(&frozen.take().unwrap_or_default()), cfg, &line.game),
             Some(Sign::Gone(players)) => {
                 let since = Instant::now();
@@ -187,7 +203,7 @@ async fn stay(line: &mut Line, cfg: &Arc<Config>, address: &str) -> Error {
                 log::info!("The server behind the door is gone: {n} player(s) wait for it to come back");
                 let secret = cfg.link.secret.clone();
                 let found = {
-                    let found = find(address, &secret);
+                    let found = find(address, &secret, Side::Door);
                     tokio::pin!(found);
                     match tokio::time::timeout(HOLDS, &mut found).await {
                         Ok(f) => f,
@@ -216,12 +232,15 @@ async fn stay(line: &mut Line, cfg: &Arc<Config>, address: &str) -> Error {
 }
 
 /// The number the first entity of a server with doors gets when it starts: players who wait behind them
-/// have some from before.
-pub fn first_entity_id(cfg: &Config) -> i32 {
-    if cfg.link.bind.is_empty() {
+/// have some from before. `machine`: which one of several it is, for players take their numbers along.
+pub fn first_entity_id(cfg: &Config, machine: Option<u32>) -> i32 {
+    if cfg.link.bind.is_empty() && machine.is_none() {
         return 0;
     }
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Some(m) = machine {
+        return ((m & 0x1f) as i32) << 26 | ((now & 0x3ff) as i32) << 16;
+    }
     // (Apart by 65536 for each second between two starts, and the same again after four and a half hours.)
     ((now & 0x3fff) as i32) << 16
 }

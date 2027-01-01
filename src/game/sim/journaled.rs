@@ -90,6 +90,34 @@ fn small_files(dir: &Path) -> Vec<String> {
     all
 }
 
+/// What another machine of the same world starts from: the small files but those of players, and the folders for land
+/// that there are (an old world has some in other places than a new one).
+pub fn beginning(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut all = Vec::new();
+    for path in small_files(dir).into_iter().filter(|p| !p.starts_with("players/")) {
+        match std::fs::read(dir.join(&path)) {
+            Ok(data) => all.push((format!("world/{path}"), data)),
+            Err(e) => log::warn!("{path} cannot be read: {e}"),
+        }
+    }
+    for d in Dim::all() {
+        let land = d.folder(dir).join("region");
+        if let Ok(p) = land.strip_prefix(dir)
+            && land.exists()
+        {
+            let names: Vec<_> = p.components().filter_map(|c| c.as_os_str().to_str()).collect();
+            all.push((format!("world/{}", names.join("/")), Vec::new()));
+        }
+    }
+    let lists = commands::admin::admin_dir(dir);
+    for name in commands::admin::LISTS {
+        if let Ok(data) = std::fs::read(lists.join(name)) {
+            all.push((format!("server/{name}"), data));
+        }
+    }
+    all
+}
+
 impl Sim {
     /// A turn of a game that is written down.
     pub(super) fn turn_written(&mut self, j: &Journal, turn: Turn, ring: bool) {

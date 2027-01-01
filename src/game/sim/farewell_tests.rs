@@ -10,7 +10,7 @@ fn run(s: &mut Sim, c: &str) -> String {
 fn come(s: &mut Sim, uuid: Uuid, name: &str) -> (Result<JoinInfo, Text>, EventRx) {
     let ((tx, rx), (reply, mut told)) = (super::super::post::post(), oneshot::channel());
     s.handle(ToGame::Join { uuid, name: name.into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx, reply });
-    (told.try_recv().unwrap(), rx)
+    (told.try_recv().unwrap().map_err(|e| e.text()), rx)
 }
 
 fn admit(s: &mut Sim, uuid: Uuid, name: &str) -> Option<String> {

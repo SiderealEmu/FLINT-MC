@@ -1,6 +1,7 @@
 //! Scoreboard objectives, scores and teams, saved in `data/minecraft/scoreboard.dat` the way
 //! vanilla 26.x saves them.
 
+use super::board_told::{Changes, What};
 use super::score_map::Scores;
 use super::*;
 use crate::game::stats::Stat;
@@ -28,7 +29,7 @@ pub(in crate::game::sim) struct Objective {
     pub scores: Scores,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(in crate::game::sim) struct Score {
     pub value: i32,
     /// Triggers start locked; `/scoreboard players enable` unlocks them.
@@ -44,8 +45,8 @@ pub(in crate::game::sim) struct Look {
     pub format: Option<Tag>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(in crate::game::sim) struct Team {
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Team {
     pub name: String,
     pub display: Text,
     pub prefix: Text,
@@ -201,6 +202,8 @@ pub(in crate::game::sim) struct Scoreboard {
     pub dirty: bool,
     /// How many objectives there have been.
     born: u32,
+    /// What the other machines of this world are still to hear (None: nobody is).
+    pub(super) changes: Option<Changes>,
 }
 
 fn text_tag(t: &Text) -> Tag {
@@ -418,6 +421,7 @@ impl Scoreboard {
             }
         }
         self.dirty = true;
+        self.note(|| What::Slot(slot as u8));
         old
     }
 
@@ -467,6 +471,7 @@ impl Scoreboard {
         self.places.insert(o.name.clone(), self.objectives.len());
         self.followers.take();
         self.objective_order.insert(&o.name);
+        self.note(|| What::Objective(o.name.clone()));
         self.objectives.push(o);
         self.dirty = true;
     }
@@ -484,10 +489,30 @@ impl Scoreboard {
             }
         }
         self.dirty = true;
+        self.note(|| What::Gone(name.to_string()));
+        self.note(|| What::Objective(name.to_string()));
         Some(o)
     }
     /// A holder's score in the objective at a place, made if there is none: whether it was.
     pub fn score_in<R>(&mut self, i: usize, holder: &Holder, f: impl FnOnce(&mut Score, bool) -> R) -> R {
+        if self.changes.is_none() {
+            return self.score_of(i, holder, f);
+        }
+        let was = self.objectives[i].scores.get(holder).cloned();
+        let r = self.score_of(i, holder, f);
+        if self.objectives[i].scores.get(holder) != was.as_ref() {
+            self.score_noted(i, holder);
+        }
+        r
+    }
+    /// This score is another one now.
+    pub fn score_noted(&mut self, i: usize, holder: &Holder) {
+        if self.changes.is_some() {
+            let name = self.objectives[i].name.clone();
+            self.note(|| What::Score(name, holder.to_string()));
+        }
+    }
+    fn score_of<R>(&mut self, i: usize, holder: &Holder, f: impl FnOnce(&mut Score, bool) -> R) -> R {
         let scores = &mut self.objectives[i].scores;
         let mut f = Some(f);
         if let Some(r) = scores.change(holder, |s| f.take().unwrap()(s, false)) {
@@ -511,6 +536,7 @@ impl Scoreboard {
         }
         holder.with(|h| self.holder_order.remove(h));
         self.dirty = true;
+        self.note(|| What::Holder(holder.to_string()));
         true
     }
     /// Take one score of a holder away: whether there was one, and how many are left.
@@ -518,8 +544,12 @@ impl Scoreboard {
         let left = self.holders.get_mut(holder)?;
         let had = self.objectives[i].scores.remove(holder);
         *left -= had as u32;
+        let left = *left;
         self.dirty |= had;
-        Some((had, *left))
+        if had {
+            self.score_noted(i, holder);
+        }
+        Some((had, left))
     }
     pub fn no_holders(&self) -> bool {
         self.holders.is_empty()
@@ -554,6 +584,7 @@ impl Scoreboard {
         sides.teams[at].members.push(holder.to_string());
         sides.on.insert(Holder::of(holder), at);
         self.dirty = true;
+        self.note(|| What::Member(holder.to_string()));
         true
     }
     /// Take a holder off its team: that team's name.
@@ -568,6 +599,7 @@ impl Scoreboard {
         }
         let name = t.name.clone();
         self.dirty = true;
+        self.note(|| What::Member(holder.to_string()));
         Some(name)
     }
     /// Take a team away.
@@ -579,6 +611,7 @@ impl Scoreboard {
         sides.on.values_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
         self.team_order.remove(name);
         self.dirty = true;
+        self.note(|| What::Team(name.to_string()));
         Some(t)
     }
     pub fn score(&self, holder: &Holder, obj: &str) -> Option<i32> {

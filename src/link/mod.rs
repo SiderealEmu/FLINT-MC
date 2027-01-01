@@ -3,6 +3,7 @@
 pub mod door;
 pub mod frames;
 pub mod machine;
+pub mod machines;
 pub mod program;
 pub mod wire;
 pub mod words;

@@ -1327,6 +1327,7 @@ impl World {
             mirror: None,
             _lock: None,
         });
+        world.share_like(overworld);
         world.load_map_references();
         let world = Arc::new(world);
         if let Some(p) = world.gen_pipeline() {

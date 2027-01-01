@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize, Serializer};
 use std::sync::Arc;
 
 /// Bytes, as they are (a chunk in the form region files have it).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Bytes(pub Vec<u8>);
 
 impl Serialize for Bytes {

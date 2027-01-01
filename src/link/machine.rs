@@ -6,11 +6,13 @@
 use super::frames::{Frame, Pipe, messages};
 use super::wire::End;
 use super::words::{Answer, Down, Home, State, Up};
+use crate::cluster::Carried;
 use crate::game::{Event, FrozenPlayer, GameHandle, ToGame, post};
 use crate::world::mirror::{Feed, News};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
@@ -40,6 +42,8 @@ enum Order {
     Pause(oneshot::Sender<()>),
     Frozen(Arc<BTreeMap<i32, FrozenPlayer>>),
     GoOn,
+    Machines(BTreeMap<u32, SocketAddr>),
+    Moved(Vec<Carried>, u32),
     Leave,
 }
 
@@ -68,6 +72,16 @@ pub async fn pause() {
 pub fn frozen(players: &BTreeMap<i32, FrozenPlayer>) {
     let all = Arc::new(players.clone());
     order(|| Order::Frozen(all.clone()));
+}
+
+/// These are all helpers of this world.
+pub fn machines(all: &BTreeMap<u32, SocketAddr>) {
+    order(|| Order::Machines(all.clone()));
+}
+
+/// These players are on another machine from now on.
+pub fn moved(all: &[Carried], to: u32) {
+    order(|| Order::Moved(all.to_vec(), to));
 }
 
 /// The server was not replaced.
@@ -173,6 +187,10 @@ impl Machine {
             }
         };
         self.put(&Down::Home(home.into(), facts.into()));
+        let others = self.game.machines.known();
+        if !others.is_empty() {
+            self.put(&Down::Machines(others));
+        }
         loop {
             let more = self.tell(&mut answers).await?;
             let wait = if more {
@@ -201,6 +219,8 @@ impl Machine {
                             (self.pausing, self.still) = (None, false);
                             self.put(&Down::GoOn);
                         }
+                        Order::Machines(all) => self.put(&Down::Machines(all)),
+                        Order::Moved(all, to) => self.put(&Down::Moved(all, to)),
                         Order::Leave => {
                             self.put(&Down::Leave);
                             self.flush().await?;
@@ -263,7 +283,7 @@ impl Machine {
             let (answer, rx) = match m {
                 ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, resume, .. } => {
                     let (tx, rx) = post::post_to(bell);
-                    let joined = game.join_as(uuid, name, edition, properties, bedrock, skin, ip, resume, tx).await;
+                    let joined = game.join_here(uuid, name, edition, properties, bedrock, skin, ip, resume, tx).await;
                     (Answer::Join(joined.into()), Some(rx))
                 }
                 ToGame::Admit { uuid, name, ip, .. } => (game.admit(uuid, name, ip).await.map_or(Answer::None, Answer::Admit), None),

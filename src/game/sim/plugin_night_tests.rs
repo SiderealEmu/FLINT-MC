@@ -181,7 +181,7 @@ fn a_plugin_may_have_room_on_a_full_server() {
             tx: tx.into(),
             reply,
         });
-        got.try_recv().unwrap().map(|w| w.id).map_err(|why| why.to_plain())
+        got.try_recv().unwrap().map(|w| w.id).map_err(|why| why.text().to_plain())
     };
     let full = Err("The server is full!".to_string());
     assert_eq!(comes(&mut s, 5).map(|_| ()), full);

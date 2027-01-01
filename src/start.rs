@@ -53,6 +53,8 @@ flint [flint.toml] --journal <file>    runs the server and writes down everythin
 flint --replay-journal <file>          plays such a game again, looks whether the same world comes of it, and ends
 flint [flint.toml] --door <address>    no server, but a door to the world of one on another machine, in whose [link] this
                                        address is (an experiment: docs/elastic-scaling.md)
+flint [flint.toml] --join <address>    no server of its own, but a machine that runs a part of the world of the one in whose
+                                       [link] this address is (an experiment: docs/elastic-scaling.md)
 flint --version, flint --help
 
 The options of Minecraft's own server work, too:
@@ -95,6 +97,8 @@ pub struct Start {
     pub replay_journal: Option<PathBuf>,
     /// It is only a door to the server at this address (`crate::link`).
     pub door: Option<String>,
+    /// It helps the server at this address with its world (`crate::cluster`).
+    pub join: Option<String>,
     /// What was asked for that means nothing here.
     pub remarks: Vec<String>,
 }
@@ -121,6 +125,7 @@ pub fn read(args: &[String]) -> Result<Start, String> {
         match name {
             "check-plugins" => out.check_plugins = true,
             "measure" => out.measure = true,
+            "join" => out.join = Some(args.next().ok_or("--join: which server?")?.clone()),
             "door" => out.door = Some(args.next().ok_or("--door: to which server?")?.clone()),
             "journal" | "replay-journal" => {
                 let file = args.next().ok_or_else(|| format!("{arg}: which file?"))?.into();

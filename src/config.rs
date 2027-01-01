@@ -686,6 +686,8 @@ pub struct LinkConfig {
     pub bind: String,
     /// What a door and its server both know.
     pub secret: String,
+    /// Other machines may run a part of this world (`flint --join`).
+    pub machines: bool,
 }
 
 /// Behind a proxy (net/proxy.rs).

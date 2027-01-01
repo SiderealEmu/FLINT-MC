@@ -76,6 +76,14 @@ fn around((x, z): At) -> impl Iterator<Item = At> {
 }
 
 impl State {
+    /// These are ours. (Before the lock is let go of: whoever takes them away again finds them here.)
+    fn marked(&mut self, tiles: &[Tile]) {
+        for t in tiles {
+            self.ours.insert((t.x, t.z), 0);
+            self.asked.remove(&(t.x, t.z));
+        }
+    }
+
     /// Whether a chunk of this tile may be loaded.
     fn may(&self, t: At) -> bool {
         around(t).all(|n| self.ours.contains_key(&n) && (self.leaving.is_empty() || !self.leaving.contains(&n)))
@@ -88,9 +96,24 @@ impl World {
         let _ = self.deeds.set(Deeds { office, state: Default::default(), came: Condvar::new() });
     }
 
+    /// The same for another dimension of a world.
+    pub(super) fn share_like(&self, overworld: &World) {
+        if let Some(d) = overworld.deeds.get() {
+            self.share(d.office.clone());
+        }
+    }
+
     /// Whether other machines have land of it, or may have.
     pub fn is_shared(&self) -> bool {
         self.deeds.get().is_some()
+    }
+
+    /// Whether any land of it is ours, or about to be.
+    pub fn has_land(&self) -> bool {
+        self.deeds.get().is_some_and(|d| {
+            let s = d.state.lock();
+            !s.ours.is_empty() || !s.asked.is_empty()
+        })
     }
 
     fn named(&self, t: At) -> Tile {
@@ -114,8 +137,12 @@ impl World {
         if !new.is_empty() {
             s.asked.extend(new.iter().map(|t| (t.x, t.z)));
             let ours = d.office.ask(&new, BEHALF.get(), false);
+            s.marked(&ours);
             drop(s);
-            self.given(&ours);
+            if !ours.is_empty() {
+                d.came.notify_all();
+                self.land_came();
+            }
             return ours.len() == missing.len();
         }
         missing.is_empty()
@@ -142,22 +169,18 @@ impl World {
         s.asked.extend(new.iter().map(|t| (t.x, t.z)));
         // (With the lock held, so that what is asked for and given back is heard of in the order it is so here.)
         let ours = d.office.ask(&new, BEHALF.get(), now);
+        s.marked(&ours);
+        drop(s);
         if !ours.is_empty() {
-            drop(s);
-            self.given(&ours);
+            d.came.notify_all();
+            self.land_came();
         }
     }
 
     /// Land is ours from now on.
     pub fn given(&self, tiles: &[Tile]) {
         let Some(d) = self.deeds.get() else { return };
-        {
-            let mut s = d.state.lock();
-            for t in tiles {
-                s.ours.insert((t.x, t.z), 0);
-                s.asked.remove(&(t.x, t.z));
-            }
-        }
+        d.state.lock().marked(tiles);
         d.came.notify_all();
         self.land_came();
     }
@@ -333,7 +356,9 @@ impl World {
         if let Some(p) = pipeline {
             p.each_begun(&mut |p| left |= of(p));
         }
-        !left && self.pending.iter().all(|s| !s.lock().keys().any(|p| of(*p)))
+        // (Somebody may still want to see some of it. That waits until it comes back.)
+        let waits: FxHashSet<ChunkPos> = self.deeds.get().map(|d| d.state.lock().waits.keys().copied().collect()).unwrap_or_default();
+        !left && self.pending.iter().all(|s| !s.lock().keys().any(|p| of(*p) && !waits.contains(p)))
     }
 
     /// The land is another machine's from now on. (Whoever asks for it from here on asks that it comes back.)

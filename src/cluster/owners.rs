@@ -56,8 +56,10 @@ pub struct Move {
 struct About {
     /// Where its players are, one for each.
     players: Vec<Tile>,
-    /// What has to stay with it.
+    /// What has to stay with the lead. Of a helper's land: what has to go there.
     pinned: FxHashSet<Tile>,
+    /// It is about to leave: all it has goes to the lead.
+    retires: bool,
 }
 
 /// A wish for land that somebody else has.
@@ -101,20 +103,48 @@ impl Owners {
         self.land.get(&t).copied()
     }
 
+    /// A machine wants to go, and gets nothing new.
+    pub fn retires(&mut self, m: Machine) {
+        if let Some(a) = self.machines.get_mut(&m) {
+            a.retires = true;
+        }
+    }
+
+    /// Those that wanted to go and have nothing any more. Each is told once.
+    pub fn retired(&mut self) -> Vec<Machine> {
+        let all: Vec<Machine> = self.machines.iter().filter(|(_, a)| a.retires && a.players.is_empty()).map(|(m, _)| *m).collect();
+        let free = |m: &Machine| !self.land.values().any(|o| o == m) && !self.moving.iter().any(|v| v.from == *m || v.to == *m);
+        let gone: Vec<Machine> = all.into_iter().filter(free).collect();
+        gone.iter().for_each(|m| _ = self.machines.remove(m));
+        gone
+    }
+
     /// How many players a machine has.
-    fn load(&self, m: Machine) -> usize {
+    pub fn load(&self, m: Machine) -> usize {
         self.machines.get(&m).map_or(0, |a| a.players.len())
     }
 
     /// The machine with the fewest players, for somebody new.
     pub fn idlest(&self) -> Machine {
-        self.machines.iter().min_by_key(|(m, a)| (a.players.len(), **m)).map_or(LEAD, |(m, _)| *m)
+        self.machines.iter().filter(|(_, a)| !a.retires).min_by_key(|(m, a)| (a.players.len(), **m)).map_or(LEAD, |(m, _)| *m)
+    }
+
+    /// All of it in one line, for whoever looks for what goes wrong.
+    pub fn told(&self) -> String {
+        let of = |m: Machine| {
+            let has: BTreeSet<Tile> = self.land.iter().filter(|(_, o)| **o == m).map(|(t, _)| *t).collect();
+            let wants: Vec<Tile> = self.wishes.iter().filter(|(_, all)| all.iter().any(|w| w.by == m)).map(|(t, _)| *t).collect();
+            let name = |t: Option<&Tile>| t.map_or(String::new(), |t| format!(" ({} {} in {} first)", t.x, t.z, t.dim));
+            format!("machine {m} has {}{} and wants {}{}, {} player(s)", has.len(), name(has.first()), wants.len(), name(wants.first()), self.load(m))
+        };
+        let moving: Vec<String> = self.moving.iter().map(|v| format!("{} + {} from {} to {}", v.land.len(), v.wished.len(), v.from, v.to)).collect();
+        format!("{}; on its way: [{}]", self.machines.keys().map(|m| of(*m)).collect::<Vec<_>>().join("; "), moving.join(", "))
     }
 
     /// Where a machine's players are, and what has to stay with it.
     pub fn about(&mut self, m: Machine, players: Vec<Tile>, pinned: impl IntoIterator<Item = Tile>) {
         if let Some(a) = self.machines.get_mut(&m) {
-            *a = About { players, pinned: pinned.into_iter().collect() };
+            (a.players, a.pinned) = (players, pinned.into_iter().collect());
         }
     }
 
@@ -176,6 +206,20 @@ impl Owners {
         given
     }
 
+    /// Wishes for land that is free: it was beside a patch on its way when it was asked for.
+    pub fn overdue(&mut self) -> Vec<(Machine, Tile)> {
+        let free: Vec<(Tile, Vec<Machine>)> = self.wishes.iter().filter(|(t, _)| !self.land.contains_key(t)).map(|(t, all)| (*t, all.iter().map(|w| w.by).collect())).collect();
+        let mut given = Vec::new();
+        for (t, by) in free {
+            if let Some(m) = by.into_iter().find(|&m| !self.leaves(m, t)) {
+                self.land.insert(t, m);
+                self.fulfilled(t, m);
+                given.push((m, t));
+            }
+        }
+        given
+    }
+
     /// Whether land at `t` would come to a patch of `m`'s that is on its way to somebody else.
     fn leaves(&self, m: Machine, t: Tile) -> bool {
         self.moving.iter().any(|v| v.from == m && v.land.iter().any(|l| t.around().any(|n| n == *l)))
@@ -220,19 +264,35 @@ impl Owners {
         }
         if let Some(a) = self.machines.get(&m) {
             p.players = a.players.iter().filter(|t| p.has(t)).count();
-            p.pinned = a.pinned.iter().any(|t| p.has(t));
+            p.pinned = m == LEAD && a.pinned.iter().any(|t| p.has(t));
         }
         p
     }
 
-    fn is_moving(&self, p: &Patch) -> bool {
-        self.moving.iter().any(|v| v.land.iter().any(|t| p.land.contains(t)))
+    /// Whether a patch of `m`'s is part of one that is on its way, or touches one that leaves there or is about to
+    /// come.
+    fn is_moving(&self, m: Machine, p: &Patch) -> bool {
+        self.moving.iter().any(|v| {
+            v.land.iter().any(|t| p.land.contains(t)) || (v.from == m || v.to == m) && v.land.iter().chain(&v.wished).any(|t| t.around().any(|n| p.land.contains(&n) || p.wished.contains(&n)))
+        })
     }
 
     /// Which patches have to move, as two machines want the same land. Each is told once.
     pub fn decide(&mut self) -> Vec<Move> {
         let mut new = Vec::new();
         let all: Vec<(Tile, Wish)> = self.wishes.iter().flat_map(|(t, w)| w.iter().map(move |w| (*t, *w))).collect();
+        let home: Vec<(Machine, Tile)> = self.machines.iter().filter(|(m, _)| **m != LEAD).flat_map(|(m, a)| a.pinned.iter().map(|t| (*m, *t))).collect();
+        let retire = |m: &Machine| self.machines.get(m).is_some_and(|a| a.retires);
+        let mut leave: Vec<(Machine, Tile)> = self.land.iter().filter(|(_, m)| retire(m)).map(|(t, m)| (*m, *t)).collect();
+        leave.sort_unstable();
+        for (m, t) in home.into_iter().chain(leave) {
+            let p = self.patch(m, [t]);
+            if !p.land.is_empty() && !self.is_moving(m, &p) {
+                let v = p.goes(m, LEAD);
+                self.moving.push(v.clone());
+                new.push(v);
+            }
+        }
         let mut looked: BTreeSet<(Machine, Tile)> = BTreeSet::new();
         for (t, w) in all {
             // (Free by now, but next to what is leaving: it is asked for again.)
@@ -243,14 +303,14 @@ impl Owners {
             let asks = self.patch(w.by, [t].into_iter().chain(w.from));
             looked.extend(asks.wished.iter().map(|t| (w.by, *t)));
             let has = self.patch(owner, [t]);
-            if self.is_moving(&asks) || self.is_moving(&has) {
+            if self.is_moving(w.by, &asks) || self.is_moving(owner, &has) {
                 continue;
             }
             // (The same on both sides: to where there are fewer.)
             let comes = (has.players, self.load(w.by)) < (asks.players, self.load(owner)) || (has.players, self.load(w.by), owner) == (asks.players, self.load(owner), owner.max(w.by));
             let v = match (has.pinned, asks.pinned) {
                 (false, true) => has.goes(owner, w.by),
-                (false, false) if comes => has.goes(owner, w.by),
+                (false, false) if comes && !self.machines.get(&w.by).is_some_and(|a| a.retires) => has.goes(owner, w.by),
                 (_, false) => asks.goes(w.by, owner),
                 // (Neither can go. Only the lead pins anything, so that this does not happen.)
                 (true, true) => continue,
@@ -353,6 +413,44 @@ mod tests {
         assert_eq!(o.owner(all[3]), Some(0));
         assert_eq!(o.owner(all[4]), None);
         assert!(o.back(1, &[all[3]]).is_empty() && o.owner(all[3]) == Some(0), "nobody gives back what is not theirs");
+    }
+
+    #[test]
+    fn who_leaves_gives_all_it_has_to_the_lead() {
+        let mut o = with(2);
+        let (here, there) = (square(0, 0, 1), square(20, 0, 1));
+        o.ask(1, &[here.clone(), there.clone()].concat(), None);
+        o.about(1, square(0, 0, 0), []);
+        assert!(o.decide().is_empty() && o.retired().is_empty());
+        o.retires(1);
+        assert_eq!(o.idlest(), LEAD);
+        let all = o.decide();
+        assert_eq!(all.iter().map(|v| (v.from, v.to, v.land.len())).collect::<Vec<_>>(), [(1, 0, 9), (1, 0, 9)]);
+        assert!(o.decide().is_empty(), "they are told once");
+        o.about(1, Vec::new(), []);
+        o.moved(1, 0, &all[0].land);
+        assert!(o.retired().is_empty());
+        o.moved(1, 0, &all[1].land);
+        assert_eq!((o.retired(), o.retired()), (vec![1], vec![]));
+        assert_eq!(o.owner(here[0]), Some(0));
+    }
+
+    #[test]
+    fn who_has_to_be_with_the_lead_goes_there() {
+        let mut o = with(2);
+        let at = square(0, 0, 1);
+        o.ask(1, &at, None);
+        o.about(1, square(0, 0, 0), square(0, 0, 0));
+        let all = o.decide();
+        assert_eq!((all.len(), all[0].to), (1, LEAD));
+        o.moved(1, 0, &all[0].land);
+        o.about(1, Vec::new(), []);
+        // (And stays there, however many want that land.)
+        o.about(0, square(0, 0, 0), square(0, 0, 0));
+        o.ask(1, &square(2, 0, 1), None);
+        o.about(1, vec![square(2, 0, 0)[0]; 5], []);
+        let all = o.decide();
+        assert_eq!((all.len(), all[0].from, all[0].to), (1, 1, 0));
     }
 
     #[test]

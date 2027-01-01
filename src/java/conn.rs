@@ -1284,6 +1284,7 @@ async fn enter(
         Ok(j) => j,
         Err(reason) => return c.goodbye(&reason).await,
     };
+    let game = elsewhere(&join, game, uuid, &language, || played_on(&c, brand.clone()));
     let id = join.id;
     if skin.is_none() {
         fetch_skin_for_bedrock(&game, id, look);
@@ -1567,6 +1568,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         Ok(j) => j,
         Err(reason) => return c.goodbye(&reason).await,
     };
+    let game = elsewhere(&join, game, uuid, &language, || played_on(&c, rec.brand.clone()));
     if skin.is_none() {
         fetch_skin_for_bedrock(&game, join.id, look);
     }
@@ -1609,6 +1611,15 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     p.set_has_pack(rec.has_pack);
     p.offer_pack_again(&cfg);
     play(p, peer, rx, join, Some(rec)).await
+}
+
+/// The game a player has joined, which may be on another machine than the one that was asked. Then it hears
+/// what that one was told already.
+fn elsewhere(join: &crate::game::JoinInfo, asked: GameHandle, uuid: Uuid, language: &str, plays_on: impl FnOnce() -> Arc<crate::game::player::PlayedOn>) -> GameHandle {
+    let Some(game) = join.game.clone() else { return asked };
+    game.send(ToGame::Speaks { uuid, language: language.into() });
+    game.send(ToGame::PlaysOn { uuid, game: plays_on() });
+    game
 }
 
 /// A Java player's skin as Bedrock viewers get it, if it is at hand: `Some(None)` when the
@@ -1892,6 +1903,8 @@ struct Play {
     blind: bool,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
+    /// The game it is in does not have it any more (`Event::StandStill`).
+    stands: bool,
     /// The view distance the game was told, and the client's "Allow Server Listings".
     sim_view: i32,
     listing: bool,
@@ -2062,6 +2075,7 @@ impl Play {
             teams: HashSet::new(),
             reg: crate::upgrade::register(crate::upgrade::Who::Java { protocol, has_mod: false }),
             parked: None,
+            stands: false,
             rate_limit: cfg.rate_limit,
         }
     }
@@ -2149,6 +2163,14 @@ impl Play {
         second.tick().await;
         let (mut received, mut average) = (0u32, 0f32);
         loop {
+            // Its land goes to another machine, and the player with it (once it is through with what it was told on
+            // its way in).
+            if self.stands && self.arriving.is_none() && !self.kicked {
+                self.c.flush().await?;
+                self.parked = Some(crate::upgrade::rest(self.id));
+                self.game.send(ToGame::Stands { id: self.id });
+                return Ok(());
+            }
             let deadline = self.tune_deadline().into_iter().chain(self.slow_tap).chain(self.sparks.deadline()).chain(self.low.deadline()).min();
             // Whoever says too much is not listened to for a moment (`Pace`).
             let deaf = self.c.pace.wait();
@@ -3973,6 +3995,7 @@ impl Play {
                 self.c.send(cb::DISCONNECT, |b| reason.write_java(b));
                 self.kicked = true;
             }
+            Event::StandStill => self.stands = true,
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::BlockChanged { x, y, z, state, .. } => self.block_changed([*x, *y, *z], *state),

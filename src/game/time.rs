@@ -39,7 +39,7 @@ pub fn sample((lo, hi): (i32, i32)) -> i32 {
     fastrand::i32(lo..=hi)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Clock {
     pub total: i64,
     pub partial: f32,
@@ -118,7 +118,7 @@ pub enum MoveResult {
 }
 
 /// Saved weather state (WeatherData).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Weather {
     pub clear_time: i32,
     pub rain_time: i32,
@@ -221,7 +221,26 @@ impl Default for Time {
     }
 }
 
+/// What all machines of a world have to agree on, as one of them has it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Agreed {
+    pub game_time: u64,
+    clocks: Vec<Clock>,
+    weather: Weather,
+    strengths: [f32; 4],
+}
+
 impl Time {
+    pub fn agreed(&self, game_time: u64) -> Agreed {
+        Agreed { game_time, clocks: self.clocks.clone(), weather: self.weather, strengths: [self.rain, self.o_rain, self.thunder, self.o_thunder] }
+    }
+
+    pub fn agree(&mut self, a: &Agreed) {
+        self.clocks.clone_from(&a.clocks);
+        self.weather = a.weather;
+        [self.rain, self.o_rain, self.thunder, self.o_thunder] = a.strengths;
+    }
+
     /// Load from a world folder: world_clocks.dat, weather.dat and level.dat (or the old
     /// level.dat fields they replaced). Missing files mean a new world: time 0, clear weather.
     pub fn load(dir: &Path) -> Self {

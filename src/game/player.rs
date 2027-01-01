@@ -1372,6 +1372,17 @@ impl Player {
         Some(dim.filter(|d| d.made() == c.int(WORLD_NUMBER).unwrap_or(0) as u64))
     }
 
+    /// `isSleepingLongEnough`.
+    pub fn sleeps_deeply(&self) -> bool {
+        self.sleep.bed.is_some() && self.sleep.counter >= 100
+    }
+
+    /// What another game has to know of them beside their save.
+    pub fn frozen(&self, tick: u64) -> super::FrozenPlayer {
+        let Pos { x, y, z, yaw, pitch, .. } = self.snap.pos;
+        super::FrozenPlayer { sprinting: self.sprinting, sneaking: self.env.sneaking, busy: self.busy(tick), at: super::Whereabouts { dim: self.snap.dim, pos: [x, y, z], yaw, pitch, dead: self.dead } }
+    }
+
     /// What their hands are at, for the process that carries on after a live update.
     pub fn busy(&self, tick: u64) -> Busy {
         let on = |d: &Dig| DigOn { at: [d.x, d.y, d.z], ticks: tick - d.start, face: d.face, stage: d.stage, when_due: d.when_due, done: d.done, pace: d.ticks };

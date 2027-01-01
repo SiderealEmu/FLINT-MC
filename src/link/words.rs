@@ -1,15 +1,18 @@
 //! What goes over a link, in both directions.
 
+use crate::cluster::Carried;
+use crate::cluster::owners::Machine;
 use crate::game::features::{self, Features};
 use crate::game::FrozenPlayer;
 use crate::game::links::Link;
-use crate::game::{Control, Event, GameHandle, JoinInfo, Listed, Listing, ToGame};
+use crate::game::{Control, Event, GameHandle, JoinInfo, Listed, Listing, Refusal, ToGame};
 use crate::plugin::server_menu::Menu;
 use crate::text::Text;
 use crate::world::dimgen::Listed as Dimension;
 use crate::world::mirror::{Ask, Facts, News};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use uuid::Uuid;
@@ -50,6 +53,10 @@ pub enum Down {
     Pause,
     /// What the game that stands still now knew of them, by their entity ids.
     Frozen(BTreeMap<i32, FrozenPlayer>),
+    /// All helpers of this world, and where they let doors in (`link::machines`).
+    Machines(BTreeMap<Machine, SocketAddr>),
+    /// These players, whose connections stand still, are on this machine from now on.
+    Moved(Vec<Carried>, Machine),
     /// It goes on after all.
     GoOn,
     /// This machine goes. Another may soon be where it was.
@@ -58,7 +65,7 @@ pub enum Down {
 
 #[derive(Serialize, Deserialize)]
 pub enum Answer {
-    Join(Box<Result<JoinInfo, Text>>),
+    Join(Box<Result<JoinInfo, Refusal>>),
     Admit(Option<Text>),
     Menu(Menu),
     /// The game is not there any more.
@@ -121,7 +128,7 @@ impl Home {
 }
 
 /// An event is shared by all who are told it.
-mod one {
+pub mod one {
     use super::*;
     use serde::{Deserializer, Serializer};
 
