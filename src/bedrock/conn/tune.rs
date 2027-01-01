@@ -258,7 +258,8 @@ impl Conn {
 
     /// Hand the tuner what was measured since the last look.
     fn tune_samples(&mut self, now: Instant) {
-        if self.tune.unanswered >= 2 || self.tune.tuner.latency_ms().is_none() {
+        // (Through a proxy the connection is no longer than to the proxy.)
+        if self.tune.unanswered >= 2 || self.tune.tuner.latency_ms().is_none() && !self.through_proxy() {
             if let Some(rtt) = self.link.rtt() {
                 self.tune.tuner.latency(rtt);
                 self.tell_ping(rtt);

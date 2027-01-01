@@ -205,6 +205,11 @@ enabled = false
 bind = "0.0.0.0:25575"
 password = ""             # required to enable RCON; tightens file permissions on flint.toml
 
+[proxy]                   # behind Velocity or WaterdogPE (docs/proxies.md)
+velocity_secret = ""      # text of Velocity's forwarding.secret; Java players then join only through it
+waterdog_addresses = ""   # where WaterdogPE connects from; Bedrock players then join only from there
+java_pack_address = ""    # where games behind Velocity download this server's packs ("host:port")
+
 [replays]                 # /replay and /watch (docs/replays.md)
 folder = "replays"
 chunks = 8                # capture radius around recorded players

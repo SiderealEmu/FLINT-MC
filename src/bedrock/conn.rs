@@ -15,6 +15,7 @@ use crate::net::pace::Pace;
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, Stream, inflate, press, raw_splice, stored_block};
 use crate::net::pieces::Pieces;
+use crate::net::proxy::Origin;
 use crate::looks::SwordPlace;
 use crate::plugin::Controls;
 use crate::plugin::content::{self, BedrockPack};
@@ -589,6 +590,9 @@ struct Conn {
     cleanup: Cleanup,
     /// Split screen: which player of the connection this is, and the others sharing it.
     split: split::Split,
+    /// Whom the connection is from, and the player's own address where a proxy told it.
+    from: Origin,
+    address: Option<std::net::IpAddr>,
     /// The address its player joined at, and if they were alone on the connection when it was
     /// last looked whether their game would find back there by itself (come_back.rs).
     came_by: String,
@@ -601,9 +605,10 @@ fn new_conn(sock: Option<Arc<UdpSocket>>, link: Link, cfg: Arc<Config>, game: Ga
     Conn::new(sock, link, cfg, game, shared, Cleanup(None))
 }
 
-pub async fn run(sock: Arc<UdpSocket>, rx: mpsc::Receiver<Datagram>, link: Link, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, login: crate::upgrade::LoginGuard, cleanup: Cleanup) -> io::Result<()> {
+pub async fn run(sock: Arc<UdpSocket>, rx: mpsc::Receiver<Datagram>, link: Link, from: Origin, cfg: Arc<Config>, game: GameHandle, shared: Arc<Shared>, login: crate::upgrade::LoginGuard, cleanup: Cleanup) -> io::Result<()> {
     let mut c = Conn::new(Some(sock), link, cfg, game, shared, cleanup);
     c.login = Some(login);
+    c.from = from;
     drive(c, rx).await
 }
 
@@ -755,6 +760,8 @@ impl Conn {
             seal: None,
             open: None,
             pending_login: None,
+            from: Origin::Player,
+            address: None,
             level,
             batch: Vec::new(),
             spliced: Vec::new(),
@@ -1039,7 +1046,7 @@ impl Conn {
                 self.settle_identity();
                 let skin = self.java_skin();
                 self.say_language();
-                let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.link.peer().ip()), tx).await;
+                let res = self.game.join(self.uuid, self.name.clone(), Edition::Bedrock, skin, self.profile.clone(), Some(self.ip()), tx).await;
                 if let Err(reason) = self.start_game(res, rx) {
                     self.flush_batch();
                     self.flush_net().await?;
@@ -1322,9 +1329,44 @@ impl Conn {
         });
     }
 
+    /// The player's address.
+    fn ip(&self) -> std::net::IpAddr {
+        self.address.unwrap_or_else(|| self.link.peer().ip())
+    }
+
+    /// The player came through a proxy.
+    fn through_proxy(&self) -> bool {
+        self.address.is_some()
+    }
+
+    /// Who the proxy says the player is. Anybody else goes again.
+    fn login_by_proxy(&mut self, req: &[u8]) -> Result<super::auth::Identity, String> {
+        use super::auth::Unproven;
+        if self.from == Origin::Stranger {
+            self.disconnect_msg("This server is part of a network. Join through the network's own address.");
+            return Err("it is none of waterdog_addresses in flint.toml".into());
+        }
+        let (words, why) = match super::auth::verify_by_proxy(req, self.shared.oidc.is_some()) {
+            Ok((id, address)) => {
+                self.address = Some(address);
+                self.tune.tuner.set_local(crate::net::tune::is_local(address));
+                return Ok(id);
+            }
+            Err(Unproven::NoExtras) => {
+                log::warn!("WaterdogPE at {} does not say who its players are: set use_login_extras: true in its config.yml", self.link.peer());
+                ("This server's proxy is not set up for it yet.", "no login extras".to_string())
+            }
+            Err(Unproven::NotSignedIn) => ("disconnectionScreen.notAuthenticated", "the proxy says that they are not signed in to Xbox Live".into()),
+            Err(Unproven::Broken(e)) => ("disconnectionScreen.notAuthenticated", e),
+        };
+        self.disconnect_msg(words);
+        Err(why)
+    }
+
     /// Verify the player's identity; in online mode, start encryption.
     async fn login(&mut self, req: Vec<u8>) -> Result<(), String> {
         let id = match &self.shared.oidc {
+            _ if self.from != Origin::Player => self.login_by_proxy(&req)?,
             Some(keys) => {
                 let (keys, kid) = (keys.clone(), super::auth::token_kid(&req));
                 let req2 = req.clone();
@@ -1380,7 +1422,8 @@ impl Conn {
             self.disconnect_msg("disconnectionScreen.notAuthenticated");
             return Err("login key differs from the NetherNet identity".into());
         }
-        if (self.shared.oidc.is_some() || self.shared.encrypt_offline) && self.link.encrypts() {
+        // (Who can read this is where its datagrams say they are from: with a proxy, all hangs on that.)
+        if (self.shared.oidc.is_some() || self.shared.encrypt_offline || self.through_proxy()) && self.link.encrypts() {
             let (jwt, key) = super::auth::server_handshake(&id.key);
             self.send(SERVER_TO_CLIENT_HANDSHAKE, |b| b.str(&jwt));
             self.flush_batch();

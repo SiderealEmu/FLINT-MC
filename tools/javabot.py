@@ -6,6 +6,7 @@
 import socket, struct, zlib, os, time, uuid
 
 HOST, PORT, OUT = '127.0.0.1', 25565, '/tmp/cap'
+FROM = None  # the (address, port) to connect from
 PROTO = 779
 ITEM = {}
 
@@ -70,7 +71,7 @@ def stack(item, count, comps=()):
 class Client:
     def __init__(self, name, out):
         self.name, self.out = name, out
-        self.sock = socket.create_connection((HOST, PORT)); self.sock.settimeout(0.05)
+        self.sock = socket.create_connection((HOST, PORT), source_address=FROM); self.sock.settimeout(0.05)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # (as the game does)
         self.buf = b''; self.comp = -1; self.state = 'login'; self.seq = 0; self.dig_seq = 100
         self.id = None; self.pos = None; self.rot = [0.0, 0.0]; self.events = []

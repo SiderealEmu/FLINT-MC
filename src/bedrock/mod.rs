@@ -68,7 +68,8 @@ pub fn first_custom_item_id() -> i16 {
 
 use crate::config::Config;
 use crate::game::GameHandle;
-use crate::net::door::Door;
+use crate::net::door::{Door, Ticket};
+use crate::net::proxy;
 use link::Link;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -165,6 +166,8 @@ pub struct Hub {
     pub nn: Option<nethernet::NetherNet>,
     /// Random value LAN clients echo in their login (ServerData nonce).
     pub lan_nonce: String,
+    /// Where WaterdogPE connects from (net/proxy.rs).
+    waterdog: proxy::Addresses,
     /// Places for those who are not in the game yet.
     door: Arc<Door>,
     /// And for offers of the LAN list: nobody has to show there that an address is theirs.
@@ -214,6 +217,11 @@ impl Hub {
         .to_string()
     }
 
+    /// A place for one more connection that is on its way into the game.
+    fn place(&self, ip: IpAddr) -> Option<Ticket> {
+        if self.waterdog.has(ip) { self.door.ticket_of_proxy(ip) } else { self.door.ticket(ip) }
+    }
+
     /// Answer a NetherNet offer and start the connection's task. `assert`: include our
     /// identity (HTTP signaling); LAN answers go without, as vanilla's do.
     pub fn accept_offer(self: &Arc<Self>, offer: &str, addrs: &[SocketAddr], assert: bool, client: SocketAddr) -> Result<String, nethernet::Refused> {
@@ -222,8 +230,10 @@ impl Hub {
         if *crate::upgrade::gate().borrow() != crate::upgrade::Gate::Open {
             return Err(nethernet::Refused::Offer("the server is updating".into()));
         }
-        let door = if assert { &self.door } else { &self.lan_door };
-        let ticket = door.ticket(client.ip()).ok_or_else(|| nethernet::Refused::Offer("too many connections under way".into()))?;
+        // (Whoever asks over TCP is where they say. An offer of the LAN list may come from anywhere.)
+        let from = self.waterdog.from(client.ip(), assert);
+        let ticket = if assert { self.place(client.ip()) } else { self.lan_door.ticket(client.ip()) };
+        let ticket = ticket.ok_or_else(|| nethernet::Refused::Offer("too many connections under way".into()))?;
         let login = crate::upgrade::login_with(Some(ticket));
         // Without Minecraft encryption, a login could be replayed: in online mode the client
         // must prove it holds the key its login names (vanilla LAN offers carry no identity).
@@ -249,7 +259,7 @@ impl Hub {
             })
         };
         tokio::spawn(async move {
-            let r = conn::run(hub.sock.clone(), rx, Link::NetherNet(Box::new(session)), hub.cfg.clone(), hub.game.clone(), hub.shared.clone(), login, done).await;
+            let r = conn::run(hub.sock.clone(), rx, Link::NetherNet(Box::new(session)), from, hub.cfg.clone(), hub.game.clone(), hub.shared.clone(), login, done).await;
             if let Err(e) = r {
                 log::debug!("bedrock (NetherNet) {client}: {e}");
             }
@@ -292,6 +302,8 @@ impl Hub {
 pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<SocketAddr> {
     let sock = Arc::new(crate::upgrade::udp_socket("bedrock", &cfg.bedrock.bind).await?);
     let addr = sock.local_addr()?;
+    // (`Config::parse` has seen to it that it can be read. Players of the LAN list would be turned away.)
+    let waterdog = proxy::Addresses::read(&cfg.proxy.waterdog_addresses).map_err(std::io::Error::other)?;
     let guid: u64 = fastrand::u64(..);
     let sessions: Sessions = Arc::new(Mutex::new(HashMap::new()));
     let _ = SESSIONS.set(sessions.clone());
@@ -299,7 +311,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
     let bind = SocketAddr::new(addr.ip(), addr.port());
     let signaling = if cfg.bedrock.nethernet { Some(crate::upgrade::tcp_listener("bedrock-signaling", &bind.to_string()).await) } else { None };
     let lan = SocketAddr::new(if addr.is_ipv4() { std::net::Ipv4Addr::UNSPECIFIED.into() } else { std::net::Ipv6Addr::UNSPECIFIED.into() }, nethernet::lan::PORT);
-    let lan_sock = if cfg.bedrock.nethernet && cfg.bedrock.lan_visibility { Some(crate::upgrade::udp_socket("bedrock-lan", &lan.to_string()).await) } else { None };
+    let lan_sock = if cfg.bedrock.nethernet && cfg.bedrock.lan_visibility && waterdog.is_empty() { Some(crate::upgrade::udp_socket("bedrock-lan", &lan.to_string()).await) } else { None };
     // What `warm` makes may take a moment longer than the rest of the start. What clients
     // send meanwhile waits in the sockets, and so does a live update.
     let starting = crate::upgrade::login();
@@ -308,7 +320,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
             let cfg = cfg.clone();
             tokio::task::spawn_blocking(move || warmed(&cfg)).await.expect("what Bedrock's listener needs")
         };
-        if let Some(keys) = shared.oidc.clone() {
+        if let Some(keys) = shared.oidc.clone().filter(|_| waterdog.is_empty()) {
             // Load Xbox Live signing keys in the background so the first login is quick.
             tokio::task::spawn_blocking(move || keys.ensure(None));
         }
@@ -320,6 +332,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
             shared: shared.clone(),
             sessions: sessions.clone(),
             nn,
+            waterdog,
             lan_nonce: format!("{:016x}", fastrand::u64(..)),
             door: Door::new(DOOR_EACH, DOOR_ALL),
             lan_door: Door::new(LAN_EACH, LAN_ALL),
@@ -388,10 +401,12 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
                             let _ = sock.send_to(&reply, peer).await;
                             continue;
                         }
-                        let Some(ticket) = hub.door.ticket(peer.ip()) else { continue };
+                        let Some(ticket) = hub.place(peer.ip()) else { continue };
                         let (tx, rx) = mpsc::channel(1024);
                         sessions.lock().insert(peer, Route { tx, nethernet: false });
                         let login = crate::upgrade::login_with(Some(ticket));
+                        // (That it is there shows when it can read what it is sent: the login is encrypted.)
+                        let from = hub.waterdog.from(peer.ip(), true);
                         let (sock, cfg, game, shared, sessions) = (sock.clone(), cfg.clone(), game.clone(), shared.clone(), sessions.clone());
                         let done = conn::Cleanup::new(move || {
                             sessions.lock().remove(&peer);
@@ -399,7 +414,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
                         });
                         tokio::spawn(async move {
                             let session = raknet::Session::new(peer, mtu);
-                            if let Err(e) = conn::run(sock, rx, Link::RakNet(session), cfg, game, shared, login, done).await {
+                            if let Err(e) = conn::run(sock, rx, Link::RakNet(session), from, cfg, game, shared, login, done).await {
                                 log::debug!("bedrock {peer}: {e}");
                             }
                         });

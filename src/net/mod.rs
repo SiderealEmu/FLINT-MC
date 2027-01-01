@@ -7,6 +7,7 @@ pub mod line;
 pub mod pace;
 pub mod pack;
 pub mod pieces;
+pub mod proxy;
 mod quick;
 pub mod tune;
 

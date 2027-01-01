@@ -35,10 +35,19 @@ impl Door {
     }
 
     pub fn ticket(self: &Arc<Self>, ip: IpAddr) -> Option<Ticket> {
+        self.ticket_of(ip, self.each)
+    }
+
+    /// For a proxy, which brings everybody from its own address.
+    pub fn ticket_of_proxy(self: &Arc<Self>, ip: IpAddr) -> Option<Ticket> {
+        self.ticket_of(ip, self.all)
+    }
+
+    fn ticket_of(self: &Arc<Self>, ip: IpAddr, each: usize) -> Option<Ticket> {
         let whose = network(ip);
         let mut out = self.out.lock();
         let has = out.by.get(&whose).copied().unwrap_or(0);
-        if out.all >= self.all || has >= self.each && !whose.is_loopback() {
+        if out.all >= self.all || has >= each && !whose.is_loopback() {
             return None;
         }
         out.all += 1;
@@ -97,6 +106,7 @@ mod tests {
         let two = door.ticket(ip("::ffff:203.0.113.1"));
         assert!(one.is_some() && two.is_some());
         assert!(door.ticket(ip("203.0.113.1")).is_none());
+        assert!(door.ticket_of_proxy(ip("203.0.113.1")).is_some());
         let six = [door.ticket(ip("2001:db8::1")), door.ticket(ip("2001:db8::ffff"))];
         assert!(six.iter().all(|t| t.is_some()));
         assert!(door.ticket(ip("2001:db8::2")).is_none(), "one household");

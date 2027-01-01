@@ -479,6 +479,10 @@ impl Play {
                     b.var(*gamemode as i32);
                 });
             }
+            // A server of the same network, by the name that Velocity has for it.
+            CmdEvent::Transfer { host, .. } if self.through_velocity() && crate::net::proxy::names_a_server(host) => {
+                self.c.send(cb::CUSTOM_PAYLOAD, |b| crate::net::proxy::connect(b, host));
+            }
             CmdEvent::Transfer { host, port } => {
                 self.c.send(cb::TRANSFER, |b| {
                     b.str(host);

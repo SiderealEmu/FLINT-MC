@@ -30,7 +30,7 @@ pub(super) type Ahead = crate::net::ahead::Ahead<(i32, i32)>;
 impl Conn {
     /// The game has just been started: on with the world.
     pub(super) fn show_ahead(&mut self) {
-        if !self.shared.ahead.takes(self.link.peer().ip()) {
+        if !self.shared.ahead.takes(self.ip()) {
             return;
         }
         let _reader = crate::text::read_by(self.reads.as_ref());
@@ -71,14 +71,14 @@ impl Conn {
     /// The client is in the world.
     pub(super) fn took_it(&mut self) {
         if std::mem::take(&mut self.ahead) {
-            self.shared.ahead.went(self.link.peer().ip(), true);
+            self.shared.ahead.went(self.ip(), true);
         }
     }
 
     /// The connection is over (and not because the player was sent away).
     pub(super) fn broke_off(&self) {
         if self.ahead && !self.view.kicked {
-            self.shared.ahead.went(self.link.peer().ip(), false);
+            self.shared.ahead.went(self.ip(), false);
         }
     }
 }

@@ -164,7 +164,7 @@ pub async fn serve(hub: Arc<Hub>, listener: TcpListener, tls: Option<Arc<Certifi
                 continue;
             }
         };
-        let Some(ticket) = door.ticket(peer.ip()) else { continue };
+        let Some(ticket) = (if hub.waterdog.has(peer.ip()) { door.ticket_of_proxy(peer.ip()) } else { door.ticket(peer.ip()) }) else { continue };
         let (hub, tls) = (hub.clone(), tls.as_ref().and_then(|c| c.acceptor()));
         tokio::spawn(async move {
             let _place = permit;

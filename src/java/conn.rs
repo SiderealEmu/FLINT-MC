@@ -465,7 +465,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     // Anything after a `?` are properties a proxy or launcher added, not the address.
     let (host, query) = split_dialled(r.str(1024)?);
     let allowed = connection_allowed(&cfg.allowed_connection_ids, query);
-    let dialled = Dialled { host: host.to_string(), port: r.u16_be()?, local, transferred: false };
+    let dialled = Dialled { host: host.to_string(), port: r.u16_be()?, local, transferred: false, velocity: false };
     let intent = r.var()?;
     // `ServerHandshakePacketListenerImpl.handleIntention`: allowed-connection-ids closes
     // any other connection before it gets an answer.
@@ -608,6 +608,31 @@ struct Dialled {
     local: Option<SocketAddr>,
     /// Another server sent the player here.
     transferred: bool,
+    /// The player came through Velocity: `host` and `port` are where their game gets packs from this server
+    /// (no host: nowhere).
+    velocity: bool,
+}
+
+impl Dialled {
+    /// Behind Velocity the address that a player dialled is the proxy's, which passes no downloads on. `ip` is
+    /// the player's own.
+    fn through_velocity(self, cfg: &Config, ip: std::net::IpAddr) -> Dialled {
+        let told = cfg.proxy.packs().ok().flatten();
+        // Who is on the same network reaches this machine by itself, if it listens there.
+        let near = || {
+            let port = self.local?.port();
+            let bound = cfg.java.bind.parse::<SocketAddr>().ok()?.ip();
+            let here = if bound.is_unspecified() { crate::bedrock::nethernet::lan::local_ip_towards(ip) } else { bound };
+            (crate::net::tune::is_local(ip) && !here.is_unspecified() && (ip.is_loopback() || !here.is_loopback())).then(|| (here.to_string(), port))
+        };
+        let (host, port) = told.or_else(near).unwrap_or_default();
+        Dialled { host, port, local: None, velocity: true, ..self }
+    }
+
+    /// Flint's own packs cannot reach the player.
+    fn no_packs(&self) -> bool {
+        self.velocity && self.host.is_empty()
+    }
 }
 
 /// Where a Java client downloads the pack built from plugin items: the address in the
@@ -724,8 +749,29 @@ async fn rsa_exchange(c: &mut Conn) -> io::Result<String> {
     Ok(key.server_hash(&secret))
 }
 
-/// The login state: who is it, and may they come in?
-async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle, shared: &Shared) -> io::Result<Account> {
+/// Behind Velocity: who the proxy says it is (net/proxy.rs). Whoever comes another way goes again.
+async fn ask_velocity(c: &mut Conn, peer: SocketAddr, secret: &str) -> io::Result<crate::net::proxy::Forwarded> {
+    use crate::net::proxy::{self, Refused};
+    const NUMBER: i32 = 1;
+    c.send(cb::LOGIN_QUERY, |b| proxy::question(b, NUMBER));
+    c.flush().await?;
+    let data = login_packet(c, sb::LOGIN_QUERY_ANSWER).await?;
+    let (log, words) = match proxy::answer(&data, NUMBER, secret) {
+        Ok(who) if farewell::valid_name(&who.name) && !who.name.is_empty() => return Ok(who),
+        Ok(_) => return Err(farewell::illegal("Invalid characters in username")),
+        Err(Refused::NotAProxy) => {
+            log::info!("{peer} was turned away: it did not come through Velocity, or velocity.toml does not say player-info-forwarding-mode = \"modern\"");
+            return Err(farewell::with(crate::text::Text::plain("This server is part of a network. Join through the network's own address.")));
+        }
+        Err(Refused::WrongSecret) => ("it is not signed with velocity_secret in flint.toml, which has to be the text of Velocity's forwarding.secret", "This server and its proxy have different secrets."),
+        Err(Refused::Unclear(what)) => (what, "This server did not understand its proxy."),
+    };
+    log::warn!("What the proxy at {peer} says of a player does not count: {log}");
+    Err(farewell::with(crate::text::Text::plain(words)))
+}
+
+/// The login state: who is it, and may they come in? (Behind Velocity `peer` becomes the player's own address.)
+async fn log_in(c: &mut Conn, peer: &mut SocketAddr, cfg: &Config, game: &GameHandle, shared: &Shared) -> io::Result<Account> {
     let data = login_packet(c, sb::HELLO).await?;
     let mut r = Reader::new(&data);
     let mut name = r.str(16)?.to_string();
@@ -738,7 +784,15 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
     // Offline mode: vanilla's offline UUID. Online mode: the account's, from Mojang.
     let mut uuid = offline_uuid(&name);
     let mut properties: Vec<super::auth::Property> = Vec::new();
-    if shared.online {
+    if cfg.proxy.velocity() {
+        // Velocity has checked the account, and would not take a server that wants to check it again.
+        let who = ask_velocity(c, *peer, &cfg.proxy.velocity_secret).await?;
+        (uuid, name, properties) = (who.uuid, who.name, who.properties);
+        peer.set_ip(who.address);
+        if shared.online {
+            super::services::ready().await;
+        }
+    } else if shared.online {
         // Until 26.4 a client sent its secret under the server's RSA key, and all that followed
         // was encrypted at once.
         let (hash, keys) = if c.protocol() < super::older::V26_4 {
@@ -776,7 +830,7 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
     }
 
     // Offline mode with skins.offline_lookup: the skin of the Mojang account by this name.
-    if !shared.online && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+    if !shared.online && properties.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
         if let Some(skins) = crate::skin::service().filter(|s| s.offline_lookup()) {
             let who = name.clone();
             properties = tokio::task::spawn_blocking(move || skins.offline_properties(&who)).await.map(|p| p.to_vec()).unwrap_or_default();
@@ -928,14 +982,19 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
         tasks.push_back(CfgTask::CodeOfConduct);
     }
     // Bedrock's look comes first: what the server's own pack draws goes over it.
-    if first && crate::looks::java_pack().is_some() {
+    let looks = first && crate::looks::java_pack().is_some();
+    if (looks && dialled.no_packs()) || (plugin_pack && plugin_pack_url(cfg, dialled, "").is_empty()) {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| log::warn!("Players behind Velocity who are not on this server's own network play without the packs of plugins and looks: set java_pack_address in flint.toml (docs/proxies.md)"));
+    }
+    if looks && !dialled.no_packs() {
         tasks.push_back(CfgTask::LookPack);
     }
     if first && shared.resource_pack.is_some() {
         tasks.push_back(CfgTask::ResourcePack);
     }
     // The pack built from plugin items, after the server's own.
-    if plugin_pack {
+    if plugin_pack && !plugin_pack_url(cfg, dialled, "").is_empty() {
         tasks.push_back(CfgTask::PluginPack);
     }
     let mut current: Option<CfgTask> = None;
@@ -1152,17 +1211,20 @@ fn run_task(c: &mut Conn, task: Option<CfgTask>, cfg: &Config, shared: &Shared, 
 
 async fn login(
     mut c: Conn,
-    peer: SocketAddr,
+    mut peer: SocketAddr,
     cfg: Arc<Config>,
     game: GameHandle,
     shared: Arc<Shared>,
     logging_in: crate::upgrade::LoginGuard,
-    dialled: Dialled,
+    mut dialled: Dialled,
 ) -> io::Result<()> {
     let entered = async {
         // `ServerLoginPacketListenerImpl.tick`: 600 ticks are enough to log in.
-        let who = tokio::time::timeout(Duration::from_secs(30), log_in(&mut c, peer, &cfg, &game, &shared)).await;
+        let who = tokio::time::timeout(Duration::from_secs(30), log_in(&mut c, &mut peer, &cfg, &game, &shared)).await;
         let who = who.unwrap_or_else(|_| Err(farewell::key("multiplayer.disconnect.slow_login")))?;
+        if cfg.proxy.velocity() {
+            dialled = std::mem::take(&mut dialled).through_velocity(&cfg, peer.ip());
+        }
         let setup = configure(&mut c, peer, &cfg, &shared, &game, &dialled, &who.name, who.uuid, None).await?;
         Ok((who, setup))
     };

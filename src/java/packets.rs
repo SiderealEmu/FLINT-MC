@@ -13,6 +13,7 @@ pub mod cb {
     pub const KEY: i32 = 1;
     pub const LOGIN_FINISHED: i32 = 2;
     pub const SETUP_COMPRESSION: i32 = 3;
+    pub const LOGIN_QUERY: i32 = 4;
     pub const APPLY_OPTIONS: i32 = 6;
     // configuration
     pub const CFG_CUSTOM_PAYLOAD: i32 = 1;
