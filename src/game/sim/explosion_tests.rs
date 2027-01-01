@@ -378,17 +378,17 @@ fn broken_ores_leave_experience() {
 #[test]
 fn a_blast_lights_no_fire_on_what_one_sees_through() {
     let mut s = sim("blast-fire");
+    // (Every third place catches fire, by chance: of many blasts together enough always do.)
     let mut fires = |floor: &str| {
         let ground = || (-5..=5).flat_map(|x| (-5..=5).map(move |z| [x, -60, z]));
-        for p in ground() {
-            s.command_setblock(rel(p, DOWN), floor);
-            s.command_setblock(p, "air");
-        }
-        for _ in 0..4 {
+        ground().for_each(|p| s.command_setblock(rel(p, DOWN), floor));
+        let blast = |_| {
+            ground().for_each(|p| s.command_setblock(p, "air"));
             s.explode([0.5, -59.9, 0.5], 2.0, true, Interaction::Block, None, None);
-        }
-        ground().filter(|&p| name_at(&s, p) == "fire").count()
+            ground().filter(|&p| name_at(&s, p) == "fire").count()
+        };
+        (0..20).map(blast).sum::<usize>()
     };
-    assert!(fires("bedrock") > 3);
+    assert!(fires("bedrock") > 100);
     assert_eq!(fires("barrier"), 0);
 }
