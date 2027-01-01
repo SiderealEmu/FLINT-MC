@@ -172,7 +172,7 @@ quick_join = true             # stream initial chunks immediately after StartGam
 lan_visibility = true         # LAN discovery on UDP 7551
 split_screen = true           # allow up to 4 console split-screen players per connection
 display_entity = false        # experimental custom item-display entity (untested on real devices)
-hull_entity = false           # experimental single-entity moving hulls (untested on real devices)
+whole_hulls = true            # draw moving structures in whole pieces (needs the plugins' pack)
 client_cache = false          # experimental Bedrock chunk blob cache (untested on real devices)
 public_address = ""           # comma-separated public IPs for ICE candidates; empty = auto
 tls_cert = ""                 # PEM cert chain for HTTPS NetherNet signaling

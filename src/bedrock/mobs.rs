@@ -3254,6 +3254,17 @@ fn tall(data: &Synced) -> f32 {
     }
 }
 
+impl Shown {
+    /// Whether this is a block of a structure of too many for this client to have them held, so that they go in
+    /// steps. (One that nothing can hold is `many` too, but goes on to be asked after.)
+    fn too_many(&self) -> bool {
+        match self.display.as_ref().and_then(|d| d.piece) {
+            Some(Piece::Block { many, gathered, .. }) => many && gathered && !self.own_hull,
+            _ => false,
+        }
+    }
+}
+
 /// The data of a structure's block, for what holds it.
 fn in_hands(data: &Synced) -> Synced {
     let piece = match data.piece {
@@ -3266,7 +3277,7 @@ fn in_hands(data: &Synced) -> Synced {
 /// What tells of a structure's block that just came into view how it is turned, if that is a
 /// way no falling block can stand.
 pub fn askew(id: i32, shown: &Shown) -> Option<MobUpdate> {
-    let data = shown.display.as_ref().filter(|d| matches!(d.piece, Some(Piece::Block { many: false, .. })))?;
+    let data = shown.display.as_ref().filter(|d| matches!(d.piece, Some(Piece::Block { many, gathered, .. }) if !many || gathered && shown.own_hull))?;
     let turn = super::display::quat(data, m::DISPLAY_LEFT_ROTATION);
     let straight = super::display::from_quat(turn).iter().flatten().all(|v| (v - v.round()).abs() < 0.01);
     (!straight).then_some(MobUpdate::Piece { id, pos: shown.pos, turn })
@@ -3344,7 +3355,7 @@ fn let_go(shown: &mut Shown) {
     (shown.held, shown.hand, shown.form) = (None, None, Form::Own);
     // (What it is drawn as by itself.)
     if let Some((data, Piece::Held { state, at, tall })) = shown.display.as_ref().and_then(|d| Some((d, d.piece?))) {
-        shown.display = Some(std::sync::Arc::new(Synced { piece: Some(Piece::Block { state, at, tall, many: true, joined: Default::default() }), ..(**data).clone() }));
+        shown.display = Some(std::sync::Arc::new(Synced { piece: Some(Piece::Block { state, at, tall, many: true, gathered: false, joined: Default::default() }), ..(**data).clone() }));
     }
     shown.still = Some(Still { at: shown.pos, block: (None, -1.0) });
 }
@@ -3422,6 +3433,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 shown.display = Some(data.clone());
             }
         }
+        // (Others see whole pieces of it, which are few enough.)
+        MobUpdate::Piece { id, pos, .. } if shown.too_many() => update_actor(&MobUpdate::Flight { id: *id, pos: *pos, yaw: 0.0, pitch: 0.0 }, shown, out),
         MobUpdate::Piece { id, pos, turn } => {
             if shown.form == Form::Held && shown.is_about_at(*pos, *turn) {
                 return;
@@ -4175,7 +4188,7 @@ mod tests {
         assert!(stays(&d));
         // The blocks of a moving structure, solid ones too.
         for tall in [0.0, 1.0] {
-            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall, many: false, joined: Default::default() });
+            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall, many: false, gathered: false, joined: Default::default() });
             assert!(stays(&d));
         }
         // An armor stand falls.
@@ -4214,7 +4227,7 @@ mod tests {
     fn a_block_that_moves_comes_anew() {
         use crate::game::mob::decor::moving::Piece;
         let mut d = Synced::new(ty::BLOCK_DISPLAY);
-        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0, many: false, joined: Default::default() });
+        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0, many: false, gathered: false, joined: Default::default() });
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
         let mut shown = Shown::of(&s, false);
@@ -4239,7 +4252,7 @@ mod tests {
         assert_eq!([r.f32_le().unwrap(), r.f32_le().unwrap(), r.f32_le().unwrap()], [3.0, 64.0, 0.5]);
         // As another block, or one to stand on.
         for (state, tall) in [(2, 0.0), (1, 1.0)] {
-            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, joined: Default::default() });
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, gathered: false, joined: Default::default() });
             tell(&mut shown, MobUpdate::Data { id: 9, data: d.clone().into(), dirty: 1, health: 0.0, max_health: 0.0 });
             assert_eq!(lags(&shown), Some((8, Lag::Far)));
         }
@@ -4257,7 +4270,7 @@ mod tests {
         let data = |state: u16, tall: f32| {
             let mut d = Synced::new(ty::BLOCK_DISPLAY);
             d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(state);
-            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, joined: Default::default() });
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false, gathered: false, joined: Default::default() });
             d
         };
         let mut s = spawn(data(stone, 1.0));
@@ -4334,7 +4347,7 @@ mod tests {
         let mut shown = Shown::of(&spawn(d.clone()), false);
         assert!(come_held(9, &mut shown).is_none() && shown.form == Form::Own && actor(9, &shown) == 9);
         // (Nothing holds those of a very large structure.)
-        d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true, joined: Default::default() });
+        d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true, gathered: false, joined: Default::default() });
         assert!(askew(9, &Shown::of(&spawn(d), false)).is_none());
     }
 

@@ -718,7 +718,11 @@ pub struct BedrockConfig {
     pub display_entity: bool,
     /// Show plates of the same block of a moving structure as one entity (`bedrock/hull.rs`) to
     /// players who have the pack with what plugins add, instead of each block by itself.
-    pub hull_entity: bool,
+    pub whole_hulls: bool,
+    /// What that was called while it was to be tried out. Nobody reads it: the settings files of
+    /// that time all say `false`, because the default was written there.
+    #[serde(rename = "hull_entity")]
+    pub hulls_on_trial: Option<bool>,
     /// Name land to clients that keep it from earlier, and send only what they lack
     /// (`bedrock/conn/keep.rs`).
     pub client_cache: bool,
@@ -848,7 +852,8 @@ impl Default for BedrockConfig {
             lan_visibility: true,
             split_screen: true,
             display_entity: false,
-            hull_entity: false,
+            whole_hulls: true,
+            hulls_on_trial: None,
             client_cache: false,
             quick_join: true,
             public_address: String::new(),
@@ -1094,11 +1099,11 @@ split_screen = true
 # it on a real phone or console yet; without it they move in small steps where they never
 # rest. Only for players who have a pack of Flint's (Java's look, or what plugins add).
 display_entity = false
-# To try out: the hulls of ships, and whatever else of blocks plugins move, are drawn in whole
-# pieces instead of block by block, so that a ship of 600 blocks is some 150 things to a console
-# or a phone. Nobody has seen it on a real one yet. Only for players who have the pack with what
-# plugins add.
-hull_entity = false
+# The hulls of ships and airships, and whatever else of blocks plugins move, are drawn in whole
+# pieces instead of block by block, so that a ship of 600 blocks is some 120 things to a console
+# or a phone, which slows down else while it is in view. Only for players who have the pack with
+# what plugins add.
+whole_hulls = true
 # To try out: a player's own game keeps the land it was sent, and who comes back to it is only
 # sent what changed (Bedrock's "client blob cache"). Nobody has seen it with a real phone or
 # console yet. Consoles that keep nothing are sent all land as ever.
@@ -1466,6 +1471,16 @@ mod tests {
         assert_eq!(parsed.java.lan_visibility, d.java.lan_visibility);
         assert_eq!(parsed.idle_terrain, d.idle_terrain);
         assert_eq!(format!("{:?}", parsed.far_terrain), format!("{:?}", d.far_terrain));
+    }
+
+    /// Files from when whole hulls were to be tried out say `false`, because that was the default
+    /// written there: nobody chose it.
+    #[test]
+    fn whole_hulls_are_on_unless_switched_off() {
+        let read = |text: &str| Config::parse(text).unwrap();
+        let old = read("[bedrock]\nhull_entity = false\n");
+        assert!(old.bedrock.whole_hulls && old.remarks.is_empty());
+        assert!(!read("[bedrock]\nwhole_hulls = false\n").bedrock.whole_hulls);
     }
 
     /// Far terrain is on by itself, and never shows more than the owner allows or runs less of

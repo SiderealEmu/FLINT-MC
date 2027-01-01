@@ -250,7 +250,7 @@ fn main() {
     }
     plugin::web::configure(&cfg.plugins.web);
     bedrock::hand::configure(cfg.bedrock.display_entity);
-    bedrock::hull::configure(cfg.bedrock.hull_entity);
+    bedrock::hull::configure(cfg.bedrock.whole_hulls);
     // (Before the plugins: the skins of heads go into the pack that Bedrock's players get.)
     skin::init(&cfg);
     let collected = plugin::collect(&plugins);
