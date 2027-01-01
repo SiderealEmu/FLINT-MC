@@ -69,6 +69,9 @@ impl Deal<'_> {
             let a = whose(&k).expect("it goes");
             there(here(to, a)).insert(k, v);
         }
+        // (One of them may have got the room that all had together, in exchange for its own.)
+        fit(from);
+        to.iter_mut().flatten().for_each(|l| fit(there(l)));
     }
 
     pub fn tree<V>(&self, from: &mut BTreeMap<P, V>, to: &mut Levels, there: fn(&mut Level) -> &mut BTreeMap<P, V>) {
@@ -97,6 +100,13 @@ impl Deal<'_> {
             let a = whose(&t).expect("it goes");
             there(here(to, a)).push(t);
         }
+    }
+}
+
+/// A table with much more room than it needs gives it back.
+fn fit<K: Eq + Hash, V, S: BuildHasher>(t: &mut HashMap<K, V, S>) {
+    if t.capacity() > 64 + 4 * t.len() {
+        t.shrink_to(t.len() + t.len() / 2);
     }
 }
 
@@ -382,6 +392,8 @@ impl Areas {
             l.world.clone_from(&self.worlds[a]);
             if gets(a) {
                 l.eng.recent.goes_beside(&all.eng.recent);
+            } else {
+                l.eng.recent.looks_on(&all.eng.recent);
             }
         }
         all.eng.recent.lend();
@@ -455,6 +467,9 @@ impl Areas {
     fn take_back(&mut self, gives: &dyn Fn(usize) -> bool) -> (Box<Level>, commands::forceload::Forced) {
         let mut all = self.parts[0].take();
         let mut forced = std::mem::take(&mut self.forced[0]);
+        for (_, l) in self.parts.iter_mut().enumerate().skip(1).filter(|(a, _)| !gives(*a)) {
+            l.as_mut().expect("nobody has its turn").eng.recent.lets_go();
+        }
         for a in (1..self.parts.len()).filter(|&a| gives(a)) {
             let mut l = self.parts[a].take().expect("nobody has its turn");
             l.hand_over(&|_| Some(0), &[], Some(0), std::slice::from_mut(&mut all), &|_| true);

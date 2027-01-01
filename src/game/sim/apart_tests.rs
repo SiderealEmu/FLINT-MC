@@ -742,6 +742,9 @@ fn who_leaves_their_land_takes_nobody_elses_apart() {
     };
     let of = |s: &Sim, id: i32| s.players.get_near(&id).expect("they are here").area as usize;
     assert_eq!(stands.map(|id| area_of(&mut s, id)), [0, 1, 2].map(|i: usize| Some(of(&s, told[i].0))), "each is with the one beside it");
+    // Room that the level needed once goes back, and does not come to another area with each trade.
+    s.enter_area(d, 0);
+    s.eng.listeners.blocks.reserve(1 << 14);
     let mut trades = 0;
     for step in 1..=80 {
         assert!(s.scattered(d), "step {step}: no areas");
@@ -758,6 +761,9 @@ fn who_leaves_their_land_takes_nobody_elses_apart() {
         s.run_tick();
     }
     assert!((2..50).contains(&trades), "{trades} times off their land");
+    let mut room = Vec::new();
+    s.in_each_area(d, |s| room.push(s.eng.listeners.blocks.capacity()));
+    assert!(room.iter().all(|&r| r < 1000), "{room:?}");
     assert_eq!([0, 2].map(|i| area_of(&mut s, stands[i])), [0, 2].map(|i: usize| Some(of(&s, told[i].0))));
     // (Its chunk may have been put away in the meantime.)
     assert!(area_of(&mut s, stands[1]).is_none_or(|a| a == 0), "nobody is near it any more");
