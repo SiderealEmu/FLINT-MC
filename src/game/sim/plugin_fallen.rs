@@ -85,6 +85,7 @@ impl Sim {
             self.plugin_entities_go(|id| entities.contains(&id));
         }
         self.plug_bonuses_go(plugin);
+        self.plug_undress(|its| its == plugin);
         self.go_back(place);
     }
 

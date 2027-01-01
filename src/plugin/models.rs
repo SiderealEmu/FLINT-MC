@@ -486,7 +486,7 @@ pub fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 }
 
 /// A right-handed turn of `deg` degrees round axis 0 (x), 1 (y) or 2 (z).
-fn turn(axis: usize, deg: f32) -> [f32; 4] {
+pub fn turn(axis: usize, deg: f32) -> [f32; 4] {
     let half = deg.to_radians() / 2.0;
     let mut q = [0.0, 0.0, 0.0, half.cos()];
     q[axis] = half.sin();

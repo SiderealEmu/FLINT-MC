@@ -109,10 +109,14 @@ impl Sim {
         let (Some(to), Some(p)) = (self.players.get(&viewer), self.players.get(&id)) else { return };
         let Some(c) = self.plugins.disguises.get_mut(&id) else { return };
         let mut list = c.show(p, spins, to.snap.edition == Edition::Java);
+        let on = p.snap.on_body.clone().filter(|_| c.face);
         if p.vehicle.is_some() {
             self.fill_riding(list.get_mut(..1).unwrap_or_default(), &mut Default::default());
         }
         self.players[&viewer].send(Event::MobsShown(list));
+        if on.is_some() {
+            self.players[&viewer].send(Event::OnBody { id, on });
+        }
     }
 
     /// They swung an arm (`Event::Swing`, `Event::SwingFor`).

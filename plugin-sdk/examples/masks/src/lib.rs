@@ -8,6 +8,9 @@
 //! The paper wings go with either of them. They are a chestplate that glides (`ArmourSpec::glides`)
 //! and of which nothing but the wings is seen, for as long as paper lasts.
 //!
+//! The tortoise shell is a chestplate too, and looks like none: what is seen on its wearer's back is a model
+//! (`Player::wear_model`), which goes wherever their body goes.
+//!
 //! `/mask as <what> [more]` makes operators look like anything there is: `/mask as sheep {Color:14b}`,
 //! `/mask as gems:ruby_beetle`. `/mask off` ends it, and `/mask who <player>` tells who is behind it.
 
@@ -15,8 +18,10 @@ use flint_plugin::prelude::*;
 
 const FOX: &str = "masks:fox_mask";
 const STRANGER: &str = "masks:stranger_mask";
-/// The slot of an inventory that is worn on the head.
+const SHELL: &str = "masks:tortoise_shell";
+/// The slots of an inventory that are worn on the head and the trunk.
 const HEAD: usize = 39;
+const CHEST: usize = 38;
 
 /// What a thing on somebody's head makes of them.
 fn behind(item: Option<&ItemStack>) -> Option<Disguise> {
@@ -34,11 +39,23 @@ fn put_on(p: &Player, look: &Disguise) {
     }
 }
 
-/// Somebody who comes with a mask on.
+/// The shell on their back, or nothing there.
+fn carry(p: &Player, chest: Option<&ItemStack>) {
+    if chest.is_none_or(|i| i.id != SHELL) {
+        p.take_off_model("shell");
+    } else if let Err(e) = p.wear_model("shell", &WornModel::new("tortoise_shell")) {
+        p.send_action_bar(&format!("§c{e}"));
+    }
+}
+
+/// Somebody who comes with a mask or the shell on.
 fn look_at(p: &Player) {
-    if let Some(look) = behind(server::inventory(p.id).get(HEAD).and_then(Option::as_ref)) {
+    let on = server::inventory(p.id);
+    let at = |slot: usize| on.get(slot).and_then(Option::as_ref);
+    if let Some(look) = behind(at(HEAD)) {
         put_on(p, &look);
     }
+    carry(p, at(CHEST));
 }
 
 struct Masks;
@@ -54,8 +71,16 @@ impl Plugin for Masks {
             .glides()
             .worn(&[])
             .wings(include_bytes!("../assets/paper_wings_worn.png"));
+        // (`worn(&[])`: no armour is drawn on them.)
+        let shell = ArmourSpec::new(ArmourPiece::Chestplate, ArmourLook::Leather).protection(5).durability(300).worn(&[]);
         Content::new()
             .item(CustomItem::new("paper_wings", "Paper Wings", include_bytes!("../assets/paper_wings.png")).armour(wings))
+            .model(
+                CustomModel::new("tortoise_shell", include_str!("../assets/tortoise_shell.json"))
+                    .texture("plates", include_bytes!("../assets/tortoise_shell_worn.png"))
+                    .texture("rim", include_bytes!("../assets/tortoise_shell_rim.png")),
+            )
+            .item(CustomItem::new("tortoise_shell", "Tortoise Shell", include_bytes!("../assets/tortoise_shell.png")).armour(shell))
             .item(mask("fox_mask", "Fox Mask", include_bytes!("../assets/fox_mask.png"), include_bytes!("../assets/fox_mask_worn.png")))
             .item(mask("stranger_mask", "Stranger's Mask", include_bytes!("../assets/stranger_mask.png"), include_bytes!("../assets/stranger_mask_worn.png")))
             .skin("stranger", include_bytes!("../assets/stranger.png"), false)
@@ -68,6 +93,7 @@ impl Plugin for Masks {
                     .key('s', "minecraft:string")
                     .makes("masks:paper_wings", 1),
             )
+            .recipe(CustomRecipe::shaped("tortoise_shell", &["sss", "sss", "s s"]).key('s', "minecraft:turtle_scute").makes(SHELL, 1))
     }
 
     fn enable() -> Result<Self, String> {
@@ -87,6 +113,9 @@ impl Plugin for Masks {
     }
 
     fn on_wear(&mut self, p: Player, slot: EquipmentSlot, item: Option<ItemStack>, was: Option<ItemStack>) {
+        if slot == EquipmentSlot::Chest {
+            return carry(&p, item.as_ref());
+        }
         if slot != EquipmentSlot::Head {
             return;
         }

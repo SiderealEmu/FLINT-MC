@@ -462,6 +462,7 @@ impl Sim {
             self.plug_unnoticed(id, pl::Onlookers::empty());
             self.plug_list_name(id, None);
         }
+        self.plug_undress(|_| true);
         for deed in self.plugins.deeds.take_all() {
             match deed {
                 Deed::OwnBody(id) => pl::Host::show_own_body(self, id, false),

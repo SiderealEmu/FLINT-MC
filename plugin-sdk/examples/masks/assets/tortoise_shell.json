@@ -1,0 +1,8 @@
+{
+	"credit": "A tortoise's shell for the masks example. A player's trunk is from 4, 0, 6 to 12, 12, 10 of it, looking north.",
+	"elements": [
+		{"from": [3, 0.5, 10.75], "to": [13, 12.5, 12.25], "faces": {"north": {"texture": "#rim"}, "east": {"texture": "#rim"}, "south": {"texture": "#rim"}, "west": {"texture": "#rim"}, "up": {"texture": "#rim"}, "down": {"texture": "#rim"}}},
+		{"from": [3.5, 1, 12.25], "to": [12.5, 12, 13.75], "faces": {"east": {"texture": "#plates"}, "south": {"texture": "#plates"}, "west": {"texture": "#plates"}, "up": {"texture": "#plates"}, "down": {"texture": "#plates"}}},
+		{"from": [5, 2.5, 13.75], "to": [11, 10.5, 15], "faces": {"east": {"texture": "#plates"}, "south": {"texture": "#plates"}, "west": {"texture": "#plates"}, "up": {"texture": "#plates"}, "down": {"texture": "#plates"}}}
+	]
+}

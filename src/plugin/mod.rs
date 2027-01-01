@@ -921,6 +921,13 @@ pub trait Host {
     }
     fn show_own_body(&mut self, id: i32, shown: bool) {}
     fn set_fogs(&mut self, plugin: &str, id: i32, fogs: Vec<String>) {}
+    /// (Its model is there, and its numbers can be.)
+    fn wear_model(&mut self, plugin: &str, id: i32, name: &str, worn: Option<&WornModel>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn worn_models(&self, plugin: &str, id: i32) -> Vec<(String, WornModel)> {
+        Vec::new()
+    }
     fn set_compass(&mut self, id: i32, target: Option<BlockPos>) {}
     fn set_view_distance(&mut self, id: i32, chunks: Option<u32>) {}
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}

@@ -90,6 +90,7 @@ impl Stage {
             Event::Equipment { id, equipment, .. } => self.body(*id, |b| b.snap.equipment = equipment.clone()),
             Event::Look { id, look } | Event::LookAgain { id, look } => self.body(*id, |b| b.snap.look = look.clone()),
             Event::Shoulders { id, shoulders } => self.body(*id, |b| b.snap.shoulders = *shoulders),
+            Event::OnBody { id, on } => self.body(*id, |b| b.snap.on_body = on.clone()),
             Event::Using { id, hand } => self.body(*id, |b| b.using = *hand),
             Event::SpinAttack { id, on } => self.body(*id, |b| b.spins = *on),
             Event::Sleeping { id, bed } => self.body(*id, |b| b.bed = *bed),
@@ -283,6 +284,7 @@ pub fn about(ev: &Event) -> About {
         | Event::Look { id, .. }
         | Event::LookAgain { id, .. }
         | Event::Shoulders { id, .. }
+        | Event::OnBody { id, .. }
         | Event::Totem { id }
         | Event::Teleported { id }
         | Event::KineticHit { id }
@@ -361,6 +363,11 @@ fn person(p: &mut PlayerSnapshot) {
     id(&mut p.id);
     p.uuid = other(p.uuid);
     p.shoulders.iter_mut().flatten().for_each(|s| id(&mut s.actor));
+    on_body(&mut p.on_body);
+}
+
+fn on_body(on: &mut Option<Arc<crate::game::on_body::OnBody>>) {
+    on.iter_mut().for_each(|on| Arc::make_mut(on).models.iter_mut().for_each(|m| id(&mut m.id)));
 }
 
 /// Another UUID for each, of the same kind.
@@ -508,6 +515,10 @@ pub fn set_apart(ev: &mut Event) {
         | Event::Sleeping { id: n, .. }
         | Event::Attributes { id: n, .. }
         | Event::SoundFrom { id: n, .. } => id(n),
+        Event::OnBody { id: n, on } => {
+            id(n);
+            on_body(on);
+        }
         Event::Shoulders { id: n, shoulders } => {
             id(n);
             shoulders.iter_mut().flatten().for_each(|s| id(&mut s.actor));

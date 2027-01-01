@@ -39,3 +39,13 @@ test Paper wings carry whoever wears them, until they are worn out
   wait 1 seconds
   check entity @a[name=Alex,nbt={FallFlying:1b}]
   check items entity Alex armor.chest masks:paper_wings[damage=1]
+
+test A tortoise shell is armour, and comes off again
+  console runs /give Alex masks:tortoise_shell
+  Alex selects masks:tortoise_shell
+  Alex uses
+  check items entity Alex armor.chest masks:tortoise_shell
+  the server restarts
+  Alex joins
+  check items entity Alex armor.chest masks:tortoise_shell
+  console runs /item replace entity Alex armor.chest with air
