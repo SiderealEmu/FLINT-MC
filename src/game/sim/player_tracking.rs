@@ -135,7 +135,7 @@ impl Sim {
             // Others are here than last time: the rows anew, without those who left.
             last.rows = vec![0; words * eyes.len()];
             for (eye, row) in eyes.iter().zip(last.rows.chunks_exact_mut(words.max(1))) {
-                let Some(p) = self.players.get_mut(&eye.id) else { continue };
+                let Some(p) = self.players.get_mut_aside(&eye.id) else { continue };
                 let mut left = Vec::new();
                 p.sees.retain(|&id| match eyes.binary_search_by_key(&id, |e| e.id) {
                     Ok(i) => {
@@ -179,7 +179,7 @@ impl Sim {
             if new.is_empty() && gone.is_empty() {
                 continue;
             }
-            let Some(p) = self.players.get_mut(&eye.id) else { continue };
+            let Some(p) = self.players.get_mut_aside(&eye.id) else { continue };
             p.sees.retain(|id| gone.binary_search(id).is_err());
             p.sees.extend(&new);
             p.sees.sort_unstable();

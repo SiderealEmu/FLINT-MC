@@ -199,6 +199,11 @@ impl<'w> Region<'w> {
     pub fn world(&self) -> &'w World {
         self.world
     }
+
+    /// Whether a lid or something a piston moves is in the way in `area`.
+    pub fn moves_in(&self, area: &Aabb) -> bool {
+        has_collision_but_for_blocks(self, &Who::NONE, area)
+    }
 }
 
 impl BlockView for Region<'_> {
@@ -488,7 +493,7 @@ pub fn has_collision<V: BlockView + ?Sized>(v: &V, area: &Aabb) -> bool {
 /// Whether a box overlaps a block `who` collides with, or the world border where it is near
 /// it (vanilla `noCollision(entity, box)`, without other entities).
 pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -> bool {
-    if who.at.is_some_and(|[x, z]| v.border().in_wall(x, z, area)) {
+    if has_collision_but_for_blocks(v, who, area) {
         return true;
     }
     let (lo, hi) = cells_of(area);
@@ -512,7 +517,12 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
         }
         true
     });
-    if !free {
+    !free
+}
+
+/// The same where there are no blocks that stay in their place.
+pub fn has_collision_but_for_blocks<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -> bool {
+    if who.at.is_some_and(|[x, z]| v.border().in_wall(x, z, area)) {
         return true;
     }
     let mut hit = false;

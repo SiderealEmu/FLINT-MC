@@ -1492,12 +1492,12 @@ mod tests {
         check(&["/tmp/gd/terrain.txt"], || overworld(12345));
     }
 
-    /// Any GenDump terrain file of seed 12345: FLINT_TERRAIN=<file>.
+    /// Any GenDump terrain file: FLINT_TERRAIN=<file>, and FLINT_SEED=<seed> if that is not 12345.
     #[test]
     #[ignore]
     fn terrain_matches_vanilla_file() {
         let Ok(f) = std::env::var("FLINT_TERRAIN") else { return };
-        check(&[&f], || overworld(12345));
+        check(&[&f], || overworld(std::env::var("FLINT_SEED").map_or(12345, |s| s.parse().unwrap())));
     }
 
     /// 40 random chunks within 3000 blocks: `GenDump terrain 987654321 /tmp/gd/terrain_ow2.txt overworld ...`.

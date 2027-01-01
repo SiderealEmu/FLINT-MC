@@ -504,7 +504,7 @@ impl Sim {
                 let Some((uuid, track)) = self.cmd.adv.players.get_mut(&id).map(|p| (p.uuid, std::mem::take(&mut p.track))) else { continue };
                 let mut pa = PlayerAdv::new(uuid, &tree);
                 pa.track = track;
-                pa.track.asked = Default::default();
+                (pa.track.asked, pa.track.asked_in) = Default::default();
                 pa.load(&tree, &path(&self.world.dir, &uuid));
                 self.cmd.adv.players.insert(id, pa);
             }

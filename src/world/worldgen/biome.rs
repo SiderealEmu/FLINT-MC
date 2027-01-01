@@ -646,19 +646,13 @@ impl Source {
                         b
                     })
                     .collect();
-                // (In `NoiseBiomeChunk.fillSections`' order: of two biomes that fit equally well, a cell
-                // gets the one the cell before it got.)
                 let columns: [usize; 16] = std::array::from_fn(|i| (i & 3) * 4 + (i >> 2));
-                tree.find_columns(&bufs, &columns, qh as usize, &mut biomes);
+                let order = fill_order(min_y >> 2, qh).map(|(x, y, z)| ((z * 4 + x) as usize, y as usize));
+                tree.find_columns(&bufs, &columns, qh as usize, order, &mut biomes);
             }
             _ => {
-                // NoiseBiomeChunk.fillSections walks sections bottom-up, cells y, z, x.
-                for qy in 0..qh {
-                    for qz in 0..4 {
-                        for qx in 0..4 {
-                            biomes[NoiseBiomes::idx(qx, qy, qz)] = self.noise_biome(rs, &mut ctx, (cx << 2) + qx, (min_y >> 2) + qy, (cz << 2) + qz);
-                        }
-                    }
+                for (qx, qy, qz) in fill_order(min_y >> 2, qh) {
+                    biomes[NoiseBiomes::idx(qx, qy, qz)] = self.noise_biome(rs, &mut ctx, (cx << 2) + qx, (min_y >> 2) + qy, (cz << 2) + qz);
                 }
             }
         }
@@ -717,6 +711,17 @@ impl Source {
         let has = |v: BiomeId| (0..d.len()).any(|l| d[l] == best && tree.leaves[l].1 == v);
         has(a) && has(b)
     }
+}
+
+/// The cells (x, y, z) of a chunk's noise biomes, `qh` layers from quart `min_qy` up, in the order of
+/// `NoiseBiomeChunk.fillSections`: section by section from the bottom, and in each x by x, then y by
+/// y, then z by z (`PalettedContainer.fromInitializer`). It decides where two biomes fit a cell
+/// equally well, as lush and dripstone caves often do.
+fn fill_order(min_qy: i32, qh: i32) -> impl Iterator<Item = (i32, i32, i32)> + Clone {
+    let first = min_qy & 3;
+    (0..first + qh)
+        .step_by(4)
+        .flat_map(move |s| (0..4).flat_map(move |x| ((s - first).max(0)..(s - first + 4).min(qh)).flat_map(move |y| (0..4).map(move |z| (x, y, z)))))
 }
 
 /// Router slots of the climate parameters in `Climate.TargetPoint` order.
@@ -1093,6 +1098,32 @@ fn _unused(_: &Sampler) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cells_are_filled_in_the_games_order() {
+        let order = |min_qy, qh| fill_order(min_qy, qh).collect::<Vec<_>>();
+        let whole = order(-16, 96);
+        assert_eq!(whole.len(), 16 * 96);
+        assert_eq!(whole[..6], [(0, 0, 0), (0, 0, 1), (0, 0, 2), (0, 0, 3), (0, 1, 0), (0, 1, 1)]);
+        assert_eq!((whole[16], whole[63], whole[64]), ((1, 0, 0), (3, 3, 3), (0, 4, 0)));
+        // A part of a chunk goes by the same sections.
+        let part: Vec<_> = whole.iter().filter(|c| (3..10).contains(&c.1)).map(|&(x, y, z)| (x, y - 3, z)).collect();
+        assert_eq!(order(-13, 7), part);
+    }
+
+    /// Lush and dripstone caves fit many of these cells equally well: what the game (26.4.1) makes them.
+    #[test]
+    fn equally_near_biomes_are_the_games() {
+        let g = super::super::terrain::Generator::new("overworld", Source::MultiNoise(preset("overworld").unwrap()), 20261221, -64, 384).unwrap();
+        let n = g.noise_biomes(-85, 79);
+        let named = |id: &str| biome_named(Some(&id.into())).unwrap();
+        let (lush, dripstone) = (named("minecraft:lush_caves"), named("minecraft:dripstone_caves"));
+        // By height, then by z.
+        for (y, want) in (0..).zip(["ldll ddll dddl dddd", "ldll ddll dddl dddd", "ldll ddll dddl dddd", "ldll ddll dddl dddd", "llll ddll dddl dddd"]) {
+            let row = |z| (0..4).map(|x| n.get(x, y, z)).map(|b| if b == lush { 'l' } else if b == dripstone { 'd' } else { '?' }).collect::<String>();
+            assert_eq!((0..4).map(row).collect::<Vec<_>>().join(" "), want, "layer {y}");
+        }
+    }
 
     fn sub(children: Vec<Node>) -> Node {
         let mut space: [Option<Span>; 7] = [None; 7];

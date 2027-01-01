@@ -600,6 +600,13 @@ impl Sim {
 
     // ---------- locations and blocks ----------
 
+    /// The biome at a place, if its chunk is there (`location_matches`).
+    pub(super) fn biome_around(&self, pos: [f64; 3]) -> Option<u8> {
+        let b = pos.map(|v| v.floor() as i32);
+        let cp = crate::world::ChunkPos::of_block(b[0], b[2]);
+        if self.chunk_there(cp) { self.world.with_loaded_chunk(cp, |c| c.biome(b[0], b[1], b[2])) } else { None }
+    }
+
     pub(in crate::game::sim) fn location_matches(&self, l: &LocPred, pos: [f64; 3]) -> bool {
         if !(l.x.matches(pos[0]) && l.y.matches(pos[1]) && l.z.matches(pos[2])) {
             return false;

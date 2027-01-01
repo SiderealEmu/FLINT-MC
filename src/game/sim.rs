@@ -101,6 +101,7 @@ mod buried_tests;
 mod many_tests;
 mod mob_loot;
 mod near;
+pub(in crate::game) mod nook;
 pub(super) mod spear;
 mod ice;
 pub(in crate::game) mod special_items;
@@ -2244,7 +2245,7 @@ impl Sim {
     /// What changed in a player's inventory counts at once (`AbstractContainerMenu.broadcastChanges`
     /// after a click or a command), also when the next one in the same tick undoes it.
     pub(in crate::game::sim) fn tell_inventory(&mut self, id: i32) {
-        let news = self.players.get_mut(&id).map_or(0, |p| p.inventory_news());
+        let news = self.players.get_mut_aside(&id).map_or(0, |p| p.inventory_news());
         if news != 0 {
             self.adv_inventory_changed(id, news);
         }
@@ -4607,7 +4608,7 @@ impl Sim {
         if self.players.get(&id).and_then(|p| p.drawings.ends).is_some_and(|t| t <= self.tick) {
             self.drawings_end(id);
         }
-        let Some(p) = self.players.get_mut(&id) else { return };
+        let Some(p) = self.players.get_mut_aside(&id) else { return };
         if p.body_gone() {
             return;
         }
@@ -4623,6 +4624,9 @@ impl Sim {
         }
         // (The dead go on with it for as long as their body is there.)
         if p.laid_to_rest() {
+            return;
+        }
+        if p.dig.is_none() && p.late_dig.is_none() {
             return;
         }
         // (Whoever was taken far away goes on digging where they were: that may be another area's.)
