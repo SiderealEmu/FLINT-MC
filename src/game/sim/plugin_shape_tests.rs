@@ -56,14 +56,25 @@ struct Client {
     shown: Vec<MobSpawn>,
     hidden: Vec<i32>,
     bones: BTreeMap<i32, (Placed, Placed, u32, u32)>,
+    /// The data of its entities, as it was told of them bit by bit, and which values those were.
+    data: BTreeMap<i32, (Vec<Value>, u64)>,
     /// How many times a bone was moved.
     sent: usize,
     events: Vec<Arc<Event>>,
 }
 
+/// `Display.RENDER_STATE_IDS` as far as bones have them, and what `ItemDisplay` adds.
+const AFRESH: u64 = 1 << meta::DISPLAY_TRANSLATION
+    | 1 << meta::DISPLAY_SCALE
+    | 1 << meta::DISPLAY_LEFT_ROTATION
+    | 1 << meta::DISPLAY_RIGHT_ROTATION
+    | 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE
+    | 1 << meta::ITEM_DISPLAY_ITEM_STACK
+    | 1 << meta::ITEM_DISPLAY_ITEM_DISPLAY;
+
 impl Client {
     fn new(rx: Rx) -> Client {
-        Client { rx, now: 0, shown: Vec::new(), hidden: Vec::new(), bones: BTreeMap::new(), sent: 0, events: Vec::new() }
+        Client { rx, now: 0, shown: Vec::new(), hidden: Vec::new(), bones: BTreeMap::new(), data: BTreeMap::new(), sent: 0, events: Vec::new() }
     }
 
     fn bone(&self, id: i32) -> Placed {
@@ -75,34 +86,56 @@ impl Client {
     fn tick(&mut self) {
         self.now += 1;
         (self.shown, self.hidden, self.events) = Default::default();
-        let placed = |d: &mob::data::Synced| match (d.get(meta::DISPLAY_TRANSLATION), d.get(meta::DISPLAY_LEFT_ROTATION), d.get(meta::DISPLAY_SCALE)) {
+        let at = |d: &Vec<Value>, id: u8| d[id as usize].clone();
+        let placed = |d: &Vec<Value>| match (&at(d, meta::DISPLAY_TRANSLATION), &at(d, meta::DISPLAY_LEFT_ROTATION), &at(d, meta::DISPLAY_SCALE)) {
             (Value::Vec3(at), Value::Quat(turn), Value::Vec3(size)) => Placed { at: *at, turn: *turn, size: *size },
             _ => panic!("no transformation"),
         };
         while let Ok(ev) = self.rx.try_recv() {
             match &*ev {
                 Event::MobsShown(list) => {
-                    for m in list.iter().filter(|m| m.ty == ty::ITEM_DISPLAY && !is_shadow(m)) {
-                        let to = placed(&m.data);
-                        self.bones.insert(m.id, (to, to, self.now, 0));
+                    for m in list.iter() {
+                        self.data.insert(m.id, (all_of(&m.data), m.data.set));
+                        if m.ty == ty::ITEM_DISPLAY && !is_shadow(m) {
+                            let to = placed(&self.data[&m.id].0);
+                            self.bones.insert(m.id, (to, to, self.now, 0));
+                        }
                     }
                     self.shown.extend(list.iter().cloned());
                 }
                 Event::MobsHidden(list) => {
                     self.bones.retain(|id, _| !list.contains(id));
+                    self.data.retain(|id, _| !list.contains(id));
                     self.hidden.extend(list);
                 }
                 Event::MobUpdates(list) => {
                     for u in list.iter() {
-                        if let MobUpdate::Data { id, data, dirty, .. } = u
-                            && self.bones.contains_key(id)
-                        {
-                            assert!(dirty & 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0, "it would jump");
-                            let from = self.bone(*id);
-                            let ticks = int(data, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION) as u32;
-                            self.bones.insert(*id, (from, placed(data), self.now, ticks));
+                        let MobUpdate::Data { id, data, dirty, .. } = u else { continue };
+                        let Some((has, told)) = self.data.get_mut(id) else { continue };
+                        *told |= dirty;
+                        for i in (0..has.len()).filter(|i| dirty >> i & 1 != 0) {
+                            has[i] = data.get(i as u8).clone();
+                        }
+                        if !self.bones.contains_key(id) {
+                            continue;
+                        }
+                        // `Display.onSyncedDataUpdated` and `tick`: the clock starts when it is told to, how
+                        // long it runs is a value like others, and with any of `AFRESH` the bone goes from
+                        // where it is to where it is to stand, by that clock.
+                        let to = placed(has);
+                        let Value::Int(ticks) = at(has, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION) else { panic!("not a number") };
+                        let is = self.bone(*id);
+                        let b = self.bones.get_mut(id).unwrap();
+                        if dirty & 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0 {
+                            b.2 = self.now;
                             self.sent += 1;
                         }
+                        b.3 = ticks as u32;
+                        if dirty & AFRESH != 0 {
+                            (b.0, b.1) = (if ticks == 0 { to } else { is }, to);
+                        }
+                        let jump = body::apart(&is, &self.bone(*id), 1.0);
+                        assert!(jump < 0.01, "tick {}, bone {id}: jumps {jump} blocks, told {dirty:b}", self.now);
                     }
                 }
                 _ => {}
@@ -121,6 +154,30 @@ impl Client {
         let shape = m.own.unwrap().shape.as_ref().unwrap();
         let reach = |k: usize| shape.drawn.get(k).map_or(16.0, |&b| shape.reach(b)) / 16.0;
         body::stands(m).iter().enumerate().map(|(k, p)| body::apart(p, &self.bone(m.id + 1 + k as i32), reach(k))).fold(0.0, f32::max)
+    }
+}
+
+/// The values a client has that is told of an entity: the others are what its kind begins with.
+fn all_of(d: &mob::data::Synced) -> Vec<Value> {
+    let mut new = mob::data::Data::new(d.ty);
+    if mob::types::get(d.ty).is_a(crate::game::mob::types_gen::base::DISPLAY) {
+        mob::decor::display::define(&mut new, d.ty);
+    }
+    let new = new.snapshot();
+    (0..d.vals.len() as u8).map(|i| if d.set >> i & 1 != 0 { d.get(i).clone() } else { new.get(i).clone() }).collect()
+}
+
+/// Who was told bit by bit has the same as who comes now and is told all at once.
+fn as_told_anew(s: &Sim, c: &Client) {
+    for m in s.mobs.list.values().filter(|m| c.data.contains_key(&m.id)) {
+        let mut anew = vec![mob::track::spawn(m)];
+        body::show(m, m.pos, &mut anew);
+        for m in anew.iter().skip(1) {
+            let ((has, told), new) = (&c.data[&m.id], all_of(&m.data));
+            for (i, (a, b)) in has.iter().zip(&new).enumerate() {
+                assert!(a.same(b) || (told | m.data.set) >> i & 1 == 0, "tick {}, entity {}, value {i}: {a:?}, a newcomer has {b:?}", c.now, m.id);
+            }
+        }
     }
 }
 
@@ -146,6 +203,7 @@ fn step(s: &mut Sim, c: &mut Client, n: u32) {
     for _ in 0..n {
         run(s, 1);
         c.tick();
+        as_told_anew(s, c);
     }
 }
 
@@ -298,6 +356,31 @@ fn formulas_are_followed() {
     s.mobs.list.get_mut(&id).unwrap().fire_ticks = 200;
     step(&mut s, &mut c, 6);
     assert!((swing(c.bone(id + 3)) - 90.0).abs() < 0.5, "{}", swing(c.bone(id + 3)));
+}
+
+/// A hit colours its bones at once, and those on their way go on from where they are.
+#[test]
+fn a_hit_on_the_way_moves_nothing() {
+    let (mut s, _content) = zoo("shape_hit_on_the_way");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 8.5]);
+    let mut c = Client::new(rx);
+    let id = new(&mut s, "zoo:strider", 0.5, 0.5, Some("{NoAI:1b}"));
+    step(&mut s, &mut c, 20);
+    let (mut worst, mut coloured) = (0.0f32, 0);
+    for k in 0..200 {
+        let m = s.mobs.list.get_mut(&id).unwrap();
+        m.pos[2] += 0.05;
+        if k % 11 == 0 {
+            m.hurt_time = 5;
+        }
+        step(&mut s, &mut c, 1);
+        let item = |u: &&MobUpdate| matches!(u, MobUpdate::Data { dirty, .. } if dirty >> meta::ITEM_DISPLAY_ITEM_STACK & 1 != 0);
+        coloured += c.updates().filter(item).count();
+        if k >= 20 {
+            worst = worst.max(c.off(&s.mobs.list[&id]));
+        }
+    }
+    assert!(coloured > 30 && worst < 0.05, "{coloured} bones coloured, {worst} blocks off");
 }
 
 /// What it holds is in the hands its shape has: of displays for Java clients, which are told
