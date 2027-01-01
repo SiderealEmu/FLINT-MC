@@ -208,6 +208,7 @@ plays its note, and it is as hard and as loud as one.
   `"flint:edges": [{"beside": "east", "from": [15, 0, 0], "to": [16, 16, 0], "faces": {"north": {"texture": "#all", "cullface": "north"}}}]`.
   Each is an element that is not there when the same block is on the side `beside` names. Bedrock's players see them, and Java's with the
   [companion mod](blocks.md#the-optional-companion-mod); a plain Java game reads over them.
+  (A pane that ends counts as the same block as one that goes on, on both editions.)
 - **What one walks against** stays what it is on the server, as for Java's players, however large the model is.
 - **Several looks to choose from** (a list in `variants`, for a meadow where no two flowers are the same): Bedrock players see the one with the
   most `weight` everywhere.
