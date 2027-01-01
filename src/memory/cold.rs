@@ -235,6 +235,15 @@ impl Cold {
         Cold(Arc::new(there.map_or_else(|| Lies::Here(bytes.into_boxed_slice()), Lies::There)))
     }
 
+    /// Whether they take next to no memory: they are on the disk, or too few for it. (Others are still in
+    /// memory if the disk had no room.)
+    pub fn is_light(&self) -> bool {
+        match &*self.0 {
+            Lies::Here(b) => b.len() < SMALL,
+            Lies::There(_) => true,
+        }
+    }
+
     pub fn len(&self) -> usize {
         match &*self.0 {
             Lies::Here(b) => b.len(),
