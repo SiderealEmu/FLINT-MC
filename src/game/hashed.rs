@@ -11,6 +11,7 @@ use crate::net::buf::{DResult, DecodeError, Put, Reader};
 
 /// What a click came to, as the client sees it: the screen's slots that changed, and the cursor.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Guess {
     pub slots: Vec<(i16, Hashed)>,
     pub cursor: Hashed,
@@ -18,9 +19,11 @@ pub struct Guess {
 
 /// A stack without what its components say (`HashedStack`); None is an empty one.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Hashed(Option<Stack>);
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Stack {
     item: i32,
     count: i32,

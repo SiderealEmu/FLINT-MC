@@ -78,6 +78,7 @@ impl Fx {
 
 /// What clients ask for.
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Act {
     /// The sign editor closed: the four lines of one side.
     SignText { pos: [i32; 3], front: bool, lines: [String; 4] },
@@ -98,6 +99,7 @@ pub enum Act {
 
 /// One step of editing a book and quill on Bedrock, which sends changes page by page.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum BookEdit {
     Replace { page: i32, text: String },
     Add { page: i32, text: String },

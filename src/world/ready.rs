@@ -106,7 +106,7 @@ impl World {
         self.is_loaded(pos)
             || match (&self.pipeline, &self.flat_pipeline) {
                 (Some(_), _) => false,
-                (None, Some(fp)) => !self.pending[pos.shard()].lock().contains_key(&pos) && !self.flat_needs(fp, pos),
+                (None, Some(fp)) => (self.gate.get().is_some() || !self.pending[pos.shard()].lock().contains_key(&pos)) && !self.flat_needs(fp, pos),
                 (None, None) => true,
             }
     }

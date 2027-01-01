@@ -128,6 +128,11 @@ impl Rng {
     pub fn seeded(seed: u64) -> Rng {
         Rng { own: fastrand::Rng::with_seed(seed), land: None }
     }
+
+    /// Where they stand.
+    pub fn stand(&self) -> u64 {
+        self.own.get_seed()
+    }
     /// One that only throws the land's.
     pub fn of_land(r: Random) -> Rng {
         Rng { own: fastrand::Rng::with_seed(0), land: Some(Box::new(r)) }

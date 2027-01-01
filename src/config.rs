@@ -1389,6 +1389,44 @@ pub fn pack_list(s: &str) -> Vec<String> {
     s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()
 }
 
+/// A settings file without its remarks, passwords and keys, and without paths to files that hold some.
+fn blank_secrets(text: &str) -> Result<String, String> {
+    const SECRETS: [&[&str]; 7] = [&["rcon", "password"], &["management_server_secret"], &["management_server_tls_keystore"], &["management_server_tls_keystore_password"], &["skins", "mineskin_key"], &["text_filtering_config"], &["bedrock", "tls_key"]];
+    let mut file: toml::Table = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    for path in SECRETS {
+        let (key, tables) = path.split_last().expect("none is empty");
+        let mut at = Some(&mut file);
+        for t in tables {
+            at = at.and_then(|f| f.get_mut(*t)).and_then(|v| v.as_table_mut());
+        }
+        at.map(|f| f.remove(*key));
+    }
+    // (Remarks go as well: somebody may have left an old password in one.)
+    let mut out = toml_edit::DocumentMut::new();
+    for (k, v) in &file {
+        out.insert(k, item_of(v));
+    }
+    Ok(out.to_string())
+}
+
+fn item_of(v: &toml::Value) -> toml_edit::Item {
+    use toml::Value as V;
+    match v {
+        V::Table(t) => {
+            let mut out = toml_edit::Table::new();
+            t.iter().for_each(|(k, v)| drop(out.insert(k, item_of(v))));
+            toml_edit::Item::Table(out)
+        }
+        V::Array(a) => toml_edit::value(a.iter().filter_map(|v| item_of(v).into_value().ok()).collect::<toml_edit::Array>()),
+        V::String(s) => toml_edit::value(s.as_str()),
+        V::Integer(n) => toml_edit::value(*n),
+        V::Float(n) => toml_edit::value(*n),
+        V::Boolean(b) => toml_edit::value(*b),
+        // (No setting is one.)
+        V::Datetime(d) => toml_edit::value(d.to_string()),
+    }
+}
+
 impl Config {
     pub fn gamemode_id(&self) -> u8 {
         GAMEMODES.iter().position(|n| n.eq_ignore_ascii_case(&self.gamemode)).unwrap_or(0) as u8
@@ -1401,6 +1439,12 @@ impl Config {
     /// Whether the settings hold a password or a key.
     pub fn holds_secrets(&self) -> bool {
         [&self.rcon.password, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
+    }
+
+    /// The file these were read from, without passwords and keys: for a journal of the game.
+    pub fn without_secrets(&self) -> Result<String, String> {
+        let text = file::READ.get().map_or_else(|| Ok(String::new()), std::fs::read_to_string).map_err(|e| e.to_string())?;
+        blank_secrets(&text)
     }
 
     /// What a settings file says.
@@ -1452,6 +1496,18 @@ mod tests {
     fn pack_lists_are_split_and_trimmed() {
         assert_eq!(pack_list("vanilla, file/extra ,,file/b.zip"), ["vanilla", "file/extra", "file/b.zip"]);
         assert!(pack_list("").is_empty());
+    }
+
+    /// Nothing secret goes into a journal, whatever is a secret some day (`holds_secrets`).
+    #[test]
+    fn a_journal_gets_no_secrets() {
+        let text = "motd = \"Hi\" # the old password was oldsecret\nmanagement_server_secret = \"mgmtsecret\"\nmanagement_server_tls_keystore_password = \"keysecret\"\ntext_filtering_config = \"{secret}\"\nview_distance = 7\n[rcon]\nenabled = true\npassword = \"rconsecret\"\n[skins]\nmineskin_key = \"skinsecret\"\n[java]\nbind = \"0.0.0.0:1\"\n";
+        assert!(Config::parse(text).unwrap().holds_secrets());
+        let without = blank_secrets(text).unwrap();
+        assert!(!without.contains("secret"), "{without}");
+        let cfg = Config::parse(&without).unwrap();
+        assert!(!cfg.holds_secrets());
+        assert_eq!((cfg.motd.as_str(), cfg.view_distance, cfg.java.bind.as_str(), cfg.rcon.enabled), ("Hi", 7, "0.0.0.0:1", true));
     }
 
     /// The commented settings file written on first run must parse to the defaults.

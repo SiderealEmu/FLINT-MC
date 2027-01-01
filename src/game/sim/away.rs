@@ -170,7 +170,7 @@ impl Sim {
 
     /// A player left, and this was saved of them.
     pub(super) fn away_from_now(&mut self, uuid: Uuid, data: Arc<Compound>) {
-        self.aways.written.insert(uuid, Written { data, seen: seconds(SystemTime::now()), tick: self.tick });
+        self.aways.written.insert(uuid, Written { data, seen: seconds(SystemTime::UNIX_EPOCH + crate::journal::date()), tick: self.tick });
     }
 
     /// Somebody joins: what they come back with, if it may be newer than their file.

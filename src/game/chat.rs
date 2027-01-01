@@ -103,6 +103,7 @@ impl Decoration {
 /// A message as its sender wrote it (`PlayerChatMessage`; Java's player chat packet), with
 /// their signature when their client signs chat (java/signed.rs).
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Signed {
     pub sender: Uuid,
     pub body: String,
@@ -111,8 +112,10 @@ pub struct Signed {
     pub salt: i64,
     /// Its number in the sender's chat session (0 for an unsigned message).
     pub index: i32,
+    #[serde(with = "crate::replay::codec::signature")]
     pub signature: Option<Signature>,
     /// The messages its sender had seen last.
+    #[serde(with = "crate::replay::codec::signatures")]
     pub last_seen: Arc<[Signature]>,
 }
 

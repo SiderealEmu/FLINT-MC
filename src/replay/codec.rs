@@ -184,3 +184,53 @@ pub mod cmd {
             Drifting { particle, pos, spread, speed, random, count })))
     }
 }
+
+/// What somebody plays with (`plugin::Controls`, which comes from the plugin API's description).
+pub mod controls {
+    use super::*;
+    use crate::plugin::Controls;
+
+    pub fn serialize<S: Serializer>(c: &Controls, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u8(match c {
+            Controls::Keyboard => 0,
+            Controls::Touch => 1,
+            Controls::Controller => 2,
+        })
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Controls, D::Error> {
+        Ok([Controls::Keyboard, Controls::Touch, Controls::Controller][u8::deserialize(d)?.min(2) as usize])
+    }
+}
+
+fn signed_bytes<E: Error>(b: Bytes) -> Result<crate::java::signed::Signature, E> {
+    b.0.try_into().map(Arc::new).map_err(|_| E::custom("a signature of another length"))
+}
+
+/// The signature of a chat message.
+pub mod signature {
+    use super::*;
+    use crate::java::signed::Signature;
+
+    pub fn serialize<S: Serializer>(v: &Option<Signature>, s: S) -> Result<S::Ok, S::Error> {
+        v.as_ref().map(|v| Bytes(v.to_vec())).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Signature>, D::Error> {
+        Option::<Bytes>::deserialize(d)?.map(signed_bytes).transpose()
+    }
+}
+
+/// Several of them.
+pub mod signatures {
+    use super::*;
+    use crate::java::signed::Signature;
+
+    pub fn serialize<S: Serializer>(v: &[Signature], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(v.iter().map(|v| Bytes(v.to_vec())))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<[Signature]>, D::Error> {
+        Vec::<Bytes>::deserialize(d)?.into_iter().map(signed_bytes).collect()
+    }
+}

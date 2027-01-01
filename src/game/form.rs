@@ -85,6 +85,7 @@ pub enum Answer {
 /// An answer as a client sent it: a Java custom click's payload, or a Bedrock form
 /// response's JSON (None: the player closed the form).
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Raw {
     Java(Option<Tag>),
     Bedrock(Option<String>),

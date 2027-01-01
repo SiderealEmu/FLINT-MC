@@ -167,7 +167,7 @@ fn facing_yaw(dir: u8) -> f32 {
 /// The wall clock as vanilla stamps it on `LastOutput` ("[HH:mm:ss] "). Display only:
 /// nothing in the game reads it back as a time.
 fn stamp() -> String {
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) % 86400;
+    let secs = crate::journal::date().as_secs() % 86400;
     format!("[{:02}:{:02}:{:02}] ", secs / 3600, secs / 60 % 60, secs % 60)
 }
 

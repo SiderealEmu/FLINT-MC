@@ -207,9 +207,18 @@ fn ban_from(v: &Value, key: &str) -> Option<BanEntry> {
 
 /// Where the lists are: the server's working directory.
 pub(crate) fn admin_dir(world: &Path) -> PathBuf {
+    if let Some(d) = ELSEWHERE.get() {
+        return d.clone();
+    }
     // Tests keep their files inside their own world folder.
     if cfg!(test) { world.to_path_buf() } else { std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")) }
 }
+
+/// Where the lists are of a server that is played again from its journal.
+pub(crate) static ELSEWHERE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The lists that are in `admin_dir`.
+pub(crate) const LISTS: [&str; 6] = ["ops.json", "whitelist.json", "banned-players.json", "banned-ips.json", "usercache.json", crate::game::links::FILE];
 
 impl Admin {
     /// Read the lists from `dir` (the server's working directory), creating empty files

@@ -157,7 +157,7 @@ impl Sim {
         let pos = [pos[0].clamp(-3.0e7, 3.0e7), pos[1].clamp(-2.0e7, 2.0e7), pos[2].clamp(-3.0e7, 3.0e7)];
         // Of several moves at once from a client that makes up for lost time each has to be a
         // possible one (`player_moves::Budget`).
-        let in_time = self.players.get_mut(&id).is_some_and(|p| p.env.steps.budget.spend(std::time::Instant::now()));
+        let in_time = self.players.get_mut(&id).is_some_and(|p| p.env.steps.budget.spend(crate::journal::instant()));
         let Some(m) = self.mobs.list.get_mut(&v) else { return };
         if let Some(b) = boat::boat_mut(m) {
             // This client moves the boat itself.

@@ -1138,6 +1138,7 @@ impl View<'_> {
 
 /// A Bedrock work-block craft request.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum WorkReq {
     /// A stonecutter or smithing recipe, crafted this many times.
     Recipe(u16, u8),

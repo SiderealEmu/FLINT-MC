@@ -97,6 +97,7 @@ pub struct HurtBy {
 
 /// What somebody plays with, as far as their game says.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PlayedOn {
     /// The game's version (`26.4.1`, `1.26.71`).
     pub version: String,
@@ -104,6 +105,7 @@ pub struct PlayedOn {
     pub brand: String,
     /// The device, which only Bedrock's tell.
     pub device: String,
+    #[serde(with = "crate::replay::codec::controls")]
     pub controls: crate::plugin::Controls,
 }
 
@@ -1648,7 +1650,7 @@ pub fn read_file(path: &Path) -> Option<Compound> {
     let old = read(&path.with_extension("dat_old")).ok();
     if there {
         // (It is out of the way of the next save, which would put it in the place of the old one.)
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = crate::journal::date().as_secs();
         let name = path.file_stem().map_or_else(Default::default, |n| n.to_string_lossy().into_owned());
         let aside = path.with_file_name(format!("{name}_corrupted_{now}.dat"));
         let kept = std::fs::rename(path, &aside).map_or_else(|e| format!("and cannot be set aside ({e})"), |()| format!("and is kept as {}", aside.display()));

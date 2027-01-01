@@ -45,6 +45,7 @@ pub fn now_ms() -> i64 {
 
 /// A player's chat session as their client announced it.
 #[derive(Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ChatKey {
     pub session: Uuid,
     /// Milliseconds since the epoch.

@@ -11,8 +11,16 @@ const DAY: i64 = 86_400;
 static COUNTED: AtomicI64 = AtomicI64::new(REAL);
 const REAL: i64 = i64::MIN;
 
+/// The same, whatever the game counts.
+pub fn of_the_system() -> Duration {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default()
+}
+
 /// Since 1970.
 pub fn now() -> Duration {
+    if let Some(t) = crate::journal::wall() {
+        return t;
+    }
     match COUNTED.load(Ordering::Relaxed) {
         REAL => SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default(),
         ms => Duration::from_millis(ms.max(0) as u64),

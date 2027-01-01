@@ -31,7 +31,7 @@ pub(in crate::game::sim) struct Bar {
 
 impl Bar {
     fn new(id: &str, name: Text) -> Bar {
-        Bar { id: id.to_string(), uuid: Uuid::new_v4(), name, visible: true, value: 0, max: 100, color: 6, style: 0, darken: false, music: false, fog: false, players: Vec::new() }
+        Bar { id: id.to_string(), uuid: crate::game::ids::new_uuid(), name, visible: true, value: 0, max: 100, color: 6, style: 0, darken: false, music: false, fog: false, players: Vec::new() }
     }
     pub fn progress(&self) -> f32 {
         (self.value as f32 / self.max as f32).clamp(0.0, 1.0)

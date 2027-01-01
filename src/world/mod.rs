@@ -68,6 +68,7 @@ mod save_bench;
 #[cfg(test)]
 mod wire_bench;
 pub mod buried;
+pub mod gate;
 pub mod worldgen;
 mod written;
 mod zoomed;
@@ -554,6 +555,8 @@ pub struct Land {
     plain_air: AtomicBool,
     /// What becomes of the blocks that plugins follow.
     pub follow: follow::Follow,
+    /// While the game is written down: where chunks wait to come in (`gate`).
+    gate: OnceLock<gate::Gate>,
     /// How it is split into areas.
     division: areas::Division,
     _lock: Option<std::fs::File>,
@@ -1191,6 +1194,7 @@ impl World {
             burying: AtomicBool::new(false),
             plain_air: AtomicBool::new(false),
             follow: Default::default(),
+            gate: Default::default(),
             division: Default::default(),
             _lock: Some(lock),
         });
@@ -1304,6 +1308,7 @@ impl World {
             burying: AtomicBool::new(overworld.buries()),
             plain_air: AtomicBool::new(overworld.has_plain_air()),
             follow: overworld.follow.beside(),
+            gate: Default::default(),
             division: Default::default(),
             _lock: None,
         });
@@ -1314,6 +1319,7 @@ impl World {
             p.set_host(Arc::downgrade(&host));
         }
         world.look_back();
+        world.keep_gate_like(overworld);
         world
     }
 
@@ -1769,6 +1775,9 @@ impl World {
             self.come_to(pos, &l);
             return Some(l);
         }
+        if let Some(g) = self.gate.get() {
+            return if g.is_the_game() { self.fetch(g, pos, gate::How::Ask) } else { self.ask_outside(g, pos, game) };
+        }
         if ready::past_the_edge(pos) {
             return Some(self.insert(&mut shard.write(), pos, Arc::new(Chunk::empty_in(0, self.dim)), false, false));
         }
@@ -1820,6 +1829,9 @@ impl World {
         }
         if let Some(l) = self.try_live(pos) {
             return l;
+        }
+        if let Some(g) = self.gate.get() {
+            return self.wait_at(g, pos);
         }
         let pl = self.gen_pipeline().expect("only generated chunks can be missing");
         self.ready.waits.fetch_add(1, Ordering::Relaxed);
@@ -2256,6 +2268,9 @@ impl World {
         let shard = &self.shards[pos.shard()];
         if let Some(l) = shard.read().get(&pos) {
             return Some(l.clone());
+        }
+        if let Some(g) = self.gate.get() {
+            return if g.is_the_game() { self.fetch(g, pos, gate::How::Saved) } else { self.look_outside(g, pos) };
         }
         if self.pending[pos.shard()].lock().contains_key(&pos) {
             return None;
@@ -2846,6 +2861,9 @@ impl World {
         if fresh.is_empty() {
             return;
         }
+        if let Some(g) = self.gate.get() {
+            return self.know_portals(g, &fresh);
+        }
         let now = self.look_at_clock();
         let mut missing = Vec::new();
         for &p in &fresh {
@@ -3155,33 +3173,49 @@ impl World {
                 .collect();
             for (p, l) in idle {
                 self.save_chunk(p, &l);
-                self.light_up_around(p);
-                let mut w = shard.write();
-                // Only drop it if nobody started using it again meanwhile, and no light of the
-                // chunks beside it is still to come in.
-                if Arc::strong_count(&l) == 2 && !self.light_waits(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
-                    w.remove(&p);
-                    crate::memory::slim(&mut *w);
-                    self.travel.fetch_add(1, Ordering::Release);
-                    self.next_edit();
-                    let _still = self.stays_split();
-                    let tracks = self.at(p);
-                    tracks.ticks.lock().unload_chunk(p);
-                    n += 1;
-                    if tracks.tickers.lock().remove(&p).is_some() {
-                        tracks.tickers_version.fetch_add(1, Ordering::Relaxed);
-                    }
-                    if !self.portals_known.lock().contains(&p) {
-                        self.portals.lock().remove(&p);
-                    }
-                    drop(w);
-                    self.ready.unloaded(p);
+                if let Some(g) = self.gate.get() {
+                    // (The game lets go of it itself, between two turns.)
+                    drop(l);
+                    g.may_leave(p, idle_secs);
+                    continue;
                 }
+                n += self.let_go_if(p, l, now, idle_secs) as usize;
             }
         }
         self.flush_regions();
         self.forget_starts();
         n
+    }
+
+    /// Drop a chunk that is saved, if nobody started using it again meanwhile, and no light of the
+    /// chunks beside it is still to come in.
+    fn let_go_if(&self, p: ChunkPos, l: Arc<LiveChunk>, now: u32, idle_secs: u32) -> bool {
+        self.light_up_around(p);
+        let mut w = self.shards[p.shard()].write();
+        let goes = Arc::strong_count(&l) == 2 && !self.light_waits(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs;
+        if goes {
+            self.drop_chunk(w, p);
+        }
+        goes
+    }
+
+    /// A chunk goes out of memory.
+    fn drop_chunk(&self, mut w: parking_lot::RwLockWriteGuard<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>, p: ChunkPos) {
+        w.remove(&p);
+        crate::memory::slim(&mut *w);
+        self.travel.fetch_add(1, Ordering::Release);
+        self.next_edit();
+        let _still = self.stays_split();
+        let tracks = self.at(p);
+        tracks.ticks.lock().unload_chunk(p);
+        if tracks.tickers.lock().remove(&p).is_some() {
+            tracks.tickers_version.fetch_add(1, Ordering::Relaxed);
+        }
+        if !self.portals_known.lock().contains(&p) {
+            self.portals.lock().remove(&p);
+        }
+        drop(w);
+        self.ready.unloaded(p);
     }
 
     /// Make the chunks smaller that nobody has looked into since this was called last
@@ -3340,6 +3374,9 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
 impl pipeline::Host for World {
     fn existing(&self, pos: ChunkPos) -> Option<pipeline::Found> {
         self.light_up_around(pos);
+        if let Some(c) = self.gate.get().and_then(|g| g.waits(pos)) {
+            return Some(pipeline::Found::Full(Arc::unwrap_or_clone(c)));
+        }
         if let Some(l) = self.loaded(pos) {
             // (Whether somebody made it is only asked where plugins make the land.)
             return Some(match self.generator() {
@@ -3373,6 +3410,11 @@ impl pipeline::Host for World {
 
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
         let mut w = self.shards[pos.shard()].write();
+        // (Looked at with the lock held: `gate::begin` takes them all.)
+        if let Some(g) = self.gate.get() {
+            drop(w);
+            return self.wait_in_the_hall(g, pos, chunk, true);
+        }
         // New terrain is saved when it unloads, like vanilla.
         let live = self.insert(&mut w, pos, Arc::new(chunk), false, true);
         // (The generator has settled it.)

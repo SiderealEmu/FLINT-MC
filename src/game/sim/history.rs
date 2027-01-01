@@ -480,6 +480,9 @@ impl Sim {
             return false;
         }
         let args: Vec<&str> = words.collect();
+        if name != "history" && let Some(j) = crate::journal::here() {
+            j.close("a rollback takes what it puts back from the history, which is not in it");
+        }
         let said = if name == "history" { self.cmd_history(player, &args) } else { self.cmd_rollback(player, &args) };
         let waits = matches!(said, Ok(None));
         match said {

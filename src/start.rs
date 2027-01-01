@@ -48,6 +48,9 @@ flint --new-plugin <folder> [language] makes a folder to write a plugin in, in r
 flint --new-plugin <name>.js           makes a script (or .ts), a plugin that is one file and runs without being built
 flint --test-plugin                    plays the tests of the plugin in this folder, on both editions
 flint --test-plugin <what> ...         the same with these plugins and tests (files, folders), or tests with this name
+flint [flint.toml] --journal <file>    runs the server and writes down everything that comes in, so that the same game
+                                       can be played again (an experiment; not with plugins)
+flint --replay-journal <file>          plays such a game again, looks whether the same world comes of it, and ends
 flint --version, flint --help
 
 The options of Minecraft's own server work, too:
@@ -84,6 +87,10 @@ pub struct Start {
     pub world: Option<String>,
     pub port: Option<u16>,
     pub pid_file: Option<PathBuf>,
+    /// The game is written down in this file (`crate::journal`),
+    pub journal: Option<PathBuf>,
+    /// or played again from it.
+    pub replay_journal: Option<PathBuf>,
     /// What was asked for that means nothing here.
     pub remarks: Vec<String>,
 }
@@ -110,6 +117,10 @@ pub fn read(args: &[String]) -> Result<Start, String> {
         match name {
             "check-plugins" => out.check_plugins = true,
             "measure" => out.measure = true,
+            "journal" | "replay-journal" => {
+                let file = args.next().ok_or_else(|| format!("{arg}: which file?"))?.into();
+                *(if name == "journal" { &mut out.journal } else { &mut out.replay_journal }) = Some(file);
+            }
             _ => {
                 let (name, mut value) = name.split_once('=').map_or((name, None), |(n, v)| (n, Some(v.to_string())));
                 let (name, takes) = option(name).map_err(|others| match &others[..] {

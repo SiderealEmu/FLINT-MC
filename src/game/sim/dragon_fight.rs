@@ -104,7 +104,7 @@ impl Fight {
             exit: None,
             gateways: Vec::new(),
             respawn_crystals: Vec::new(),
-            bar: Uuid::new_v4(),
+            bar: crate::game::ids::new_uuid(),
             bar_players: Vec::new(),
             bar_visible: true,
             bar_progress: 1.0,

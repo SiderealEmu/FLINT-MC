@@ -80,7 +80,7 @@ impl Sim {
     fn level_settings(&self, d: &mut crate::nbt::Compound) {
         use crate::nbt::Tag;
         d.insert("GameType", Tag::Int(self.s.gamemode as i32));
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_millis() as i64);
+        let now = crate::journal::date().as_millis() as i64;
         d.insert("LastPlayed", Tag::Long(now));
         let mut ds = d.compound("difficulty_settings").cloned().unwrap_or_default();
         let name = crate::config::DIFFICULTIES[self.difficulty_of_all().min(3) as usize];

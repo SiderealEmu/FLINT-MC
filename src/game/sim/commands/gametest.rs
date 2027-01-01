@@ -315,6 +315,7 @@ struct Tib {
 /// What the test instance block screen sends with an action (`TestInstanceBlockEntity.Data`
 /// in `ServerboundTestInstanceBlockActionPacket`).
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TibRequest {
     pub test: Option<String>,
     pub size: [i32; 3],

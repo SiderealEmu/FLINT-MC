@@ -33,6 +33,8 @@ mod files;
 mod game;
 mod history;
 mod java;
+mod again;
+mod journal;
 mod logfile;
 mod logger;
 mod looks;
@@ -171,8 +173,15 @@ fn main() {
     if !start.plugins.is_empty() {
         std::process::exit(playtest::check(&start.plugins));
     }
+    // (What a journal begins with is there before anything looks for the server's files.)
+    let mut again = start.replay_journal.as_ref().map(|file| {
+        again::open(file).unwrap_or_else(|e| {
+            log::error!("cannot play {} again: {e}", file.display());
+            std::process::exit(1)
+        })
+    });
     let path = start.config.clone().unwrap_or_else(|| "flint.toml".into());
-    let mut cfg = match config::Config::load(&path) {
+    let mut cfg = match again.as_mut().map_or_else(|| config::Config::load(&path), |a| a.settings()) {
         Ok(c) => c,
         Err(e) => {
             logger::to_file(&Default::default(), !upgrade::taking_over());
@@ -212,7 +221,7 @@ fn main() {
         lines.iter().for_each(|l| println!("{l}"));
         std::process::exit(!good as i32);
     }
-    if test.is_none() {
+    if test.is_none() && again.is_none() {
         logger::to_file(&cfg.log, !upgrade::taking_over());
     }
     // vanilla data Flint does not ship (structure templates, data pack, English text)
@@ -239,7 +248,9 @@ fn main() {
         std::process::exit(machine::measure_again(&cfg));
     }
     // (Players wait during a live update, and a server for a test lives for a moment.)
-    machine::fit(&mut cfg, !upgrade::taking_over() && test.is_none());
+    if again.is_none() {
+        machine::fit(&mut cfg, !upgrade::taking_over() && test.is_none());
+    }
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
     memory::lie_in(std::path::Path::new("cache"));
@@ -283,6 +294,7 @@ fn main() {
     // (They help with reading the packs.)
     game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
+    let initial = again.as_ref().map_or(initial, |a| a.opening.head.initial_packs.clone());
     let broken_packs = |e: String| -> ! {
         log::error!("{e}");
         if e.contains(game::plugin_packs::PREFIX) {
@@ -309,7 +321,7 @@ fn main() {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").on_thread_park(memory::rest).build().expect("tokio runtime");
-    let code = rt.block_on(run(cfg, start, plugins, test.map(|(part, _)| Arc::new(part))));
+    let code = rt.block_on(run(cfg, start, plugins, test.map(|(part, _)| Arc::new(part)), again));
     logger::finish();
     if code != 0 {
         std::process::exit(code);
@@ -318,7 +330,7 @@ fn main() {
     rt.shutdown_background();
 }
 
-async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Settings, test: Option<Arc<playtest::Part>>) -> i32 {
+async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Settings, test: Option<Arc<playtest::Part>>, again: Option<again::Again>) -> i32 {
     let started = std::time::Instant::now();
     // What can be built without touching the saved game is built first: the terrain
     // generator and the packets every Bedrock player gets. In a live update the old server
@@ -376,6 +388,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     }
     // (In a live update it is the old process's until it has let go.)
     if takeover.is_none()
+        && again.is_none()
         && let Err(e) = start.write_pid()
     {
         log::error!("{e}");
@@ -433,7 +446,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         log::warn!("Could not set up the chat filter: {e}");
         None
     });
-    let settings = game::Settings {
+    let mut settings = game::Settings {
         max_players: cfg.max_players,
         view_distance: cfg.view_distance as i32,
         simulation_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
@@ -480,6 +493,12 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         playtest: test,
         ..Default::default()
     };
+    if let Some(a) = again {
+        return a.play(world, settings);
+    }
+    if let Some(file) = &start.journal {
+        settings.journal = again::wanted(file, &cfg, &settings);
+    }
     let world_at = taking.elapsed();
     let worlds = world::Worlds::new(world.clone());
     let game = game::spawn(worlds.clone(), settings);

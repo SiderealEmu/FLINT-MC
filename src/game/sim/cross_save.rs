@@ -212,25 +212,25 @@ impl Sim {
         if guest {
             return vec![red("Guests can't link accounts: sign in to your own Microsoft account first.")];
         }
-        self.cross_save.codes.retain(|c| c.made.elapsed() < GOOD_FOR);
+        self.cross_save.codes.retain(|c| crate::journal::instant().saturating_duration_since(c.made) < GOOD_FOR);
         let other = if edition == Edition::Java { Edition::Bedrock } else { Edition::Java };
         let Some(typed) = args.first().map(|c| c.to_ascii_uppercase()) else {
             let text = new_code();
             self.cross_save.codes.retain(|c| c.by.uuid != me.uuid);
-            self.cross_save.codes.push(Code { text: text.clone(), by: me, edition, made: Instant::now(), shown: None });
+            self.cross_save.codes.push(Code { text: text.clone(), by: me, edition, made: crate::journal::instant(), shown: None });
             return vec![
                 Text::plain("Your code is ").append(Text::plain(text.clone()).color("yellow").bold().copy_on_click(&text)),
                 Text::plain(format!("Join this server on {} within 10 minutes and type /link {text} there. You may leave this game.", name_of(other))),
                 Text::plain("Give the code to nobody: whoever has it can play as you.").color("gray"),
             ];
         };
-        self.cross_save.wrong.retain(|_, (_, last)| last.elapsed() < REST);
+        self.cross_save.wrong.retain(|_, (_, last)| crate::journal::instant().saturating_duration_since(*last) < REST);
         if self.cross_save.wrong.get(&me.uuid).is_some_and(|(n, _)| *n >= TRIES) {
             return vec![red("Too many wrong codes. Wait a minute and try again.")];
         }
         let Some(at) = self.cross_save.codes.iter().position(|c| c.text == typed) else {
-            let wrong = self.cross_save.wrong.entry(me.uuid).or_insert((0, Instant::now()));
-            *wrong = (wrong.0 + 1, Instant::now());
+            let wrong = self.cross_save.wrong.entry(me.uuid).or_insert((0, crate::journal::instant()));
+            *wrong = (wrong.0 + 1, crate::journal::instant());
             return vec![red(format!("There is no code {typed}. Codes are good for 10 minutes: type /link on {} for a new one.", name_of(other)))];
         };
         let code = &mut self.cross_save.codes[at];

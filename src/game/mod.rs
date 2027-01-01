@@ -79,6 +79,8 @@ pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
 pub(crate) mod sim;
+pub use sim::journaled;
+pub(crate) use sim::LISTS_ELSEWHERE;
 pub mod command_out;
 pub mod skies;
 pub mod time;
@@ -1192,6 +1194,7 @@ pub struct JoinInfo {
 
 /// What a client asks for by a key or in a menu: `ToGame::Ask`.
 #[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ClientAsk {
     /// F3 + F4 and F3 + N.
     GameMode(u8),
@@ -1258,6 +1261,7 @@ impl std::fmt::Debug for DimChange {
 
 /// Mining actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Dig {
     Start,
     /// They hit another side of the block by now.
@@ -1273,11 +1277,14 @@ pub enum Dig {
 /// back who claims more, and nobody asks for the land there.)
 pub const LONGEST_MOVE: f64 = 300.0;
 
+/// What comes to the game from outside, in the order it came. (Written down by `crate::journal`:
+/// whoever asks gets no answer when it is played again.)
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, #[serde(skip, default = "to_nobody")] tx: EventTx, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Result<JoinInfo, Text>> },
     /// Somebody logged in: may they come in (`canPlayerLogin`)? If so, whoever plays with
     /// their account is sent away first.
-    Admit { uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr, reply: oneshot::Sender<Option<Text>> },
+    Admit { uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Option<Text>> },
     Leave { id: i32 },
     /// A player's skin for the other edition is ready, or the player changed skins:
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
@@ -1302,7 +1309,7 @@ pub enum ToGame {
     FromMod { id: i32, channel: String, data: Vec<u8> },
     /// A Bedrock player's swing, with what their client says it was for. It does not restart
     /// the attack cooldown (see `Swing`).
-    SwingFor { id: i32, source: &'static str },
+    SwingFor { id: i32, #[serde(deserialize_with = "known")] source: Known },
     /// A Bedrock player does an emote.
     Emote { id: i32, emote: Emote },
     /// The emotes a Bedrock player has at hand (see `Event::Emotes`).
@@ -1348,7 +1355,7 @@ pub enum ToGame {
     /// They will not come.
     NotBack { uuid: Uuid },
     /// What somebody who is about to join on Java finds in the server's menu.
-    MenuFor { uuid: Uuid, name: String, language: String, reply: oneshot::Sender<crate::plugin::server_menu::Menu> },
+    MenuFor { uuid: Uuid, name: String, language: String, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<crate::plugin::server_menu::Menu> },
     /// A Java player picked something in the server's menu, or wants to see what is in it now.
     MenuPick { id: i32, entry: Option<String> },
     /// A Bedrock player opened the game's settings, where the server can have a page.
@@ -1477,29 +1484,30 @@ pub enum ToGame {
     /// The inventory key while riding something with a screen of its own (chest boats).
     VehicleInventory { id: i32 },
     /// Hand over everything as it is right now, for a backup. `dirs`: all folders of region files.
-    Hold { dirs: Vec<std::path::PathBuf>, reply: oneshot::Sender<crate::backup::take::Moment> },
+    Hold { dirs: Vec<std::path::PathBuf>, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<crate::backup::take::Moment> },
     /// From now on note down who changes what (`crate::history`).
+    #[serde(skip)]
     KeepHistory(crate::history::Pen),
     /// Something a player (or who else runs the server) asked for is done.
     Tell { who: Option<Uuid>, text: Text },
     /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
     /// comes (so the runtime outlives the game thread's timers and plugin calls).
-    Stop { reply: oneshot::Sender<()> },
+    Stop { #[serde(skip, default = "unanswered")] reply: oneshot::Sender<()> },
     /// A live update starts: every player is saved and taken out without a word (their
     /// connections carry on in the next server process), everything else is saved, and the
     /// game stands still until `Thaw` or `Discard`.
-    Freeze { reply: oneshot::Sender<Frozen> },
+    Freeze { #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Frozen> },
     /// The update was called off: run again (players come back with `Join { resume }`).
     Thaw,
     /// The next process owns the world now: end the game loop without saving anything.
-    Discard { reply: oneshot::Sender<()> },
+    Discard { #[serde(skip, default = "unanswered")] reply: oneshot::Sender<()> },
     /// A player ran a command (the line without its leading `/`), with the message
     /// arguments their client signed.
     Command { id: i32, line: String, signed: chat::SignedArgs },
     /// The console or RCON ran a command; the output lines come back.
-    ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
+    ServerCommand { line: String, rcon: bool, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Vec<String>> },
     /// How a line typed on the console can go on: from which character on, and the words.
-    Complete { line: String, reply: std::sync::mpsc::Sender<(usize, Vec<String>)> },
+    Complete { line: String, #[serde(skip, default = "unheard")] reply: std::sync::mpsc::Sender<(usize, Vec<String>)> },
     /// Java tab completion for `text` (the chat box contents, with the `/`).
     Suggest { id: i32, transaction: i32, text: String },
     /// A player answered form `form` (or closed it), as their game sent it.
@@ -1511,7 +1519,19 @@ pub enum ToGame {
     /// A key or menu of a Java client that is no command (sim/commands/client_asks.rs).
     Ask { id: i32, ask: ClientAsk },
     /// A management server method (its name without `minecraft:`) and its parameter.
-    Management { method: &'static str, param: Option<serde_json::Value>, conn: u32, reply: oneshot::Sender<crate::management::RpcResult> },
+    Management { #[serde(deserialize_with = "known")] method: Known, param: Option<serde_json::Value>, conn: u32, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<crate::management::RpcResult> },
+}
+
+fn to_nobody() -> EventTx {
+    post::post().0
+}
+
+fn unanswered<T>() -> oneshot::Sender<T> {
+    oneshot::channel().0
+}
+
+fn unheard<T>() -> std::sync::mpsc::Sender<T> {
+    std::sync::mpsc::channel().0
 }
 
 /// Who hears at once of what a message did (`ToGame::answers`).
@@ -1646,6 +1666,7 @@ impl ToGame {
 /// A player whose connection outlived a live update (or a called-off one) and comes back
 /// without logging in again: the client keeps its entity id and what it was doing.
 #[derive(Clone, Copy, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Resume {
     pub id: i32,
     pub sprinting: bool,
@@ -1697,6 +1718,7 @@ impl Busy {
 
 /// Where a player's client is.
 #[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Whereabouts {
     pub dim: crate::world::dim::Dim,
     pub pos: [f64; 3],
@@ -1787,6 +1809,24 @@ impl Default for Control {
             menu: Default::default(),
             notify: Default::default(),
         }
+    }
+}
+
+impl Control {
+    /// Whether one of the switches that other threads set for the game (`journal::flag`) is set,
+    /// which it is not any more then.
+    pub fn was_set(&self, which: u8) -> bool {
+        match crate::journal::here() {
+            Some(j) => j.take_flag(which),
+            None => self.take_switches(which) != 0,
+        }
+    }
+
+    /// Of these switches those that are set: they are not any more.
+    pub fn take_switches(&self, of: u8) -> u8 {
+        use crate::journal::flag::{ABOUT_TO_SAVE, LOW_DISK};
+        let all = [(&self.about_to_save, ABOUT_TO_SAVE), (&self.low_disk, LOW_DISK)];
+        all.into_iter().filter(|(_, f)| of & f != 0).map(|(b, f)| if b.swap(false, Ordering::AcqRel) { f } else { 0 }).sum()
     }
 }
 

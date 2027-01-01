@@ -644,7 +644,7 @@ fn populate_equipment(m: &mut Mob, cx: &Cx, local: &Local) {
 
 /// `SpecialDates.isHalloween`: October 20 to November 3.
 pub(super) fn halloween() -> bool {
-    let days = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() / 86400) as i64;
+    let days = (crate::journal::date().as_secs() / 86400) as i64;
     let (_, month, day) = civil_from_days(days);
     (month == 10 && day >= 20) || (month == 11 && day <= 3)
 }

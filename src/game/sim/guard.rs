@@ -129,7 +129,7 @@ impl Sim {
     pub(super) fn guard_clock(&mut self, id: i32, clock: u32, there: Option<u32>) {
         let Some(p) = self.players.get_mut(&id).filter(|p| p.guard.on) else { return };
         p.guard.counts = true;
-        p.guard.clock_at(clock, std::time::Instant::now());
+        p.guard.clock_at(clock, crate::journal::instant());
         if there == Some(p.placed.load(Ordering::Relaxed)) {
             self.guard_waits(id, clock.wrapping_sub(1));
         } else {
@@ -143,7 +143,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let next = p.guard.clock.wrapping_add(1);
         if p.guard.on {
-            p.guard.clock_at(next, std::time::Instant::now());
+            p.guard.clock_at(next, crate::journal::instant());
         } else {
             // (The connection counts those of its first tick here too.)
             (p.guard.clock, p.guard.high, p.guard.judged) = (next, next, next);

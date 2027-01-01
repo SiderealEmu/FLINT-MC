@@ -479,6 +479,11 @@ impl Raw {
         Ok(Self { kind, data, from: 0 })
     }
 
+    /// The same as quickly as it goes, whatever the files have (`crate::journal`).
+    pub fn quick(nbt: &[u8]) -> Raw {
+        Raw { kind: 4, data: lz4_stream(nbt), from: 0 }
+    }
+
     /// How it is compressed, and the bytes.
     pub fn parts(&self) -> (u8, &[u8]) {
         (self.kind, &self.data[self.from..])

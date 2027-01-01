@@ -161,6 +161,7 @@ impl Sb {
 
 /// The editor's Done, Save, Load and Detect buttons (`ServerboundSetStructureBlockPacket`).
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SbRequest {
     /// `UpdateType`: 0 update data, 1 save area, 2 load area, 3 scan area. 4 is Bedrock's
     /// Load button, which places the structure whatever size the block had.
@@ -185,6 +186,7 @@ pub struct SbRequest {
 
 /// The jigsaw editor's Done button (`ServerboundSetJigsawBlockPacket`).
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct JigsawRequest {
     pub name: String,
     pub target: String,

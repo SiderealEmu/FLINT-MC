@@ -17,7 +17,7 @@ impl Sim {
     /// Somebody is on the way back, and has this long.
     pub(super) fn expect_back(&mut self, uuid: Uuid, name: Arc<str>, patience: Duration) {
         self.returning.retain(|r| r.uuid != uuid);
-        self.returning.push(Returning { uuid, name, until: Instant::now() + patience });
+        self.returning.push(Returning { uuid, name, until: crate::journal::instant() + patience });
     }
 
     /// They are here.
@@ -34,7 +34,7 @@ impl Sim {
         if self.returning.is_empty() {
             return;
         }
-        let now = Instant::now();
+        let now = crate::journal::instant();
         let gone: Vec<Returning> = self.returning.extract_if(.., |r| Some(r.uuid) == who || r.until <= now).collect();
         for Returning { uuid, name, .. } in gone {
             log::info!("{name} did not come back after the update; {} online", self.players.total());

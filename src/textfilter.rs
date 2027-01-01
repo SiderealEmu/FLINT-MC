@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 /// Which characters of a text the filter took out (`FilterMask`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Mask {
     #[default]
     Pass,

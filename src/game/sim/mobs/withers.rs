@@ -62,7 +62,7 @@ impl Sim {
     /// A mob that has a boss bar joined the level.
     pub(super) fn boss_entered(&mut self, id: i32) {
         let Some(m) = self.mobs.list.get(&id).filter(|m| m.ty == ty::WITHER) else { return };
-        let bar = Bar { uuid: Uuid::new_v4(), name: self.mob_display_name(m), called: m.custom_name.clone(), progress: wither::progress(m), players: Vec::new() };
+        let bar = Bar { uuid: crate::game::ids::new_uuid(), name: self.mob_display_name(m), called: m.custom_name.clone(), progress: wither::progress(m), players: Vec::new() };
         self.mobs.bars.insert(id, bar);
     }
 

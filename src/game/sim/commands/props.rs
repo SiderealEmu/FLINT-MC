@@ -74,7 +74,7 @@ impl Sim {
             let c = self.cmd.conns.entry(id).or_default();
             c.last_sign = self.tick;
             if acts.is_some() {
-                c.last_action = Instant::now();
+                c.last_action = crate::journal::instant();
             }
         }
     }
@@ -265,7 +265,7 @@ impl Sim {
     pub(in crate::game::sim) fn tick_connections(&mut self) {
         let minutes = self.cmd.admin.settings.player_idle_timeout;
         let idle_limit = (minutes > 0).then(|| std::time::Duration::from_secs(minutes as u64 * 60));
-        let now = Instant::now();
+        let now = crate::journal::instant();
         // (id; watching the credits)
         let players: Vec<(i32, bool)> = self.players.all().map(|p| (p.snap.id, p.portal.won_game)).collect();
         let (mut idle, mut asking) = (Vec::new(), Vec::new());
@@ -348,7 +348,7 @@ pub(in crate::game::sim) struct ConnState {
 impl Default for ConnState {
     fn default() -> Self {
         ConnState {
-            last_action: Instant::now(),
+            last_action: crate::journal::instant(),
             last_sign: 0,
             chat: 0,
             commands: 0,
