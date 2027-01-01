@@ -2050,7 +2050,10 @@ impl Registry {
         let crack_tints = crack_tints(&blocks, &block_textures, &models);
         let coats = coats::make(&mut extra);
         let fonts = fonts::make(&mut extra, FIRST_ICON..FIRST_ICON + icons.len() as u32, &in_texts, &item_looks::games());
+        // (Before Bedrock's looks are made of them.)
+        let lent = plants.as_ref().map_or_else(Vec::new, |p| p.in_packs(&mut extra.java));
         let block_looks = block_looks::make(&mut extra, FIRST_BLOCK_ID + blocks.len() as i32);
+        lent.iter().for_each(|path| drop(extra.java.remove(path)));
         let sent = !(items.is_empty() && icons.is_empty() && models.is_empty() && views.is_empty() && extra.bedrock.is_empty());
         let item_looks = item_looks::make(&mut extra, &skins, first_bedrock_id as i32 + items.len() as i32, sent);
         if bare && views.is_empty() && item_looks.is_none() && extra.is_empty() {

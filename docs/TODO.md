@@ -1131,6 +1131,8 @@ side ([guide](../plugin-sdk/README.md), in chapters).
   `item-durability`, API 0.160, [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] A place for a plugin's sign beside the hotbar, the same on both editions (`beside-hotbar`, API 0.161,
   [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
+- [x] Players wear models of plugins on their bodies, such as a backpack, seen by everybody on both editions (`wear-model`,
+  API 0.162, [guide](../plugin-sdk/guide/players.md#models-on-their-bodies))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
   ([guide](../plugin-sdk/js/README.md#keeping-things))

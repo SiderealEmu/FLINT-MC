@@ -486,6 +486,39 @@ player.disguised_as(); // Option<Disguise>: also one that another plugin made
 The [`masks`](../examples/masks/src/lib.rs) example has two masks to wear, and `/mask as <what>` for
 operators.
 
+## Models on their bodies
+
+A backpack, a quiver, a hiker's blanket roll: a player can wear a [model of yours](blocks.md#models-and-shapes) on the
+trunk of their body, where everybody sees it, and they too from the outside. Java and Bedrock players need
+nothing for it but your pack.
+
+```rust
+player.wear_model("pack", &WornModel::new("leather_pack"))?;
+player.wear_model("pack", &WornModel::new("leather_pack").moved(0.0, 0.05, 0.0).posed(ModelPose::new(0.0, 180.0)).scaled(0.9))?;
+player.take_off_model("pack");
+player.worn_models(); // what this plugin has them wear, by its names
+```
+
+- The name is yours: another model under it takes the place of the first. A plugin can put up to
+  four on one player.
+- **Where it sits:** the model is drawn as if the player stood in it and looked north. Their trunk
+  fills the box from 4, 0, 6 to 12, 12, 10 of it. What they have on their back begins behind 10, or behind 11
+  where it should clear a chestplate. `moved` goes by blocks: to their right, up, and behind them.
+- It turns, leans and lies down as their body does when they sneak, swim, crawl, glide and ride.
+- **Before their own eyes** it would be in the way, so a player who looks down that far does not see their own.
+  Flint works out for each model how far that is: soon for what is ahead of the eyes, such as straps, and only far
+  down for what is on the back. Make the two models of their own, so that one doesn't take the other with
+  it. (A server doesn't know who looks at themself from outside: it is gone there too while they look down.)
+- It is a look and nothing else: it takes no slot, nobody can hit it, and it is no entity that
+  another call would find. What is in a backpack is up to you (a stash, say, as [item menus](screens.md#menus-and-the-screen) show them).
+- It can't be seen on somebody who is invisible, [disguised](#disguises), a spectator, asleep or dead.
+- It stays through death and other worlds, and goes when they leave or your plugin stops: put it on again in
+  `on_join` and for everybody who is online in `enable`.
+- An elytra or a cape on the same back goes through it. Take the model off while they wear one, if it looks bad
+  with yours (`on_wear`).
+
+The [`masks`](../examples/masks/src/lib.rs) example has a tortoise shell for the back.
+
 ## Skins for players
 
 A uniform for each team, a costume from a shop, the skin of a friend: a plugin can give players

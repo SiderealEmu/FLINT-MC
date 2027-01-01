@@ -22,7 +22,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
         look: Default::default(),
         attrs: Default::default(),
         dim: Default::default(),
-        shoulders: [None; 2],
+        shoulders: [None; 2], on_body: None,
         list_name: None,
         list_order: 0,
         shown_name: None,

@@ -490,6 +490,8 @@ mod plugin_zoom;
 mod plugin_zoom_tests;
 #[cfg(test)]
 mod plugin_sights_tests;
+#[cfg(test)]
+mod on_body_tests;
 pub use plugin_sights::Shaking;
 mod plugin_buildings;
 #[cfg(test)]
@@ -537,6 +539,7 @@ mod debug_views_tests;
 mod plugins;
 pub(crate) use plugins::{api_stack, block_input, game_dim, game_stack, named_state, state_string};
 mod rails;
+mod on_body;
 mod shoulders;
 mod shoves;
 mod riding;
@@ -3454,7 +3457,7 @@ impl Sim {
             self.world.spawn()
         };
         let spawn = Pos { x: sx, y: sy, z: sz, yaw: world_spawn.yaw, pitch: world_spawn.pitch, on_ground: true };
-        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), attrs: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
+        let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), attrs: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], on_body: None, list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         p.language = language;
         p.played_on = played_on;

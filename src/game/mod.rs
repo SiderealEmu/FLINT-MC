@@ -62,6 +62,7 @@ pub mod predicate;
 pub mod predicate_format;
 pub mod machine;
 pub mod map;
+pub mod on_body;
 pub mod menu;
 pub mod drawing;
 pub mod mirage;
@@ -156,6 +157,9 @@ pub struct PlayerSnapshot {
     pub dim: crate::world::dim::Dim,
     /// Parrots riding on the left and right shoulder.
     pub shoulders: [Option<Shoulder>; 2],
+    /// Plugins' models on their body.
+    #[serde(default)]
+    pub on_body: Option<Arc<on_body::OnBody>>,
     /// The name the player list shows instead of the player's own (`§` codes).
     pub list_name: Option<Arc<str>>,
     /// Where the player stands in Java's player list: higher numbers first.
@@ -792,6 +796,8 @@ pub enum Event {
     LookAgain { id: i32, look: Arc<effect::Look> },
     /// The parrots on a player's shoulders changed (sent to everyone, the player too).
     Shoulders { id: i32, shoulders: [Option<Shoulder>; 2] },
+    /// Plugins' models on a player's body are others, or lie otherwise (the player hears it too).
+    OnBody { id: i32, on: Option<Arc<on_body::OnBody>> },
     /// A totem of undying saved `id` (animation and sound).
     Totem { id: i32 },
     /// Teleport particles where `id` arrived (chorus fruit).

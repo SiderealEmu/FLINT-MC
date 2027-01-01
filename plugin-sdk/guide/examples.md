@@ -83,7 +83,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`cinema`](../examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
   game, with the screen dark before and after: scenes made without a line of code.
 - [`masks`](../examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks. Its paper
-  wings carry whoever wears them, [until they are worn out](items.md#food-tools-armour-and-shields).
+  wings carry whoever wears them, [until they are worn out](items.md#food-tools-armour-and-shields), and its tortoise shell is
+  [a model on their back](players.md#models-on-their-bodies).
 - [`wardrobe`](../examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
   anybody's with `/skin of <player>`.
 - [`agenda`](../examples/agenda/src/lib.rs) does at set times what its owner wrote down, a line for each: a party on

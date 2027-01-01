@@ -141,15 +141,21 @@ fn pointed(name: &str, model: &str) -> Option<Vec<u8>> {
         return None;
     }
     let mut model: Value = serde_json::from_str(model).ok()?;
-    let mut any = false;
-    for picture in model.get_mut("textures")?.as_object_mut()?.values_mut() {
+    let any = !point(&mut model, &BTreeSet::new()).is_empty();
+    any.then(|| json(model))
+}
+
+/// Point the pictures of plants in a model at the ones that move, but for these. Which ones it has.
+fn point(model: &mut Value, but: &BTreeSet<&str>) -> Vec<&'static str> {
+    let mut all = Vec::new();
+    for picture in model.get_mut("textures").and_then(Value::as_object_mut).into_iter().flat_map(|t| t.values_mut()) {
         let Some(of) = picture.as_str().and_then(|p| p.strip_prefix("minecraft:").unwrap_or(p).strip_prefix("block/")) else { continue };
-        if PLANTS.iter().any(|p| p.0 == of) {
-            *picture = format!("flint:block/plant/{of}").into();
-            any = true;
+        if let Some((name, ..)) = PLANTS.iter().find(|p| p.0 == of && !but.contains(of)) {
+            *picture = format!("flint:block/plant/{name}").into();
+            all.push(*name);
         }
     }
-    any.then(|| json(model))
+    all
 }
 
 /// The plants of plugins bend too, but for those that move in a way of their own and those drawn with a model.
@@ -176,17 +182,59 @@ pub fn plugins(blocks: &mut [(String, CustomBlock)], said: PlantSway) {
     }
 }
 
+/// Where Java's pack has the moving picture of a plant.
+fn moving_path(name: &str) -> String {
+    format!("assets/flint/textures/block/plant/{name}.png")
+}
+
+/// What Java is told of how a plant's picture moves.
+fn how(kind: &Kind, m: &moving::Moving) -> Vec<u8> {
+    let mut how = value!({ "animation": { "frametime": m.ticks, "frames": m.steps() } });
+    if kind.thin {
+        how["texture"] = value!({ "mipmap_strategy": "strict_cutout" });
+    }
+    json(how)
+}
+
 impl Plants {
+    /// Models that packs and plugins have with a plant of the game's in them (three poppies on one block) bend as well: they are
+    /// pointed at the pictures that move. Not pots and items, and not a plant that somebody repaints. The pictures come along
+    /// for `block_looks`, which makes Bedrock's from what it finds here; take those paths out again after it, as `java_files`
+    /// has them too.
+    pub fn in_packs(&self, files: &mut BTreeMap<String, Vec<u8>>) -> Vec<String> {
+        let repainted: BTreeSet<&str> = PLANTS.iter().map(|p| p.0).filter(|name| files.contains_key(&format!("assets/minecraft/textures/block/{name}.png"))).collect();
+        let mut used = BTreeSet::new();
+        for (path, text) in files.iter_mut() {
+            let Some((_, model)) = path.strip_prefix("assets/").and_then(|p| p.split_once("/models/")) else { continue };
+            if !path.ends_with(".json") || model.starts_with("item/") || model.contains("potted_") {
+                continue;
+            }
+            let Some(mut model) = serde_json::from_slice::<Value>(text).ok().filter(|m| m["textures"].is_object()) else { continue };
+            let here = point(&mut model, &repainted);
+            if !here.is_empty() {
+                *text = json(model);
+                used.extend(here);
+            }
+        }
+        let mut lent = Vec::new();
+        for ((name, _, kind), png) in PLANTS.iter().zip(&self.pictures).filter(|((name, ..), _)| used.contains(name)) {
+            let Some(m) = moving::of(png) else { continue };
+            let path = moving_path(name);
+            let told = format!("{path}.mcmeta");
+            files.insert(told.clone(), how(kind, &m));
+            files.insert(path.clone(), m.column.to_vec());
+            lent.extend([path, told]);
+        }
+        lent
+    }
+
     /// `has`: whether a plugin's own files have one of this name. (Whoever repaints a plant wants to see that.)
     pub fn java_files(&self, zip: &mut super::zip::Zip, has: impl Fn(&str) -> bool) {
         for ((name, _, kind), png) in PLANTS.iter().zip(&self.pictures) {
             if let Some(m) = moving::of(png) {
-                let mut how = value!({ "animation": { "frametime": m.ticks, "frames": m.steps() } });
-                if kind.thin {
-                    how["texture"] = value!({ "mipmap_strategy": "strict_cutout" });
-                }
-                zip.file(&format!("assets/flint/textures/block/plant/{name}.png"), m.column);
-                zip.file(&format!("assets/flint/textures/block/plant/{name}.png.mcmeta"), &json(how));
+                let path = moving_path(name);
+                zip.file(&path, m.column);
+                zip.file(&format!("{path}.mcmeta"), &how(kind, &m));
             }
         }
         for (name, model) in &self.models {
@@ -316,6 +364,30 @@ mod tests {
             assert!(["png", "texture_set.json"].iter().all(|end| files.iter().any(|(name, _)| *name == format!("{path}.{end}"))));
         }
         assert!(from(SAID, &|_| Err("no line".into()), &|| Ok(Vec::new())).err().is_some_and(|e| e == "no line"));
+    }
+
+    #[test]
+    fn what_packs_make_of_them_bends_too() {
+        let model = |picture: &str| format!(r#"{{ "textures": {{ "a": "{picture}", "b": "block/stone" }}, "elements": [] }}"#).into_bytes();
+        let mut files: BTreeMap<String, Vec<u8>> = [
+            ("assets/x/models/block/three_poppies.json", model("minecraft:block/poppy")),
+            ("assets/x/models/block/ferns.json", model("block/fern")),
+            ("assets/x/models/item/poppy.json", model("block/poppy")),
+            ("assets/minecraft/models/block/potted_poppy.json", model("block/poppy")),
+            ("assets/minecraft/textures/block/fern.png", picture()),
+        ]
+        .map(|(path, bytes)| (path.to_string(), bytes))
+        .into();
+        let before = files.clone();
+        let lent = made().in_packs(&mut files);
+        assert_eq!(lent, ["assets/flint/textures/block/plant/poppy.png", "assets/flint/textures/block/plant/poppy.png.mcmeta"]);
+        for path in &lent {
+            assert!(files.remove(path).is_some());
+        }
+        let changed: Vec<&String> = files.iter().filter(|(path, bytes)| before[*path] != **bytes).map(|(path, _)| path).collect();
+        assert_eq!(changed, ["assets/x/models/block/three_poppies.json"], "no item, no pot, and not what a pack repaints");
+        let model: Value = serde_json::from_slice(&files[changed[0]]).unwrap();
+        assert_eq!(model["textures"], value!({ "a": "flint:block/plant/poppy", "b": "block/stone" }));
     }
 
     #[test]
