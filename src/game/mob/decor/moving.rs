@@ -433,6 +433,19 @@ impl Moving {
     fn lay_plates(&mut self) {
         let blocks = self.drawn.iter().map(|&i| &self.parts[i as usize]).filter(|_| self.joins);
         let mut left: HashMap<[i32; 3], (u16, Along)> = blocks.filter_map(|p| Some((p.at, hull::alike(p.state)?))).collect();
+        // (A row draws a bar between any two of its fences. Those that stand side by side without one stay alone.)
+        let apart = |at: &[i32; 3], &(state, along): &(u16, Along)| {
+            let Along::Line(axis @ (0 | 2)) = along else { return false };
+            let links = |at: [i32; 3]| self.part(at).map_or(0, |p| hull::links(p.state));
+            let (low, high) = (1 << axis, 2 << axis);
+            [(-1, low, high), (1, high, low)].into_iter().any(|(step, mine, its)| {
+                let mut next = *at;
+                next[axis] += step;
+                left.get(&next).is_some_and(|n| n.0 == state) && (links(*at) & mine == 0 || links(next) & its == 0)
+            })
+        };
+        let apart: Vec<[i32; 3]> = left.iter().filter(|(at, l)| hull::links(l.0) != 0 && apart(at, l)).map(|(at, _)| *at).collect();
+        apart.iter().for_each(|at| _ = left.remove(at));
         self.plates.retain(|p| p.cells().all(|c| left.get(&c).is_some_and(|l| l.0 == p.state)));
         self.plates.iter().flat_map(Plate::cells).for_each(|c| _ = left.remove(&c));
         self.plates.extend(plates::lay(left));
@@ -1108,7 +1121,7 @@ mod tests {
     fn a_large_hull_is_gathered() {
         let deck = (0..40).flat_map(|x| (0..20).map(move |z| part([x, 0, z], "oak_planks")));
         let fence = |z: i32, sides: &[&str]| Part::new([0, 1, z], sides.iter().fold(block("oak_fence"), |s, side| registry().with_prop(s, side, "true")));
-        let rail = [fence(0, &["south"]), fence(1, &["north", "south"]), fence(2, &["north", "east"])];
+        let rail = [fence(0, &["south"]), fence(1, &["north", "south"]), fence(2, &["north", "south"]), fence(3, &["north", "east"])];
         let mut m = structure(deck.chain(rail).collect());
         let piece = |m: &Mob, at: [i32; 3]| {
             let s = of(m).unwrap();
@@ -1121,7 +1134,8 @@ mod tests {
         assert_eq!(piece(&m, [0, 0, 0]), (true, false, Joined::Not));
         join(&mut m);
         assert_eq!(piece(&m, [0, 0, 0]), (true, true, Joined::First([6, 1, 6])));
-        assert_eq!(piece(&m, [0, 1, 0]).2, Joined::Fences { size: [1, 1, 3], ends: 0 });
+        assert_eq!(piece(&m, [0, 1, 0]).2, Joined::Fences { size: [1, 1, 3], ends: 8 });
+        assert_eq!(piece(&m, [0, 1, 3]).2, Joined::Not);
         set_motion(&mut m, Motion::Drive { velocity: [0.1, 0.0, 0.0], axis: [0.0, 1.0, 0.0], degrees: 0.0 });
         let mut all = Vec::new();
         for _ in 0..3 {
@@ -1129,6 +1143,65 @@ mod tests {
             all.extend(changes(&mut m));
         }
         assert!(all.iter().any(|u| matches!(u, MobUpdate::Piece { .. })) && !all.iter().any(|u| matches!(u, MobUpdate::Flight { .. })));
+    }
+
+    /// Every fence that goes into a row has all of its bars, each of them drawn once, and no other: beside walls and
+    /// other rows, in corners, in rows too long for one piece, and where one stands beside another without a bar.
+    #[test]
+    fn rows_of_fences_have_all_their_bars() {
+        let (mut rng, mut rows) = (7u32, 0);
+        let mut roll = |n: u32| {
+            rng = rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (rng >> 16) % n
+        };
+        let sides = [("west", [-1, 0, 0]), ("east", [1, 0, 0]), ("north", [0, 0, -1]), ("south", [0, 0, 1])];
+        for scene in 0..60 {
+            let mut there: HashMap<[i32; 3], &str> = HashMap::new();
+            for at in (0..9).flat_map(|x| (0..5).map(move |z| [x, 0, z])) {
+                // (First a plain rail of nine, then more and more mixed.)
+                let name = if scene == 0 { (at[2] == 2).then_some("oak_fence") } else { [Some("oak_fence"), Some("oak_fence"), Some("stone"), None][roll(4) as usize] };
+                name.map(|n| there.insert(at, n));
+            }
+            let mut parts: Vec<Part> = there.iter().map(|(&at, &name)| part(at, name)).collect();
+            parts.sort_by_key(|p| p.at);
+            for p in parts.iter_mut().filter(|p| there[&p.at] == "oak_fence") {
+                for (side, step) in sides {
+                    let on = there.contains_key(&[0, 1, 2].map(|i| p.at[i] + step[i])) && (scene < 40 || roll(8) > 0);
+                    p.state = registry().with_prop(p.state, side, if on { "true" } else { "false" });
+                }
+            }
+            let mut m = structure(parts.clone());
+            join(&mut m);
+            let s = of(&m).unwrap();
+            let fences = |p: &&Part| there[&p.at] == "oak_fence";
+            let mut pieces = Vec::new();
+            let mut alone = BTreeSet::new();
+            for p in parts.iter().filter(fences) {
+                let Some(n) = s.drawn.iter().position(|&i| s.parts[i as usize].at == p.at) else { continue };
+                match s.joined[n] {
+                    Joined::Not => _ = alone.insert(p.at),
+                    Joined::Under => {}
+                    Joined::First(size) => pieces.push((p.at, hull::tests::drawn(p.state, size, 0))),
+                    Joined::Fences { size, ends } => {
+                        rows += 1;
+                        pieces.push((p.at, hull::tests::drawn(p.state, size, ends)));
+                    }
+                }
+            }
+            for p in parts.iter().filter(fences).filter(|p| s.places.contains_key(&p.at)) {
+                let drawn = |off: [f64; 3]| pieces.iter().filter(|(at, hit)| hit([0, 1, 2].map(|i| (p.at[i] - at[i]) as f64 + off[i]))).count();
+                let joined = !alone.contains(&p.at);
+                assert_eq!(drawn([0.0; 3]), joined as usize, "the post at {:?} of scene {scene}", p.at);
+                for (side, step) in sides {
+                    let want = (joined && registry().prop(p.state, side) == Some("true")) as usize;
+                    for far in [0.2, 0.49] {
+                        let off = step.map(|v| v as f64 * far);
+                        assert_eq!(drawn([off[0], 0.35, off[2]]), want, "{side} of {:?} in scene {scene}", p.at);
+                    }
+                }
+            }
+        }
+        assert!(rows > 100, "{rows}");
     }
 
     #[test]

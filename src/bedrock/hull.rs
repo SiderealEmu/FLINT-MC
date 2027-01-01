@@ -189,10 +189,15 @@ pub fn alike(state: u16) -> Option<(u16, Along)> {
         Kind::Slab => (state, Along::Level),
         Kind::Chain => (state, Along::Line([1, 0, 2][cube.lie as usize])),
         Kind::Stairs => (state, Along::Line(if apply(&lies(cube.lie), [1.0, 0.0, 0.0])[0].abs() > 0.5 { 0 } else { 2 })),
-        // One that is joined to nothing is a post, which goes on up and down.
+        // One that is joined to nothing is a post, which goes on up and down. Corners are drawn by themselves.
         Kind::Fence => {
             let plain = ["north", "east", "south", "west"].iter().fold(state, |s, side| reg.with_prop(s, side, "false"));
-            if links(state) == 0 { (plain, Along::Line(1)) } else { (reg.with_prop(plain, "east", "true"), Along::Row) }
+            match links(state) {
+                0 => (plain, Along::Line(1)),
+                1..=3 => (reg.with_prop(plain, "east", "true"), Along::Line(0)),
+                4 | 8 | 12 => (reg.with_prop(plain, "south", "true"), Along::Line(2)),
+                _ => return None,
+            }
         }
     })
 }
@@ -361,7 +366,8 @@ struct Part {
 const ALWAYS: [Option<bool>; 2] = [Some(false); 2];
 const AT_ENDS: [Option<bool>; 2] = [Some(true); 2];
 
-/// What the `n`th block of a form of so many is made of. (Of a row of fences, the bars go from post to post.)
+/// What the `n`th block of a form of so many is made of. (In a row of fences, the bars go from post to post. Beyond
+/// its ends they go as far as the block does: what the fence is joined to there draws its own half, if it has one.)
 fn parts(form: Form, n: u8) -> Vec<Part> {
     let part = |from: [f64; 3], to: [f64; 3], faces| Part { from, to, faces };
     match form {
@@ -374,16 +380,18 @@ fn parts(form: Form, n: u8) -> Vec<Part> {
         Form::Posts(_) => vec![part([6.0, 0.0, 6.0], [10.0, 16.0, 10.0], [ALWAYS, AT_ENDS, ALWAYS])],
         Form::Fences(all, low, high) => {
             let mut out = vec![part([6.0, 0.0, 6.0], [10.0, 16.0, 10.0], [ALWAYS; 3])];
-            let mut bars = |from: f64| {
+            let mut bars = |from: f64, to: f64, ends| {
                 for y in [6.0, 12.0] {
-                    out.push(part([from, y, 7.0], [from + 12.0, y + 3.0, 9.0], [[None; 2], ALWAYS, ALWAYS]));
+                    out.push(part([from, y, 7.0], [to, y + 3.0, 9.0], [ends, ALWAYS, ALWAYS]));
                 }
             };
             if n == 0 && low {
-                bars(-6.0);
+                bars(0.0, 6.0, [Some(false), None]);
             }
-            if n + 1 < all || high {
-                bars(10.0);
+            if n + 1 < all {
+                bars(10.0, 22.0, [None; 2]);
+            } else if high {
+                bars(10.0, 16.0, [None, Some(false)]);
             }
             out
         }
@@ -416,7 +424,7 @@ fn cubes(form: Form, ends: bool) -> Vec<Json> {
             };
             let long: [f64; 3] = std::array::from_fn(|i| part.to[i] - part.from[i]);
             let uv = |axis: usize| {
-                // The piece of the picture that is there on a whole block. (Bars begin beyond it.)
+                // The piece of the picture that is there on a whole block. (Bars go on beyond it.)
                 let (u, v) = [(2, 1), (0, 2), (0, 1)][axis];
                 let top = if v == 1 { 16.0 - part.to[1] } else { part.from[v] };
                 json!({ "uv": [part.from[u].clamp(0.0, 16.0 - long[u]), top], "uv_size": [long[u], long[v]] })
@@ -568,7 +576,7 @@ pub fn mark() -> u64 {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::super::held::bone;
     use super::super::held::tests::{near, turn};
     use super::super::molang::Actor;
@@ -696,11 +704,12 @@ mod tests {
             let [x, y, z] = form.size().map(u64::from);
             let faces = |bone: usize| -> u64 { shapes[n]["bones"][3 + bone]["cubes"].as_array().unwrap().iter().map(|c| c["uv"].as_object().unwrap().len() as u64).sum() };
             let bars = |low, high| 2 * (x - 1 + low as u64 + high as u64);
+            let caps = |low, high| 2 * (low as u64 + high as u64);
             let want = match form {
                 Form::Plate(_) => (2 * y * (x + z), 2 * x * z),
                 Form::Slabs(_) => (2 * (x + z), 2 * x * z),
                 Form::Stairs(_) => (4 + 4 * x, 3 * x),
-                Form::Fences(_, low, high) => (4 * x + 2 * bars(low, high), 2 * x + 2 * bars(low, high)),
+                Form::Fences(_, low, high) => (4 * x + 2 * bars(low, high) + caps(low, high), 2 * x + 2 * bars(low, high)),
                 Form::Posts(_) => (4 * y, 2),
                 Form::Chains(_) => (4 * y, 0),
             };
@@ -728,31 +737,38 @@ mod tests {
         }
     }
 
+    /// Whether one piece has something at a point of the structure, in blocks from the middle of its lowest block.
+    pub fn drawn(state: u16, size: [u8; 3], ends: u8) -> impl Fn([f64; 3]) -> bool {
+        let shapes = file("models/entity/flint_hull.geo.json");
+        let told = Told::new(state, size, ends, [0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], None).unwrap();
+        let mut c = Client::new(&told);
+        c.frame(0.0);
+        let bones = &shapes["minecraft:geometry"][told.properties[2] as usize]["bones"];
+        let boxes: Vec<[[f64; 3]; 2]> = (3..5)
+            .flat_map(|b| bones[b]["cubes"].as_array().unwrap())
+            .map(|b| {
+                let v = |what: &str| [0, 1, 2].map(|i| b[what][i].as_f64().unwrap());
+                let ([x, y, z], [a, b, c]) = (v("origin"), v("size"));
+                [[x, y, -z - c], [x + a, y + b, -z]].map(|p| p.map(|v| v / 16.0))
+            })
+            .collect();
+        let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| c.point(a));
+        move |p| {
+            // Back from where it is drawn to the form's own axes.
+            let off = add(p, told.at.map(|v| -v));
+            let own = axes.map(|a| (0..3).map(|i| a[i] * off[i]).sum::<f64>());
+            boxes.iter().any(|[low, high]| (0..3).all(|i| (low[i] - 1e-3..=high[i] + 1e-3).contains(&own[i])))
+        }
+    }
+
     /// Slabs, stairs, fences and chains are drawn as they stand, each in its place: whether there is something at a
     /// point of the structure (in blocks, from the middle of its block at 0, 0, 0).
     #[test]
     fn rows_are_drawn_as_their_blocks_stand() {
-        let shapes = file("models/entity/flint_hull.geo.json");
         let there = |state: u16, size: [u8; 3], ends: u8, points: &[([f64; 3], bool)]| {
-            let told = Told::new(state, size, ends, [0.0, -0.5, 0.0], [0.0, 0.0, 0.0, 1.0], None).unwrap();
-            let mut c = Client::new(&told);
-            c.frame(0.0);
-            let bones = &shapes["minecraft:geometry"][told.properties[2] as usize]["bones"];
-            let boxes: Vec<[[f64; 3]; 2]> = (3..5)
-                .flat_map(|b| bones[b]["cubes"].as_array().unwrap())
-                .map(|b| {
-                    let v = |what: &str| [0, 1, 2].map(|i| b[what][i].as_f64().unwrap());
-                    let ([x, y, z], [a, b, c]) = (v("origin"), v("size"));
-                    [[x, y, -z - c], [x + a, y + b, -z]].map(|p| p.map(|v| v / 16.0))
-                })
-                .collect();
-            let axes = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|a| c.point(a));
+            let drawn = drawn(state, size, ends);
             for (p, want) in points {
-                // Back from where it is drawn to the form's own axes.
-                let off = add(*p, told.at.map(|v| -v));
-                let own = axes.map(|a| (0..3).map(|i| a[i] * off[i]).sum::<f64>());
-                let hit = boxes.iter().any(|[low, high]| (0..3).all(|i| (low[i] - 1e-3..=high[i] + 1e-3).contains(&own[i])));
-                assert_eq!(hit, *want, "{size:?} {ends} at {p:?}");
+                assert_eq!(drawn(*p), *want, "{size:?} {ends} at {p:?}");
             }
         };
         let with = |name: &str, props: &[(&str, &str)]| props.iter().fold(block(name), |s, (k, v)| set_str(s, k, v));
@@ -766,14 +782,14 @@ mod tests {
             }
         }
         let fence = |sides: &[&str]| with("oak_fence", &sides.iter().map(|s| (*s, "true")).collect::<Vec<_>>());
-        there(fence(&["east"]), [3, 1, 1], 2, &[([1.0, 0.4, 0.0], true), ([1.5, 0.35, 0.0], true), ([1.5, 0.1, 0.0], false), ([2.6, 0.35, 0.0], true), ([-0.4, 0.35, 0.0], false)]);
-        there(fence(&["south"]), [1, 1, 3], 4, &[([0.0, 0.35, -0.6], true), ([0.0, 0.35, 1.5], true), ([0.0, 0.35, 2.4], false), ([0.4, 0.35, 0.0], false)]);
-        there(fence(&["north"]), [1, 1, 1], 4, &[([0.0, 0.35, -0.6], true), ([0.0, 0.35, 0.4], false)]);
+        there(fence(&["east"]), [3, 1, 1], 2, &[([1.0, 0.4, 0.0], true), ([1.5, 0.35, 0.0], true), ([1.5, 0.1, 0.0], false), ([2.45, 0.35, 0.0], true), ([2.6, 0.35, 0.0], false), ([-0.4, 0.35, 0.0], false)]);
+        there(fence(&["south"]), [1, 1, 3], 4, &[([0.0, 0.35, -0.45], true), ([0.0, 0.35, -0.6], false), ([0.0, 0.35, 1.5], true), ([0.0, 0.35, 2.4], false), ([0.4, 0.35, 0.0], false)]);
+        there(fence(&["north"]), [1, 1, 1], 4, &[([0.0, 0.35, -0.45], true), ([0.0, 0.35, -0.6], false), ([0.0, 0.35, 0.4], false)]);
         there(fence(&[]), [1, 4, 1], 0, &[([0.0, 3.4, 0.0], true), ([0.0, 0.0, 0.0], true), ([0.0, 1.5, 0.3], false)]);
         there(with("iron_chain", &[("axis", "x")]), [4, 1, 1], 0, &[([3.4, 0.0, 0.0], true), ([-0.4, 0.0, 0.0], true), ([1.0, 0.4, 0.0], false)]);
         // Which go together.
         let same = |a: u16, b: u16| alike(a).unwrap() == alike(b).unwrap();
-        assert!(same(fence(&["east"]), fence(&["north", "west"])) && !same(fence(&[]), fence(&["east"])));
+        assert!(same(fence(&["east"]), fence(&["east", "west"])) && !same(fence(&["east"]), fence(&["north"])) && alike(fence(&["north", "west"])).is_none() && !same(fence(&[]), fence(&["east"])));
         assert!(!same(with("oak_stairs", &[("facing", "north")]), with("oak_stairs", &[("facing", "south")])));
         assert_eq!(alike(fence(&[])).unwrap().1, Along::Line(1));
         assert_eq!(alike(with("oak_stairs", &[("facing", "east")])).unwrap().1, Along::Line(2));

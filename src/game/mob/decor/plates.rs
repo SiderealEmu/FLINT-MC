@@ -12,8 +12,6 @@ pub enum Along {
     Any,
     /// x and z.
     Level,
-    /// Either x or z.
-    Row,
     /// This one.
     Line(usize),
 }
@@ -24,7 +22,6 @@ impl Along {
         match self {
             Along::Any => &[(0, 1, MOST), (0, 2, MOST), (1, 2, MOST)],
             Along::Level => &[(0, 2, MOST)],
-            Along::Row => &[(0, 1, 1), (2, 1, 1)],
             Along::Line(0) => &[(0, 1, 1)],
             Along::Line(1) => &[(1, 0, 1)],
             Along::Line(_) => &[(2, 1, 1)],
@@ -130,6 +127,5 @@ mod tests {
         };
         assert_eq!((sizes(Along::Level), field(Along::Level).len()), (vec![[4, 1, 3]], 2));
         assert_eq!((sizes(Along::Line(0)), sizes(Along::Line(1)), sizes(Along::Line(2))), (vec![[4, 1, 1]], vec![[1, 2, 1]], vec![[1, 1, 3]]));
-        assert_eq!(sizes(Along::Row), [[4, 1, 1]]);
     }
 }
