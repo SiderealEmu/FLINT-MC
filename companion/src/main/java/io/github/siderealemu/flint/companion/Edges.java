@@ -1,9 +1,10 @@
 package io.github.siderealemu.flint.companion;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonDeserializationContext;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
+import com.google.gson.JsonPrimitive;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -58,15 +59,18 @@ public final class Edges implements BlockStateModelPart {
 
     /** A model's boxes with its edges, if it has some. */
     public static UnbakedGeometry read(UnbakedGeometry boxes, JsonDeserializationContext context, JsonObject model) {
-        if (!(boxes instanceof UnbakedCuboidGeometry(List<CuboidModelElement> elements)) || !model.has(KEY)) {
+        if (!(boxes instanceof UnbakedCuboidGeometry(List<CuboidModelElement> elements)) || !(model.get(KEY) instanceof JsonArray edges)) {
             return boxes;
         }
         List<CuboidModelElement> all = new ArrayList<>(elements);
-        for (JsonElement json : model.getAsJsonArray(KEY)) {
-            JsonObject edge = json.getAsJsonObject();
-            Direction side = edge.has("beside") ? Direction.byName(edge.get("beside").getAsString()) : null;
+        for (JsonElement json : edges) {
+            // (One that does not say what side it is beside is left out, as Flint does for Bedrock.)
+            if (!(json instanceof JsonObject edge) || !(edge.get("beside") instanceof JsonPrimitive beside)) {
+                continue;
+            }
+            Direction side = Direction.byName(beside.getAsString());
             if (side == null) {
-                throw new JsonParseException("an edge has to say what side it is beside");
+                continue;
             }
             CuboidModelElement e = context.deserialize(edge, CuboidModelElement.class);
             Map<Direction, CuboidFace> faces = new EnumMap<>(Direction.class);
@@ -100,11 +104,19 @@ public final class Edges implements BlockStateModelPart {
         }
     }
 
-    /** As it is drawn at the place that was asked for last, or by itself if none was. */
+    /** A block is about to be drawn that stands nowhere in the world, such as one in a display. */
+    public static void drawingNowhere() {
+        if (any) {
+            Place here = HERE.get();
+            here.block = null;
+            here.asked = null;
+        }
+    }
+
+    /** As it is drawn at the place that was asked for last, or by itself if none was. (A block may have several parts, which all ask.) */
     public BlockStateModelPart here() {
         Place here = HERE.get();
         Block block = here.block;
-        here.block = null;
         // (The land of a section is drawn again after each change in it or right beside it, so what
         // is read here while the game goes on is never old for long.)
         ClientLevel level = block == null ? null : Minecraft.getInstance().level;

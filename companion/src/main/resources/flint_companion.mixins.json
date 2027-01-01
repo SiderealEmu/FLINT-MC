@@ -7,6 +7,7 @@
     "AvatarRendererMixin",
     "AvatarStateMixin",
     "BlockStateMixin",
+    "BlockStateModelWrapperMixin",
     "ClientLevelMixin",
     "ConfigurationMixin",
     "FirstPersonHandsMixin",
