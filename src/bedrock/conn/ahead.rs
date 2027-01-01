@@ -30,7 +30,8 @@ pub(super) type Ahead = crate::net::ahead::Ahead<(i32, i32)>;
 impl Conn {
     /// The game has just been started: on with the world.
     pub(super) fn show_ahead(&mut self) {
-        if !self.shared.ahead.takes(self.ip()) {
+        // (A proxy has an order of its own in which it takes a player from server to server.)
+        if self.through_proxy() || !self.shared.ahead.takes(self.ip()) {
             return;
         }
         let _reader = crate::text::read_by(self.reads.as_ref());

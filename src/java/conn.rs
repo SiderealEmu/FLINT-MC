@@ -863,7 +863,8 @@ async fn log_in(c: &mut Conn, peer: &mut SocketAddr, cfg: &Config, game: &GameHa
         b.u8(if compress { 2 } else { 0 });
     });
     c.told = std::time::Instant::now();
-    if c.wr.older.is_none() && shared.ahead.takes(peer.ip()) {
+    // (Velocity passes on what comes early in another order.)
+    if c.wr.older.is_none() && !cfg.proxy.velocity() && shared.ahead.takes(peer.ip()) {
         // The rest does not wait for the client's answer (conn/ahead.rs).
         c.ahead = true;
         c.hears = Some(Listens::Login);

@@ -15,7 +15,8 @@ from javabot import expect, rvi, st, vi
 FLINT, JAR, DIR = (os.path.abspath(a) for a in sys.argv[1:4])
 JOINS = int(sys.argv[4]) if len(sys.argv) > 4 else 3
 SERVICES, PROXY, FAR, PORTS = 25690, 25691, 25694, {'lobby': 25692, 'games': 25693}
-LOGIN, PLAYER_INFO, PACK = 51, 72, 9
+FINISH, PACK, EARLY_EFFECTS = 3, 9, 10  # (in the configuration)
+LOGIN, PLAYER_INFO, TAB_LIST = 51, 72, 126
 running, ok = [], True
 
 def check(cond, what):
@@ -116,7 +117,7 @@ def stop(p):
 class Player(online_client.Online):
     """`frm`: the address it connects from."""
     def __init__(self, name, port=PROXY, frm='127.0.0.1'):
-        self.logins, self.infos, self.packs, self.over, self.why = 0, [], [], False, b''
+        self.logins, self.infos, self.packs, self.early, self.over, self.why = 0, [], [], [], False, b''
         javabot.HOST, javabot.PORT, javabot.FROM = '127.0.0.1', port, (frm, 0)
         super().__init__(name, uuid.UUID(bytes=uuid.uuid3(uuid.NAMESPACE_DNS, name).bytes, version=4), f'{DIR}/heard/{name}-{port}', services.allow)
 
@@ -131,8 +132,15 @@ class Player(online_client.Online):
             self.packs.append(urllib.request.build_opener(urllib.request.ProxyHandler({})).open(data[i:i+n].decode(), timeout=5).read(2))
             for said in (3, 4, 0): self.send(6, data[:16] + vi(said))
             return
+        if self.state == 'config':
+            self.there = False
+            # (A game takes its time over the registries; what the servers say meanwhile has to wait.)
+            if pid == FINISH: time.sleep(0.5)
+            if pid == EARLY_EFFECTS: self.early.append('post effects')
         if self.state == 'play':
-            if pid == LOGIN: self.logins += 1
+            # (The game leaves at any word about a world that it isn't in yet. Velocity clears the tab list first.)
+            if not self.there and pid not in (LOGIN, TAB_LIST): self.early.append(pid)
+            if pid == LOGIN: self.logins, self.there = self.logins + 1, True
             elif pid == PLAYER_INFO: self.infos.append(data)
         super().on_packet(pid, data)
 
@@ -175,7 +183,8 @@ def main():
         first = p.into(1)
         second = first and p.command('server games') and p.into(2)
         third = second and p.command('server lobby') and p.into(3)
-        good.append(bool(third and p.stays(0.3)))
+        good.append(bool(third and p.stays(0.3) and not p.early))
+        if p.early: print('before the world:', p.early)
         if i == 0:
             who = str(p.account)
             log = said(at['lobby'])

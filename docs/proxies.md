@@ -9,7 +9,7 @@ Flint can be one of several servers behind a proxy: [Velocity](https://papermc.i
 A proxy is for a network of several servers, and each of these two knows one edition only. You can run both in front of the same Flint servers. On each server Java and Bedrock players then still play together, and see each other's skins and chat. But it stays two networks side by side:
 
 - Players join at two addresses, one for each edition.
-- Each proxy counts and lists only its own players: the number in the server list, `/glist`, `/find`, and messages or parties across servers leave out the other edition.
+- Each proxy counts and lists only its own players: the number in the server list, `/glist` or `/wdlist`, and messages or parties across servers leave out the other edition.
 - Each has its own list of servers, permissions and plugins. A plugin written for one doesn't run on the other.
 - A Java player who changes servers can't take Bedrock friends along, unless something on the Flint servers moves each of them.
 
