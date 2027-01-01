@@ -453,7 +453,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   your own again. `run_command("minecraft:pardon Alex")` is always the game's, also behind
   `execute ... run`. (The console and operators can type it so too, others cannot.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
-  `current_tick`. Timers also run while nobody is online. It is less work with
+  `current_tick`. These go by the clock, 20 a second, also where the game's own ticks take longer, and timers also
+  run while nobody is online. `game_time` counts the ticks that the game really did. It is less work with
   [tasks](#later-and-waiting-for-an-answer). For "every day at eight" see [Times of the day](#times-of-the-day).
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
   (`storage::set("home/<uuid>", "...")`, `get`, `get_as::<u32>`, `delete`, `keys(prefix)`).

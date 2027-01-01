@@ -180,8 +180,25 @@ fn a_stash_is_the_same_for_all_who_look() {
     assert_eq!(carried(&s, b), ["bread 3"]);
 }
 
-/// When somebody leaves, the stashes are written, and with them who else put something in: a crash
-/// right after it must not give them that back and leave it in there too.
+/// How many stashes would be written if this player left, and which players with them.
+fn with(s: &mut Sim, player: uuid::Uuid) -> (usize, Vec<uuid::Uuid>) {
+    let all = &mut s.plugins.stashes;
+    all.left(player);
+    let (stashes, players) = all.due();
+    all.stays(player);
+    (stashes.len(), players.into_iter().collect())
+}
+
+/// This player puts a stone into a stash.
+fn put_in(s: &mut Sim, name: &str, player: uuid::Uuid) {
+    let n = s.plugins.stashes.open(&s.world.dir, "menus", name).unwrap();
+    let mut all = s.plugins.stashes.items(n).to_vec();
+    *all.iter_mut().find(|i| i.is_empty()).unwrap() = ItemStack::new(items::item_id("stone").unwrap(), 1);
+    s.plugins.stashes.moved(n, &all, player);
+}
+
+/// When somebody leaves, the stashes they had their hands in are written, and with them who else put something
+/// in: a crash right after it must not give them that back and leave it in there too.
 #[test]
 fn who_filled_a_stash_is_saved_with_it() {
     let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
@@ -196,10 +213,13 @@ fn who_filled_a_stash_is_saved_with_it() {
     assert_eq!(has(), 1);
     s.player_command(b, "backpack");
     click(&mut s, b, hotbar(3), 0, mode::QUICK_MOVE);
-    assert_eq!((has(), s.plugins.stashes.movers().into_iter().collect::<Vec<_>>()), (1, vec![uuid]));
+    assert_eq!((has(), with(&mut s, uuid)), (1, (1, vec![uuid])));
 
+    // (The other one had it open too.)
+    let other = s.players[&a].snap.uuid;
+    put_in(&mut s, &uuid.to_string(), other);
     s.handle(ToGame::Leave { id: a });
-    assert!(s.plugins.stashes.movers().is_empty());
+    assert_eq!(with(&mut s, uuid), (0, vec![uuid]));
     let file = dir.join(format!("data/flint/stashes/menus/{uuid}.dat"));
     let written = (0..500).any(|_| {
         std::thread::sleep(Duration::from_millis(10));
@@ -224,12 +244,13 @@ fn whom_a_plugin_took_it_from_is_saved_with_it() {
     // What is done to a player alone has nothing to do with stashes.
     let item = s.inventory(b)[0].clone();
     s.set_slot(b, 0, None).unwrap();
-    assert!(s.plugins.stashes.movers().is_empty());
+    assert_eq!(with(&mut s, uuid), (0, vec![uuid]));
     s.set_stash_item("menus", "worn", 0, item).unwrap();
-    assert_eq!((has(), s.plugins.stashes.movers().into_iter().collect::<Vec<_>>()), (1, vec![uuid]));
+    assert_eq!((has(), with(&mut s, uuid)), (1, (1, vec![uuid])));
 
+    s.set_slot(a, 5, None).unwrap();
     s.handle(ToGame::Leave { id: a });
-    assert!(s.plugins.stashes.movers().is_empty());
+    assert_eq!(with(&mut s, uuid), (0, vec![uuid]));
     let file = dir.join("data/flint/stashes/menus/worn.dat");
     let written = (0..500).any(|_| {
         std::thread::sleep(Duration::from_millis(10));
@@ -259,23 +280,65 @@ fn nothing_a_plugin_moves_is_lost_or_there_twice() {
         put(&mut s, b, 0, "bread", 5);
         take(&mut s, b);
         s.set_stash_item("menus", "pack", n as _, Some(bread.clone())).unwrap();
-        assert_eq!(s.plugins.stashes.movers().into_iter().collect::<Vec<_>>(), [uuid], "way {n}");
+        assert_eq!(with(&mut s, uuid).0, 1, "way {n}");
         s.save_stashes(true);
-        assert!(s.plugins.stashes.movers().is_empty());
+        assert_eq!(with(&mut s, uuid).0, 0);
     }
     assert_eq!(s.take_item(b, "minecraft:stone", 1), 0);
     s.set_stash_item("menus", "pack", 9, Some(bread.clone())).unwrap();
-    assert!(s.plugins.stashes.movers().is_empty(), "nothing was theirs");
+    assert_eq!(with(&mut s, uuid).0, 0, "nothing was theirs");
     s.save_stashes(true);
 
     let file = s.world.dir.join("data/flint/stashes/menus/pack.dat");
     s.give_item(b, &bread).unwrap();
     assert_eq!((s.remove_stash("menus", "pack"), s.stashes("menus").len(), file.exists()), (Ok(true), 0, true));
     assert!(s.stash_items("menus", "pack").unwrap().is_empty());
-    assert_eq!(s.plugins.stashes.movers().into_iter().collect::<Vec<_>>(), [uuid]);
+    assert_eq!(with(&mut s, uuid), (1, vec![uuid]));
     s.handle(ToGame::Leave { id: a });
+    assert!(file.exists(), "they have nothing to do with it");
     s.save_stashes(true);
     assert!(!file.exists());
+}
+
+/// What one who leaves had nothing to do with waits until the land is saved: a plugin may have picked it up.
+/// What hangs together with theirs over others does not.
+#[test]
+fn who_leaves_has_only_their_own_stashes_written() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = rt.enter();
+    let Some((mut s, a, _rx)) = shown("slots-own") else { return };
+    let (b, _brx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let (c, _crx) = join(&mut s, [2.5, -60.0, 1.5]);
+    let [ua, ub, uc] = [a, b, c].map(|p| s.players[&p].snap.uuid);
+    let bread = pl::ItemStack { id: "minecraft:bread".into(), count: 5, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    let there = |s: &Sim| ["picked", "one", "two", "three"].map(|n| s.world.dir.join(format!("data/flint/stashes/menus/{n}.dat")).exists());
+    s.set_stash_item("menus", "picked", 0, Some(bread)).unwrap();
+    for (name, by) in [("one", ua), ("one", ub), ("two", ub), ("three", uc)] {
+        put_in(&mut s, name, by);
+    }
+    assert_eq!(with(&mut s, uc), (1, vec![uc]));
+    let mut both = vec![ua, ub];
+    both.sort();
+    assert_eq!(with(&mut s, ua), (2, both));
+    s.handle(ToGame::Leave { id: a });
+    assert!((0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        there(&s) == [false, true, true, false]
+    }));
+
+    // While some are being written, who leaves has theirs written after that.
+    s.plugins.stashes.pretend_to_write(true);
+    s.handle(ToGame::Leave { id: c });
+    assert!(!s.plugins.stashes.are_due() && !there(&s)[3]);
+    s.plugins.stashes.pretend_to_write(false);
+    assert!(s.plugins.stashes.are_due());
+    s.save_due_stashes();
+    assert!((0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        there(&s) == [false, true, true, true]
+    }));
+    s.save_stashes(true);
+    assert_eq!(there(&s), [true; 4]);
 }
 
 /// Pictures for menus, of a plugin each and with a layer.
