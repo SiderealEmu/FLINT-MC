@@ -180,6 +180,34 @@ fn a_stash_is_the_same_for_all_who_look() {
     assert_eq!(carried(&s, b), ["bread 3"]);
 }
 
+/// When somebody leaves, the stashes are written, and with them who else put something in: a crash
+/// right after it must not give them that back and leave it in there too.
+#[test]
+fn who_filled_a_stash_is_saved_with_it() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = rt.enter();
+    let Some((mut s, a, _rx)) = shown("slots-together") else { return };
+    let (b, _brx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let uuid = s.players[&b].snap.uuid;
+    put(&mut s, b, 0, "diamond", 5);
+    s.save_player(&s.players[&b], true);
+    let (dir, path) = (s.world.dir.clone(), player::data_path(&s.world.dir, &uuid));
+    let has = || player::read_file(&path).unwrap().list("Inventory").map_or(0, <[_]>::len);
+    assert_eq!(has(), 1);
+    s.player_command(b, "backpack");
+    click(&mut s, b, hotbar(3), 0, mode::QUICK_MOVE);
+    assert_eq!((has(), s.plugins.stashes.movers().into_iter().collect::<Vec<_>>()), (1, vec![uuid]));
+
+    s.handle(ToGame::Leave { id: a });
+    assert!(s.plugins.stashes.movers().is_empty());
+    let file = dir.join(format!("data/flint/stashes/menus/{uuid}.dat"));
+    let written = (0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        file.exists() && has() == 0
+    });
+    assert!(written, "both");
+}
+
 /// Pictures for menus, of a plugin each and with a layer.
 fn pictures(of: &[(&str, &str, u8)]) -> impl Drop + use<> {
     use crate::plugin::content::{Declared, Registry, check, tests::with_content};

@@ -250,6 +250,16 @@ impl Sim {
         Ok(self.plugins.stashes.remove(&self.worlds.overworld.dir, s))
     }
 
+    /// Write the stashes that changed, and with them the players who moved something in or out: after a crash
+    /// it must not be in both, or in neither.
+    pub(super) fn save_stashes_and_movers(&mut self) {
+        let movers = self.plugins.stashes.movers();
+        for p in self.players.all().filter(|p| movers.contains(&p.snap.uuid)) {
+            self.save_player(p, false);
+        }
+        self.save_stashes(false);
+    }
+
     /// Write the stashes that changed (`now`: before this returns); those nobody looks at leave
     /// the memory.
     pub(super) fn save_stashes(&mut self, now: bool) {

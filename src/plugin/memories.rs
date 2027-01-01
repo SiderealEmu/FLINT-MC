@@ -7,7 +7,8 @@
 //! of the start (`step_done`), and once more half a minute later, a little of it in each tick. What
 //! they do look at is back at once. From then on it is looked after once a minute: when a plugin has
 //! clearly more of its own again than it usually needs, that is put away as well. When the last
-//! player has left and the game stops, all of it goes.
+//! player has left and the game stops, all of it goes. What the translators in front of plugins for an older
+//! plugin API have (`older`) is not even written to the disk: between two calls it holds nothing.
 
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use linux::*;
@@ -53,7 +54,10 @@ mod linux {
     // behind it.
     unsafe impl MemoryCreator for Makes {
         fn new_memory(&self, r: &MemoryRequest<'_>) -> wasmtime::Result<Box<dyn LinearMemory>> {
-            let it = Stretch::new(r.minimum(), r.reserved_size_in_bytes(), r.guard_size_in_bytes())?;
+            let mut it = Stretch::new(r.minimum(), r.reserved_size_in_bytes(), r.guard_size_in_bytes())?;
+            if r.ty().maximum() == Some(crate::plugin::older::MOST_PAGES) {
+                it.only_for_a_call();
+            }
             let (base, it) = (it.base() as usize, Arc::new(Mutex::new(it)));
             if r.kind() == MemoryKind::LinearMemory {
                 MADE.with_borrow_mut(|m| m.iter_mut().for_each(|m| m.push(it.clone())));
@@ -109,6 +113,12 @@ mod linux {
         #[cfg(test)]
         pub fn own(&self) -> usize {
             self.all.iter().map(|m| m.lock().own().unwrap()).sum()
+        }
+
+        /// How much of them is in their files.
+        #[cfg(test)]
+        pub fn filed(&self) -> usize {
+            self.all.iter().map(|m| m.lock().filed()).sum()
         }
 
         /// All of it at once, while the game stands still.

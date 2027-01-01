@@ -7,7 +7,7 @@ use crate::game::mob::decor::display::ITEM_CONTEXTS;
 use crate::plugin::in_hand::{Mat, apply, turn};
 use crate::plugin::models::{Face, FaceTex};
 use crate::plugin::trims::MATERIALS;
-use crate::plugin::{java_pack, moving};
+use crate::plugin::{java_pack, moving, plants};
 use crate::plugin::whole::{Seen, drawn, lies};
 use crate::skin::image::Image;
 use serde_json::{Map, Value as Json, json};
@@ -362,10 +362,17 @@ impl Boxes {
         Ok(out)
     }
 
-    /// Whether both are drawn alike. (Of the game's own not all is known of the bits, nor of what hides a face.)
+    /// Whether both are drawn alike. (Of the game's own not all is known of the bits, nor of what hides a face. And a plant that
+    /// bends in the wind is as the game's, which bends as well.)
     pub fn is_like(&self, o: &Boxes) -> bool {
         let seen = |p: &Part, o: &Part| p.from == o.from && p.to == o.to && p.turned == o.turned && p.faces == o.faces && p.beside == o.beside;
-        self.parts.len() == o.parts.len() && self.parts.iter().zip(&o.parts).all(|(p, o)| seen(p, o)) && self.pictures == o.pictures && self.corners == o.corners && (self.bits == o.bits || self.bits.is_none() || o.bits.is_none())
+        let same = |a: &str, b: &str| plants::at_rest(a) == plants::at_rest(b);
+        self.parts.len() == o.parts.len()
+            && self.parts.iter().zip(&o.parts).all(|(p, o)| seen(p, o))
+            && self.pictures.len() == o.pictures.len()
+            && self.pictures.iter().zip(&o.pictures).all(|(a, b)| same(&a.0, &b.0) && a.1 == b.1)
+            && self.corners == o.corners
+            && self.bits.as_deref().zip(o.bits.as_deref()).is_none_or(|(a, b)| same(a, b))
     }
 }
 

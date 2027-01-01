@@ -818,7 +818,7 @@ impl<'a> Shim<'a> {
             imports.import(place, name, wasm_encoder::EntityType::Function(*ty));
         }
         let first = self.theirs.len() as u32;
-        memories.memory(MemoryType { minimum: 1, maximum: None, memory64: false, shared: false, page_size_log2: None });
+        memories.memory(MemoryType { minimum: 1, maximum: Some(super::MOST_PAGES), memory64: false, shared: false, page_size_log2: None });
         for start in [BOTTOM, 0] {
             globals.global(GlobalType { val_type: ValType::I32, mutable: true, shared: false }, &ConstExpr::i32_const(start));
         }

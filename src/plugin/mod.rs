@@ -380,8 +380,8 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
         // (`java_pack_url`). The folder's name is not one a plugin's data folder can have.
         let dir = s.folder.join("resource.packs");
         let saved = std::fs::create_dir_all(&dir)
-            .and_then(|_| std::fs::write(dir.join("java.zip"), reg.java.zip.read()?))
-            .and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), reg.bedrock.zip.read()?));
+            .and_then(|_| write_changed(&dir.join("java.zip"), &reg.java.zip.read()?))
+            .and_then(|_| write_changed(&dir.join("bedrock.mcpack"), &reg.bedrock.zip.read()?));
         if let Err(e) = saved {
             log::warn!("cannot save the resource packs in {}: {e}", dir.display());
         }
@@ -411,6 +411,12 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
     let _ = CODE.set(s.code_folder.clone());
     let_go_of_code(true);
     *s.preloaded.0.lock() = Some(Box::new(rt));
+}
+
+/// Writes a large file, unless it says just that already: mostly nothing changed since the last start.
+fn write_changed(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let same = || Ok::<_, std::io::Error>(std::fs::metadata(file)?.len() == bytes.len() as u64 && std::fs::read(file)? == bytes);
+    if same().unwrap_or(false) { Ok(()) } else { std::fs::write(file, bytes) }
 }
 
 /// Where the plugins' code lies that this server runs.

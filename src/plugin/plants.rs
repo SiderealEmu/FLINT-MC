@@ -182,6 +182,11 @@ pub fn plugins(blocks: &mut [(String, CustomBlock)], said: PlantSway) {
     }
 }
 
+/// The picture of the game's that this one is at rest, or itself.
+pub fn at_rest(picture: &str) -> std::borrow::Cow<'_, str> {
+    picture.strip_prefix("flint:block/plant/").map_or(picture.into(), |name| format!("minecraft:block/{name}").into())
+}
+
 /// Where Java's pack has the moving picture of a plant.
 fn moving_path(name: &str) -> String {
     format!("assets/flint/textures/block/plant/{name}.png")
@@ -199,8 +204,8 @@ fn how(kind: &Kind, m: &moving::Moving) -> Vec<u8> {
 impl Plants {
     /// Models that packs and plugins have with a plant of the game's in them (three poppies on one block) bend as well: they are
     /// pointed at the pictures that move. Not pots and items, and not a plant that somebody repaints. The pictures come along
-    /// for `block_looks`, which makes Bedrock's from what it finds here; take those paths out again after it, as `java_files`
-    /// has them too.
+    /// for `block_looks` and `item_looks`, which make Bedrock's from what they find here; take those paths out again after them,
+    /// as `java_files` has them too.
     pub fn in_packs(&self, files: &mut BTreeMap<String, Vec<u8>>) -> Vec<String> {
         let repainted: BTreeSet<&str> = PLANTS.iter().map(|p| p.0).filter(|name| files.contains_key(&format!("assets/minecraft/textures/block/{name}.png"))).collect();
         let mut used = BTreeSet::new();
@@ -280,7 +285,7 @@ impl Plants {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::plugin::content::tests::block;
 
@@ -293,7 +298,7 @@ mod tests {
         i.encode_png()
     }
 
-    fn made() -> Plants {
+    pub fn made() -> Plants {
         let models = || {
             let model = |name: &str, picture: &str| (name.to_string(), format!(r#"{{ "parent": "minecraft:block/cross", "textures": {{ "a": "{picture}", "b": "block/stone" }} }}"#));
             Ok(vec![model("block/poppy", "minecraft:block/poppy"), model("block/potted_poppy", "minecraft:block/poppy"), model("item/poppy", "block/poppy"), model("block/fern", "block/fern"), model("block/stone", "block/stone")])

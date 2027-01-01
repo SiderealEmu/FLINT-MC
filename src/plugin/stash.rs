@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use uuid::Uuid;
 
 pub const SLOTS: usize = 54;
 
@@ -20,6 +21,8 @@ struct Stash {
     items: Vec<ItemStack>,
     /// Other than its file says.
     changed: bool,
+    /// The players who moved something in or out since its file was written.
+    moved_by: BTreeSet<Uuid>,
 }
 
 impl Stash {
@@ -41,6 +44,8 @@ pub struct Stashes {
     last: u32,
     list: BTreeMap<u32, Stash>,
     writing: Arc<Writing>,
+    /// They were to be written while others still were.
+    late: bool,
 }
 
 /// The thread that writes stashes, while there is one.
@@ -94,7 +99,7 @@ impl Stashes {
             vec![ItemStack::EMPTY; SLOTS]
         };
         self.last += 1;
-        self.list.insert(self.last, Stash { plugin: plugin.into(), name: name.into(), items, changed: false });
+        self.list.insert(self.last, Stash { plugin: plugin.into(), name: name.into(), items, changed: false, moved_by: BTreeSet::new() });
         Ok(self.last)
     }
 
@@ -110,6 +115,27 @@ impl Stashes {
             *old = item;
             s.changed = true;
         }
+    }
+
+    /// A player moved something: this is in it now, from the first slot on.
+    pub fn moved(&mut self, stash: u32, items: &[ItemStack], by: Uuid) {
+        if let Some(s) = self.list.get_mut(&stash)
+            && s.items.iter().zip(items).any(|(old, new)| old != new)
+        {
+            s.items.iter_mut().zip(items).for_each(|(old, new)| old.clone_from(new));
+            s.changed = true;
+            s.moved_by.insert(by);
+        }
+    }
+
+    /// Who moved something in or out that no file has yet.
+    pub fn movers(&self) -> BTreeSet<Uuid> {
+        self.list.values().filter(|s| s.changed).flat_map(|s| s.moved_by.iter().copied()).collect()
+    }
+
+    /// Whether there is something to write that had to wait, and it can be written now.
+    pub fn were_late(&self) -> bool {
+        self.late && !self.writing.busy.load(Ordering::Acquire)
     }
 
     /// Put an item into the first `slots` slots, as a hopper does. Returns what found no place.
@@ -172,13 +198,16 @@ impl Stashes {
         if now {
             self.writing.wait();
         } else if self.writing.busy.load(Ordering::Acquire) {
+            self.late = true;
             return;
         }
+        self.late = false;
         self.failed_again();
         self.list.retain(|n, s| s.changed || seen.contains(n));
         let mut work = Vec::new();
         for (&n, s) in self.list.iter_mut().filter(|(_, s)| s.changed) {
             s.changed = false;
+            s.moved_by.clear();
             work.push((n, file(world, &s.plugin, &s.name), s.to_nbt()));
         }
         if work.is_empty() {
