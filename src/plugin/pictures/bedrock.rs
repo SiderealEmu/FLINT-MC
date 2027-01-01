@@ -7,10 +7,12 @@
 //! picture's are shown as the nearest. The text goes as a title, the one text of any
 //! length, with a mark in front. `ui/hud_screen.json` of the pack keeps marked titles from
 //! showing as titles, and draws them in their corner: the title of the moment as it is, and
-//! the last of each mark, which it keeps, while another title shows. (`Titles` sees to it that
-//! a picture does not cut a real one short.) What lies over the hearts and the hunger bar goes
-//! as the subtitle: a client has one title at a time, and on real devices what is kept has not
-//! been seen to show, so as titles these took a map off the screen.
+//! the last of each mark, which it keeps, while another title shows. What lies over the hearts
+//! and the hunger bar goes as the subtitle: a client has one title at a time, and on real
+//! devices what is kept has not been seen to show, so as titles these took a map off the screen.
+//! A real title would too, so beside a picture its words go as the subtitle as well, and the
+//! pack draws them. Words that do not fit there have the title for themselves: `Titles` then
+//! sees to it that a picture does not cut them short.
 //!
 //! It is a pack apart from the one with what plugins add: both that one (a plugin's own
 //! files) and the look's may have a `ui/hud_screen.json`, and the game puts those of
@@ -50,6 +52,12 @@ const DOT: u8 = 26;
 /// hunger bar. As in the pack's `ui/hud_screen.json`.
 const MARKS: [&str; 4] = ["flint_pic_l_", "flint_pic_m_", "flint_pic_r_", "flint_pic_b_"];
 const BARS: usize = 3;
+
+/// The mark of a subtitle that begins with a real title's words: a row with its name and one with
+/// the line below it, then the rows over the bars, if there are any.
+const WORDS_MARK: &str = "flint_pic_t_";
+/// How many characters of a name and of the line below it surely fit side by side on a screen.
+const WORDS_ROOM: [usize; 2] = [32, 64];
 
 /// The mark of the picture that fills the screen, and its place behind the corners.
 const FULL_MARK: &str = "flint_pic_f_";
@@ -180,6 +188,39 @@ fn bars(pictures: &[&ScreenPicture]) -> String {
     out
 }
 
+/// Can the pack draw this in one row of so many characters?
+fn fits(text: &str, room: usize) -> bool {
+    let (mut wide, mut chars) = (0, text.chars());
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' => return false,
+            // A colour, which has no width.
+            '§' => _ = chars.next(),
+            // (Letters of other scripts may be twice as wide.)
+            _ => wide += 1 + usize::from(c >= '\u{1100}'),
+        }
+    }
+    wide <= room
+}
+
+/// A real title whose words stand beside pictures, until its time is over.
+struct Words {
+    name: String,
+    line: String,
+    until: Instant,
+}
+
+/// What to do with a real title, subtitle or text above the hotbar.
+#[derive(Debug, Default, PartialEq)]
+pub struct Before {
+    /// The times to send first, if the client has others.
+    pub times: Option<[i32; 3]>,
+    /// The subtitle to send first, in place of what the client has.
+    pub subtitle: Option<String>,
+    /// It is not to be sent itself: it goes with the pictures, or with the title to come.
+    pub kept: bool,
+}
+
 /// What a client's titles are busy with: which pictures it still has to be sent, and when it
 /// may be sent one.
 pub struct Titles {
@@ -187,7 +228,13 @@ pub struct Titles {
     pub on: bool,
     /// The last is the picture that fills the screen, the one before it what lies over the bars.
     corners: [Corner; MARKS.len() + 1],
-    /// The client's subtitle is, or may be, what lies over the bars.
+    /// The rows over the bars. Their corner's text is the whole subtitle: these and `words`.
+    bars: String,
+    words: Option<Words>,
+    /// The real subtitle for the next real title, and whether the client has yet to be sent it.
+    line: String,
+    line_kept: bool,
+    /// The client's subtitle is, or may be, one of ours.
     under: bool,
     /// Until when a real title shows.
     busy: Option<Instant>,
@@ -213,7 +260,7 @@ const TIMES: [i32; 3] = [10, 70, 20];
 
 impl Default for Titles {
     fn default() -> Titles {
-        Titles { on: false, corners: Default::default(), under: false, busy: None, held: None, sent: None, times: TIMES, for_pictures: Some(false) }
+        Titles { on: false, corners: Default::default(), bars: String::new(), words: None, line: String::new(), line_kept: false, under: false, busy: None, held: None, sent: None, times: TIMES, for_pictures: Some(false) }
     }
 }
 
@@ -230,10 +277,34 @@ impl Titles {
                 BARS => bars(&here),
                 _ => rows(at, &here),
             };
-            if text != c.text {
+            if at == BARS {
+                self.bars = text;
+            } else if text != c.text {
                 *c = Corner { text, due: Some(now) };
             }
         }
+        self.subtitle(now);
+    }
+
+    /// Put our subtitle together again: a title's words, and what lies over the bars.
+    fn subtitle(&mut self, now: Instant) {
+        let text = match &self.words {
+            // (The colours of a row would go on in the next.)
+            Some(w) if self.bars.is_empty() => format!("{WORDS_MARK}{}\n§r{}", w.name, w.line),
+            Some(w) => format!("{WORDS_MARK}{}\n§r{}\n§r{}", w.name, w.line, self.bars),
+            None if self.bars.is_empty() => String::new(),
+            None => format!("{}{}", MARKS[BARS], self.bars),
+        };
+        if text != self.corners[BARS].text {
+            self.corners[BARS] = Corner { text, due: Some(now) };
+        }
+    }
+
+    /// How long a real title is there.
+    fn lasting(&self) -> Duration {
+        let ticks: i64 = self.times.iter().map(|t| i64::from((*t).max(0))).sum();
+        // (No title is longer than an hour here.)
+        Duration::from_millis((ticks * 50).clamp(0, 3_600_000) as u64)
     }
 
     /// This picture fills the screen now, over all others, or none does.
@@ -277,20 +348,54 @@ impl Titles {
     /// A real title goes to the client, or the subtitle ahead of it. The times to send first,
     /// if the client has others.
     fn title(&mut self, now: Instant) -> Option<[i32; 3]> {
-        let ticks: i64 = self.times.iter().map(|t| i64::from((*t).max(0))).sum();
-        // (A moment more, for the way there. No title is longer than an hour here.)
-        self.busy = Some(now + Duration::from_millis((ticks * 50 + 250).clamp(0, 3_600_000) as u64));
+        // (A moment more, for the way there.)
+        self.busy = Some(now + self.lasting() + Duration::from_millis(250));
         self.again(now);
         (self.for_pictures.replace(false) != Some(false)).then_some(self.times)
     }
 
-    /// A real title, subtitle or text above the hotbar goes to the client: the times to send first,
-    /// if it has others, and whether what is over the bars has to be taken out of the subtitle.
-    pub fn before(&mut self, kind: &TitleKind, now: Instant) -> (Option<[i32; 3]>, bool) {
-        if *kind == TitleKind::ActionBar {
-            return (None, false);
+    /// A real title, subtitle or text above the hotbar is to go to the client. (No `text`: it is
+    /// one that only the client can read, of `/titleraw`.)
+    pub fn before(&mut self, kind: &TitleKind, text: Option<&str>, now: Instant) -> Before {
+        // (A picture that fills the screen makes room, and a title that has it stays there.)
+        let pictures = self.corners[FULL].text.is_empty() && self.corners[..FULL].iter().any(|c| !c.text.is_empty());
+        let beside = self.on && pictures && self.busy.is_none_or(|b| b <= now) && text.is_some();
+        let text = text.unwrap_or_default();
+        let kept = Before { kept: true, ..Default::default() };
+        match kind {
+            TitleKind::ActionBar => Before::default(),
+            TitleKind::Subtitle => {
+                self.line = text.to_string();
+                self.line_kept = beside;
+                if !beside {
+                    self.words = None;
+                    self.subtitle(now);
+                    self.under = false;
+                    return Before { times: self.title(now), ..Default::default() };
+                }
+                if let Some(w) = self.words.as_mut().filter(|_| fits(text, WORDS_ROOM[1])) {
+                    w.line = text.to_string();
+                    self.subtitle(now);
+                }
+                kept
+            }
+            TitleKind::Title => {
+                let new = std::mem::take(&mut self.line_kept);
+                let mut line = std::mem::take(&mut self.line);
+                // (Like Java's, a title in place of another keeps the line below it.)
+                if let Some(w) = self.words.take().filter(|w| !new && w.until > now) {
+                    line = w.line;
+                }
+                if beside && !text.is_empty() && fits(text, WORDS_ROOM[0]) && fits(&line, WORDS_ROOM[1]) {
+                    self.words = Some(Words { name: text.to_string(), line, until: now + self.lasting() });
+                    self.subtitle(now);
+                    return kept;
+                }
+                self.subtitle(now);
+                let ours = std::mem::take(&mut self.under);
+                Before { times: self.title(now), subtitle: (new || ours).then_some(line), kept: false }
+            }
         }
-        (self.title(now), std::mem::take(&mut self.under) && *kind == TitleKind::Title)
     }
 
     /// A picture's title goes to the client. The same, for its times.
@@ -312,6 +417,10 @@ impl Titles {
     /// The title on the screen is taken off it, whichever it is.
     pub fn clear(&mut self, reset: bool, now: Instant) {
         self.busy = None;
+        self.words = None;
+        self.line = String::new();
+        self.line_kept = false;
+        self.subtitle(now);
         self.again(now);
         if reset {
             self.times = TIMES;
@@ -328,6 +437,8 @@ impl Titles {
     /// When the next picture may go, if one has to.
     pub fn deadline(&self) -> Option<Instant> {
         let due = self.turn()?.1.due?;
+        // (Words are taken off when their time is over.)
+        let due = self.words.as_ref().map_or(due, |w| due.min(w.until));
         Some([self.busy, self.held, self.sent.map(|s| s + APART)].into_iter().flatten().fold(due, Instant::max))
     }
 
@@ -340,6 +451,9 @@ impl Titles {
     pub fn next(&mut self, now: Instant) -> Option<(Option<String>, String)> {
         if self.deadline()? > now {
             return None;
+        }
+        if self.words.take_if(|w| w.until <= now).is_some() {
+            self.subtitle(now);
         }
         let mut at = self.turn()?.0;
         if at == BARS {
@@ -357,7 +471,7 @@ impl Titles {
         let subtitle = if at == FULL || bars.text.is_empty() {
             self.under.then(String::new)
         } else {
-            Some(format!("{}{}", MARKS[BARS], bars.text))
+            Some(bars.text.clone())
         };
         if at != FULL {
             bars.due = (!bars.text.is_empty()).then(|| now + AGAIN);
@@ -546,12 +660,12 @@ pub(crate) mod tests {
         t.show(&[heart], ms(7000));
         assert!(t.next(ms(7000)).is_some());
         t.picture();
-        assert_eq!(t.before(&TitleKind::ActionBar, ms(7010)), (None, false), "that has a line of its own");
-        assert_eq!(t.before(&TitleKind::Title, ms(7010)), (Some(TIMES), true));
-        assert_eq!(t.before(&TitleKind::Title, ms(7020)), (None, false));
+        assert_eq!(t.before(&TitleKind::ActionBar, None, ms(7010)), Before::default(), "that has a line of its own");
+        assert_eq!(t.before(&TitleKind::Title, None, ms(7010)), Before { times: Some(TIMES), subtitle: Some(String::new()), kept: false });
+        assert_eq!(t.before(&TitleKind::Title, None, ms(7020)), Before::default());
         t.clear(false, ms(7100));
         assert!(t.next(ms(7200)).unwrap().0.is_some());
-        assert!(!t.before(&TitleKind::Subtitle, ms(7210)).1, "a real one takes its place");
+        assert_eq!(t.before(&TitleKind::Subtitle, None, ms(7210)).subtitle, None, "a real one takes its place");
         t.clear(false, ms(7220));
         assert!(t.next(ms(7360)).unwrap().0.is_some());
         t.show_full(Some(&FullPicture { width: 1, height: 1, scale: 2, pixels: vec![0] }), ms(7510));
@@ -559,6 +673,60 @@ pub(crate) mod tests {
         t.show_full(None, ms(7660));
         assert_eq!(t.next(ms(7660)).unwrap(), (None, FULL_MARK.into()));
         assert!(t.next(ms(7810)).unwrap().0.unwrap().starts_with(MARKS[BARS]));
+    }
+
+    #[test]
+    fn a_title_stands_beside_pictures() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let (title, line) = (TitleKind::Title, TitleKind::Subtitle);
+        let kept = Before { kept: true, ..Default::default() };
+        let mut t = Titles { on: true, ..Default::default() };
+        assert!(!t.before(&title, Some("Plains"), t0).kept, "no picture: it is a title like any");
+        t.clear(false, t0);
+        let map = |rgb| picture(ScreenCorner::TopRight, 0, 0, 1, rgb);
+        t.show(&[map(0)], t0);
+        assert!(t.next(t0).is_some() && t.picture().is_some());
+        // The map goes on, and is the title; the words are below it, for 2 seconds.
+        t.times([10, 20, 10]);
+        assert_eq!(t.before(&line, Some("New biome"), ms(1000)), kept);
+        assert_eq!(t.before(&title, Some("§aPlains"), ms(1000)), kept);
+        let words = Some("flint_pic_t_§aPlains\n§rNew biome".to_string());
+        let (sub, first) = t.next(ms(1000)).unwrap();
+        assert!(sub == words && first.starts_with(MARKS[2]) && t.picture().is_some());
+        t.show(&[map(0xff0000)], ms(1500));
+        let (sub, second) = t.next(ms(1500)).unwrap();
+        assert!(sub == words && second != first);
+        // What lies over the bars comes after them, and stays when they go.
+        t.show(&[map(0xff0000), picture(ScreenCorner::Hearts, 9, 2, 3, 0xffffff)], ms(2000));
+        let sub = t.next(ms(2000)).unwrap().0.unwrap();
+        assert!(sub.starts_with("flint_pic_t_§aPlains\n§rNew biome\n§r") && sub.split('\n').count() == 2 + 18);
+        assert_eq!((t.next(ms(2999)), t.deadline()), (None, Some(ms(3000))));
+        assert!(t.next(ms(3000)).unwrap().0.unwrap().starts_with(MARKS[BARS]));
+        // The next has no line; one in its place keeps the line it has.
+        t.show(&[map(0)], ms(3200));
+        assert_eq!(t.before(&title, Some("One"), ms(4000)), kept);
+        assert_eq!(t.next(ms(4000)).unwrap().0.as_deref(), Some("flint_pic_t_One\n§r"));
+        assert_eq!(t.before(&line, Some("below"), ms(4100)), kept);
+        assert_eq!(t.before(&title, Some("Two"), ms(4200)), kept);
+        assert_eq!(t.next(ms(4200)).unwrap().0.as_deref(), Some("flint_pic_t_Two\n§rbelow"));
+        // Words without room there have the screen for themselves, with their own line.
+        assert_eq!(t.before(&line, Some("its line"), ms(4300)), kept);
+        let long = "a".repeat(WORDS_ROOM[0] + 1);
+        let alone = t.before(&title, Some(&long), ms(4300));
+        assert_eq!((alone.subtitle.as_deref(), alone.kept), (Some("its line"), false));
+        assert_eq!((t.next(ms(6500)), t.deadline()), (None, Some(ms(6550))));
+        assert_eq!(t.next(ms(6550)).unwrap().0, None, "no words are left to take off");
+        // Taken off early, and with the last picture gone they still have their time.
+        assert_eq!(t.before(&title, Some("Three"), ms(7000)), kept);
+        t.clear(false, ms(7100));
+        assert_eq!(t.next(ms(7100)).unwrap().0, None);
+        assert_eq!(t.before(&title, Some("Four"), ms(8000)), kept);
+        t.show(&[], ms(8000));
+        assert!(t.next(ms(8000)).unwrap().0.is_some() && t.next(ms(8150)).is_none());
+        assert_eq!(t.next(ms(10_000)), Some((Some(String::new()), MARKS[BARS].into())));
+        assert_eq!(t.deadline(), None);
+        assert!(!fits("a\nb", 9) && fits("§l§aabc", 3) && !fits("森の中", 5));
     }
 
     /// However short the title was that took its place, a picture is back right after it.
@@ -595,6 +763,7 @@ pub(crate) mod tests {
             assert_eq!(hud.matches(&format!("#hud_{text}_text_string - '{m}')")).count(), 2, "its text, and whether it shows");
             assert!(m.starts_with("flint_pic_"));
         }
+        assert_eq!(hud.matches(&format!("#hud_subtitle_text_string - '{WORDS_MARK}')")).count(), 3, "its text, and whether the words and the bars show");
         serde_json::from_str::<serde_json::Value>(hud).expect("json without comments");
         for n in (0..CLEAR + 1).filter(|n| color(*n).is_some() || *n == CLEAR) {
             assert!(char::from_u32(FIRST + n).is_some());

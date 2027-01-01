@@ -399,16 +399,18 @@ impl Conn {
         self.titles.deadline().filter(|_| self.stage == Stage::Playing)
     }
 
-    /// A real title or subtitle comes next, of `/title` or `/titleraw`: its times go ahead of it, and
-    /// what plugins show makes room.
-    pub(super) fn before_title(&mut self, kind: &TitleKind) {
-        let (times, clear) = self.titles.before(kind, Instant::now());
-        if let Some(times) = times {
+    /// A real title or subtitle comes next, of `/title` or `/titleraw` (without a text here): its
+    /// times go ahead of it, and what plugins show makes room. False when it stands beside that
+    /// instead, and is not to be sent.
+    pub(super) fn before_title(&mut self, kind: &TitleKind, text: Option<&str>) -> bool {
+        let before = self.titles.before(kind, text, Instant::now());
+        if let Some(times) = before.times {
             self.title(5, "", times);
         }
-        if clear {
-            self.title(3, "", [-1; 3]);
+        if let Some(subtitle) = before.subtitle {
+            self.title(3, &subtitle, [-1; 3]);
         }
+        !before.kept
     }
 
     /// `times`: fade in, stay and fade out in ticks (-1: left as they are).
@@ -723,8 +725,10 @@ impl Conn {
                     TitleKind::Subtitle => 3,
                     TitleKind::ActionBar => 4,
                 };
-                self.before_title(kind);
-                self.title(action, &text.to_bedrock(), [-1; 3]);
+                let text = text.to_bedrock();
+                if self.before_title(kind, Some(&text)) {
+                    self.title(action, &text, [-1; 3]);
+                }
             }
             CmdEvent::TitleTimes { fade_in, stay, fade_out } => {
                 let times = self.titles.times([*fade_in, *stay, *fade_out]);
