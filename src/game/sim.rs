@@ -512,6 +512,9 @@ pub mod plugin_skins;
 #[cfg(test)]
 mod plugin_skin_tests;
 mod plugin_scenes;
+mod plugin_shown_items;
+#[cfg(test)]
+mod plugin_shown_items_tests;
 #[cfg(test)]
 mod plugin_scene_tests;
 mod plugin_scores;
@@ -3872,6 +3875,7 @@ impl Sim {
         }
         self.tick_all_maps(&ticked);
         self.tick_plugin_scenes();
+        self.tick_shown_items();
         self.tick_plugin_skins();
         self.tick_repaint();
         for d in ticked.into_iter().filter(|_| !to_the_end) {

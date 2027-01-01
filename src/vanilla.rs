@@ -339,6 +339,12 @@ struct Entry<'a> {
     offset: u32,
 }
 
+/// One file out of a zip.
+pub fn file_in(zip: &[u8], name: &str) -> Option<Vec<u8>> {
+    let zip = Zip::parse(zip).ok()?;
+    zip.read(zip.find(name)?).ok()
+}
+
 /// Just enough of a zip reader for Mojang's jars (stored and deflated entries, no zip64).
 struct Zip<'a> {
     data: &'a [u8],

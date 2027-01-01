@@ -1343,7 +1343,7 @@ impl Sim {
         sc.full_pictures.remove(&id);
         sc.held.remove(&id);
         sc.fogs.remove(&id);
-        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
+        if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.items.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
             sc.drawn.remove(&id);
@@ -1351,6 +1351,7 @@ impl Sim {
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
             sc.pictures.remove(&id);
+            sc.items.remove(&id);
             sc.marks.remove(&id);
         }
         if !self.plugins.wants(Ev::Quit) || self.plugins.busy() {
@@ -4869,13 +4870,19 @@ impl pl::Host for Sim {
             return Err("this player cannot see pictures (those who took the server's resource pack can)".into());
         }
         let Some(p) = self.players.get(&id) else { return Err(pl::fails::NO_PLAYER.into()) };
-        let shown = self.plugins.screens.pictures.entry(id).or_default();
+        let sc = &mut self.plugins.screens;
+        let shown = sc.pictures.entry(id).or_default();
+        let key = (plugin.to_string(), name.to_string());
+        // (What was an item under this name is a picture like any other from now on.)
+        if sc.items.get_mut(&id).is_some_and(|i| i.remove(&key).is_some()) {
+            shown.remove(&key);
+        }
+        let items = sc.items.get(&id);
         // (Those over the bars are counted by themselves: a map does not take their place.)
         let full = match picture.corner {
             on @ (pl::ScreenCorner::Hearts | pl::ScreenCorner::HungerBar) => shown.values().filter(|p| p.corner == on).count() >= 2,
-            _ => shown.values().filter(|p| !pictures::on_a_bar(p)).count() >= 4,
+            _ => shown.iter().filter(|(k, p)| !pictures::on_a_bar(p) && !items.is_some_and(|i| i.contains_key(*k))).count() >= 4,
         };
-        let key = (plugin.to_string(), name.to_string());
         match shown.get(&key) {
             Some(old) if pl::pictures::same(old, picture) => return Ok(()),
             None if full => return Err("a player has at most 4 pictures on the screen, and 2 on each bar".into()),
@@ -4886,7 +4893,12 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn show_item(&mut self, plugin: &str, id: i32, name: &str, item: pl::item_pictures::OnScreen) -> Result<(), String> {
+        self.plug_show_item(plugin, id, name, item)
+    }
+
     fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {
+        self.item_gone(plugin, id, name);
         let Some(shown) = self.plugins.screens.pictures.get_mut(&id) else { return };
         if shown.remove(&(plugin.to_string(), name.to_string())).is_none() {
             return;

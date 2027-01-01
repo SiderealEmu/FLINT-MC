@@ -56,6 +56,7 @@ pub mod in_hand;
 pub mod item_boards;
 pub mod item_lines;
 pub mod item_looks;
+pub mod item_pictures;
 pub mod item_uses;
 mod java;
 mod java_pack;
@@ -1650,6 +1651,10 @@ pub trait Host {
         Err("not supported".into())
     }
     fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {}
+    /// An item as a slot shows it (the runtime checked the place).
+    fn show_item(&mut self, plugin: &str, id: i32, name: &str, item: item_pictures::OnScreen) -> Result<(), String> {
+        Err("not supported".into())
+    }
     /// The same for the picture that fills the screen.
     fn show_full_picture(&mut self, plugin: &str, id: i32, picture: FullPicture) -> Result<(), String> {
         Err("not supported".into())
@@ -2265,6 +2270,8 @@ pub struct Screens {
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
+    /// The items among those (`show_item`), and those whose pictures are still on their way.
+    pub items: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), item_pictures::OnScreen>>,
     /// Whose picture fills a player's screen.
     pub full_pictures: std::collections::BTreeMap<i32, String>,
     /// Who holds a player still (`hold_still`).

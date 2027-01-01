@@ -44,7 +44,7 @@ pub const BLANK_BAR_SHOWN: u8 = 6;
 /// The biggest picture, the furthest from the top, and the most colours.
 const SIDE: u8 = 96;
 const DOWN: u8 = 64;
-const COLORS: usize = 128;
+pub const COLORS: usize = 128;
 /// How many rows of the screen a block can start in: all that small pictures reach, and all of the
 /// lowest window the game makes (240).
 const ROWS: usize = 240;
@@ -268,7 +268,7 @@ pub fn check_full(p: &FullPicture, bedrock: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn solid(argb: u32) -> bool {
+pub fn solid(argb: u32) -> bool {
     argb >> 31 == 1
 }
 
