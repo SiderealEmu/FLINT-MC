@@ -161,11 +161,11 @@ def main():
 
     # Another address, where something breaks off early: from then on step by step.
     def elsewhere(*a):
-        real, socket.create_connection = socket.create_connection, lambda to: real(to, source_address=('127.0.0.9', 0))
+        javabot.FROM = ('127.0.0.9', 0)
         try:
             return Silent(*a)
         finally:
-            socket.create_connection = real
+            javabot.FROM = None
     q = elsewhere(port, 'Breaks')
     q.listen(5, ('config', 3))
     bye(q, 1)
