@@ -1,7 +1,7 @@
 //! Plants on the flat test world (grass top at y = -61): random ticks are run directly at a
 //! block, so a test does not wait for the random position generator.
 
-use super::redstone_tests::{TestSim, sim, st};
+use super::redstone_tests::{TestSim, sim, st, state_string};
 use super::update::*;
 use super::*;
 use crate::data::generated as ids;
@@ -429,10 +429,18 @@ fn dispensers_use_bone_meal() {
 
 /// A small wild world where much grows, and mobs turn up at night, while blocks change and players
 /// walk and jump about: what it comes to, tick by tick.
-fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
+fn wilds(name: &str, seed: u64, never: bool) -> (Vec<(String, Vec<u16>)>, usize) {
     let mut s = sim(name);
     s.mobs.luck.never = never;
     s.blocks.never = never;
+    // (Nobody waits for the disk: when a chunk and its mobs are there decides who can turn up, and how far the light
+    // of the blocks below goes.)
+    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
+        s.mobs.all_in_play((x, z));
+        while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
     let mut rng = fastrand::Rng::with_seed(seed);
     let ground = ["dirt", "dirt", "grass_block", "grass_block", "grass_block", "mycelium", "farmland", "sand", "stone", "ice", "water", "crimson_nylium", "lava", "oak_planks", "budding_amethyst"].map(|n| st(n, &[]));
     let above = [st("wheat", &[("age", "2")]), st("oak_leaves", &[("distance", "7")]), st("oak_leaves", &[("distance", "3")]), st("snow", &[]), st("stone", &[]), st("sugar_cane", &[]), st("oak_sapling", &[]), st("glowstone", &[]), st("lava", &[]), st("vine", &[("east", "true")]), st("cave_vines", &[]), st("kelp", &[]), st("oak_planks", &[])];
@@ -448,13 +456,6 @@ fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
     s.rules.set("spawn_mobs", 1);
     s.rules.set("advance_time", 0);
     s.set_clock(crate::game::time::OVERWORLD, 18000);
-    // (Nobody waits for the disk: when a chunk and its mobs are there decides who can turn up.)
-    for (x, z) in (-14..=14).flat_map(|x| (-14..=14).map(move |z| (x, z))) {
-        s.mobs.all_in_play((x, z));
-        while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    }
     let mut ids = Vec::new();
     let mut heard = Vec::new();
     for at in [[-30.5, -50.0, -30.5], [44.5, -50.0, 40.5]] {
@@ -480,16 +481,9 @@ fn wilds(name: &str, seed: u64, never: bool) -> (Vec<String>, usize) {
         }
         s.run_tick();
         let mobs: Vec<String> = s.mobs.list.values().map(|m| format!("{} {} {:?}", m.id, m.t.name, m.pos)).collect();
-        let mut blocks = 0u64;
-        for x in -34..50 {
-            for z in -34..50 {
-                for y in -62..-54 {
-                    blocks = (blocks ^ s.world.get_block(x, y, z) as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
-                }
-            }
-        }
+        let blocks = (0..84 * 84 * 8).map(|i| s.world.get_block(i / 8 / 84 - 34, i % 8 - 62, i / 8 % 84 - 34)).collect();
         most = most.max(mobs.len());
-        seen.push(format!("tick {tick} dice {} blocks {blocks:x}\n{}", fastrand::get_seed(), mobs.join("\n")));
+        seen.push((format!("tick {tick} dice {}\n{}", fastrand::get_seed(), mobs.join("\n")), blocks));
     }
     assert_eq!((s.eng.living.looks_ahead(), s.mobs.early_spawns.is_some()), (!never, !never));
     (seen, most)
@@ -504,8 +498,10 @@ fn many_threads_let_the_same_things_grow_as_one() {
         let (one, _) = wilds("wilds-one", seed, true);
         fastrand::seed(seed);
         let (many, mobs) = wilds("wilds-many", seed, false);
-        for (a, b) in one.iter().zip(&many) {
+        for ((a, here), (b, there)) in one.iter().zip(&many) {
             assert!(a == b, "seed {seed}:\none thread:   {a}\nmany threads: {b}");
+            let differ: Vec<String> = (0..).zip(here.iter().zip(there)).filter(|(_, (h, t))| h != t).map(|(i, (&h, &t))| format!("{:?}: {} / {}", [i / 8 / 84 - 34, i % 8 - 62, i / 8 % 84 - 34], state_string(h), state_string(t))).collect();
+            assert!(differ.is_empty(), "seed {seed}, {}: one thread / many threads\n{}", a.lines().next().unwrap_or_default(), differ.join("\n"));
         }
         most = most.max(mobs);
     }
