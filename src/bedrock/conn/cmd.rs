@@ -196,10 +196,7 @@ impl Conn {
 
     /// Java's attack indicator, drawn by the look's pack out of a tip text.
     pub(super) fn attack_meter(&mut self, meter: crate::game::combat::Meter) {
-        let hotbar = match self.sword_place {
-            SwordPlace::Auto => self.no_crosshair,
-            place => place == SwordPlace::Hotbar,
-        };
+        let hotbar = self.sword_place.is_beside_hotbar(self.no_crosshair, self.hotbar_side_taken);
         self.typed_text(TEXT_TIP, &crate::looks::bedrock::sword_text(meter, hotbar));
     }
 
@@ -739,7 +736,11 @@ impl Conn {
                 self.title(if *reset { 1 } else { 0 }, "", [-1; 3]);
             }
             CmdEvent::ForBedrock(what) => self.own_command(what),
-            CmdEvent::Pictures(list) => self.titles.show(list, Instant::now()),
+            CmdEvent::Pictures(list) => {
+                // (For good: the indicator does not jump about with every sign that comes and goes.)
+                self.hotbar_side_taken |= list.iter().any(|p| matches!(p.corner, crate::plugin::ScreenCorner::BesideHotbar));
+                self.titles.show(list, Instant::now());
+            }
             CmdEvent::FullPicture(p) => self.titles.show_full(p.as_deref(), Instant::now()),
             CmdEvent::Scene(told) => self.scene(told),
             CmdEvent::Fade(f) => self.fade(f),

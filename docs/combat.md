@@ -66,7 +66,7 @@ Reach is measured from attacker eye position to target bounding box (3.0 blocks 
 ## Client-Side Quirks Flint Normalizes
 
 - **Bedrock swing order:** Bedrock sends an arm swing packet *before* an attack packet. Flint prevents the paired swing from resetting the attack cooldown.
-- **Cooldown display:** Under Java rules, Bedrock players receive Java's crosshair/hotbar attack indicator via Flint's generated resource pack (falling back to 10 actionbar dots if declined). Under Bedrock rules, Java players receive a high `attack_speed` attribute so the cooldown bar stays hidden.
+- **Cooldown display:** Under Java rules, Bedrock players receive Java's crosshair/hotbar attack indicator via Flint's generated resource pack (falling back to 10 actionbar dots if declined). Players who have a plugin's picture beside the hotbar see it under the crosshair from then on. Under Bedrock rules, Java players receive a high `attack_speed` attribute so the cooldown bar stays hidden.
 - **Sprinting:** Sprint state stays client-controlled; standing-still Bedrock sprint flags don't trigger sprint-knockback.
 - **Shields:** Sneaking Bedrock players automatically re-raise shields when an axe's 5-second disable expires (matching BDS).
 - **Sounds & precision:** Hit sounds map cleanly across editions, and Bedrock receives exact floating-point health and Mojang's `1.62001` eye offset.

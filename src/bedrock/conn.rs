@@ -369,6 +369,8 @@ struct Conn {
     /// crosshair (which decides for `SwordPlace::Auto`).
     sword_place: SwordPlace,
     no_crosshair: bool,
+    /// A plugin had a picture beside the hotbar, so the indicator stays away from there.
+    hotbar_side_taken: bool,
     events: Option<crate::game::EventRx>,
     own_body: own_body::OwnBody,
     helmet_view: own_body::HelmetView,
@@ -802,6 +804,7 @@ impl Conn {
             look_sent: false,
             sword_place,
             no_crosshair: false,
+            hotbar_side_taken: false,
             events: None,
             own_body: Default::default(),
             helmet_view: Default::default(),
