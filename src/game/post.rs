@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, mpsc};
 use tokio::sync::mpsc::error::{SendError, TryRecvError};
 
-pub fn post<T>() -> (Tx<T>, Rx<T>) {
+pub fn post<T: 'static>() -> (Tx<T>, Rx<T>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let bell = Arc::new(Notify::new());
     (Tx::new(tx, bell.clone()), Rx { rx, bell, open: true })
@@ -69,7 +69,7 @@ pub struct Kept<T> {
     pub note: bool,
 }
 
-impl<T> Tx<T> {
+impl<T: 'static> Tx<T> {
     fn new(tx: mpsc::UnboundedSender<T>, bell: Arc<Notify>) -> Self {
         Tx { tx, mail: AtomicBool::new(false), bell: Bell(bell), sifts: AtomicBool::new(false), aside: Mutex::new(None) }
     }
@@ -77,6 +77,8 @@ impl<T> Tx<T> {
     /// Put `t` in the box. Its reader hears of it with the next `ring`.
     #[inline]
     pub fn send(&self, t: T) -> Result<(), SendError<T>> {
+        #[cfg(test)]
+        crate::link::check::goes_over(&t);
         if self.sifts.load(Relaxed) { self.send_sifted(t) } else { self.send_through(t) }
     }
 
@@ -156,14 +158,14 @@ impl<T> Tx<T> {
     }
 }
 
-impl<T> Clone for Tx<T> {
+impl<T: 'static> Clone for Tx<T> {
     fn clone(&self) -> Self {
         Tx::new(self.tx.clone(), self.bell.0.clone())
     }
 }
 
 /// A box whose reader looks into it by itself (tests).
-impl<T> From<mpsc::UnboundedSender<T>> for Tx<T> {
+impl<T: 'static> From<mpsc::UnboundedSender<T>> for Tx<T> {
     fn from(tx: mpsc::UnboundedSender<T>) -> Self {
         Tx::new(tx, Arc::new(Notify::new()))
     }

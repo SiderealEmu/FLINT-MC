@@ -124,6 +124,7 @@ static NEW_LEVEL_DAT: &[u8] = include_bytes!("../assets/new_world/level.dat");
 static NEW_WORLD_GEN: &[u8] = include_bytes!("../assets/new_world/world_gen_settings.dat");
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ChunkPos {
     pub x: i32,
     pub z: i32,
@@ -1023,6 +1024,7 @@ impl Terrain {
 
 /// The world spawn (`LevelData.RespawnData`): a block of any dimension, and an angle.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SpawnPoint {
     pub dim: dim::Dim,
     pub pos: [i32; 3],

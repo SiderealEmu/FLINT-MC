@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 /// Vanilla's chat types (`ChatType`), by registry name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Chat,
     Say,
@@ -135,6 +136,7 @@ pub const MESSAGE: &str = "{message}";
 
 /// One chat message for one or more players.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Line {
     pub kind: Kind,
     /// The sender's decorated name (`ChatType.Bound.name`).

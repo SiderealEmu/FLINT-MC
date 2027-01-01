@@ -46,6 +46,21 @@ pub struct Sea {
     pub cover: Option<Box<[u16; 256]>>,
 }
 
+/// (Arrays of this size have no form of their own.)
+impl serde::Serialize for Sea {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        (self.y, &self.high[..], self.cover.as_ref().map(|c| &c[..])).serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Sea {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Sea, D::Error> {
+        let (y, high, cover) = <(i32, Vec<i8>, Option<Box<[u16]>>)>::deserialize(d)?;
+        let whole = |_| serde::de::Error::custom("a sea of another size");
+        Ok(Sea { y, high: high.try_into().map_err(|_| whole(()))?, cover: cover.map(|c| c.try_into().map_err(|_| whole(()))).transpose()? })
+    }
+}
+
 impl Sea {
     /// How far over the still sea's top layer the highest layer with water in it is that is shown,
     /// or that there is.

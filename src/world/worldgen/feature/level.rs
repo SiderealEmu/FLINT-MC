@@ -18,6 +18,7 @@ use std::sync::OnceLock;
 // ---------------------------------------------------------------- positions and directions
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct P {
     pub x: i32,
     pub y: i32,

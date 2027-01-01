@@ -35,6 +35,7 @@ mod history;
 mod java;
 mod again;
 mod journal;
+mod link;
 mod logfile;
 mod logger;
 mod looks;

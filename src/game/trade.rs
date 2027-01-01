@@ -18,6 +18,7 @@ pub const NOBODY: i32 = -1;
 
 /// `ItemCost`: an item, how many, and the components a paid item must have exactly.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Cost {
     pub item: u16,
     pub count: i32,
@@ -88,6 +89,7 @@ impl Cost {
 
 /// `MerchantOffer`.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Offer {
     /// What the merchant wants (`baseCostA`), and the second item some trades want.
     pub buy: Cost,

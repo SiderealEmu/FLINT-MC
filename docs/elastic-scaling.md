@@ -53,7 +53,7 @@ The mirror is the same `World` type without generator, ticks or files. The machi
 
 ### Steps
 
-1. Every `Event` can be written and read. Recordings leave some out today; the link must not.
+1. Every `Event` can be written and read (`src/link`): done. Recordings leave some out; a link does not. In the tests everything that is sent to a player goes over a link on the way and has to come out as it was.
 2. The mirror, filled from a real world in the same process. The tests compare what players get.
 3. The link over TCP, with its handshake, and a program that is only a door.
 4. Several links for one door: a player's messages go to the owner of the land they stand on.

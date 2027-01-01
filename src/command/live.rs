@@ -109,6 +109,7 @@ pub type OwnLists = BTreeMap<String, Arc<Vec<String>>>;
 
 /// All lists, as one player may see them.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Lists {
     /// In the order of `Live::ALL`.
     game: [Arc<Vec<String>>; Live::ALL.len()],

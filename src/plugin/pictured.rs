@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 /// What a button shows beside its words.
 #[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Picture {
     /// An item by its id, the game's or a plugin's.
     Item(String),

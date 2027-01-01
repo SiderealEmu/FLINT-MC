@@ -112,7 +112,8 @@ impl Sim {
         self.turn(turn, ring);
         #[cfg(test)]
         if let Some(told) = self.s.journal.as_ref().and_then(|w| w.told.clone()) {
-            let all = self.told();
+            // (After the other turns only for who hunts a difference: it is a lot.)
+            let all = if ticks || std::env::var_os("KEEP").is_some() { self.told() } else { Vec::new() };
             told.lock().push(all);
         }
         self.no_plugins(j);

@@ -29,6 +29,7 @@ type R<T> = Result<T, String>;
 
 /// `LevelBasedValue`: a number that depends on the enchantment's level.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum PerLevel {
     Const(f32),
     Linear { base: f32, step: f32 },
@@ -143,6 +144,7 @@ fn binomial(n: f32, p: f32, rng: &mut dyn FnMut() -> f32) -> i32 {
 
 /// A sound event of a file.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Heard {
     pub id: String,
     /// How far it carries, if the file says so.
@@ -218,6 +220,7 @@ pub struct ExplodeFx {
 
 /// What an enchantment's blast does and how it looks (`Blast::Own`).
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct OwnBlast {
     pub damages: bool,
     pub knockback: Option<PerLevel>,

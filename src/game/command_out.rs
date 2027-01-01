@@ -9,6 +9,7 @@ use uuid::Uuid;
 
 /// Title screen parts (`/title`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum TitleKind {
     Title,
     Subtitle,
@@ -16,6 +17,7 @@ pub enum TitleKind {
 }
 
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum CmdEvent {
     /// Show a title, subtitle or action bar text.
     Title { kind: TitleKind, text: Text },
@@ -48,7 +50,7 @@ pub enum CmdEvent {
     /// The disk with the world is nearly full (for operators).
     LowDiskSpace,
     /// Every game rule and its value, for the world options of an operator who asked.
-    RuleValues(Vec<(&'static str, String)>),
+    RuleValues(#[serde(deserialize_with = "crate::replay::codec::rule_values")] Vec<(crate::replay::pack::Known, String)>),
     /// An entity's or block entity's data for an operator's question number `query`.
     QueriedData { query: i32, data: Option<crate::nbt::Compound> },
     /// The player's spawn point was blocked when they respawned (vanilla game event 0).
@@ -88,6 +90,7 @@ pub enum CmdEvent {
     /// each criterion was obtained, in ms), and whether the client shows toasts (`update_advancements`).
     Advancements {
         reset: bool,
+        #[serde(with = "crate::link::wire::once")]
         tree: Arc<crate::game::advancement::Tree>,
         added: Vec<usize>,
         removed: Vec<Arc<str>>,
@@ -131,9 +134,9 @@ pub enum CmdEvent {
     BossBar { uuid: Uuid, op: BossOp },
     /// All the pictures plugins show this player now (Java's ride on a boss bar:
     /// `plugin::pictures`).
-    Pictures(Vec<crate::plugin::ScreenPicture>),
+    Pictures(#[serde(with = "crate::replay::codec::pictures")] Vec<crate::plugin::ScreenPicture>),
     /// The picture over the whole screen, or none.
-    FullPicture(Option<Arc<crate::plugin::FullPicture>>),
+    FullPicture(#[serde(with = "crate::replay::codec::full_picture")] Option<Arc<crate::plugin::FullPicture>>),
     /// A plugin has the player's camera (`game::scene`).
     Scene(super::scene::Told),
     /// A colour comes over a Bedrock player's screen and goes (Java's is a boss bar's title). One
@@ -145,6 +148,7 @@ pub enum CmdEvent {
 /// Boss bar packet operations. Colours: pink, blue, red, green, yellow, purple, white;
 /// styles: progress, notched 6/10/12/20; flags: 1 darken sky, 2 boss music, 4 fog.
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum BossOp {
     Add { name: Text, progress: f32, color: u8, style: u8, flags: u8 },
     Remove,
@@ -156,6 +160,7 @@ pub enum BossOp {
 
 /// What clients know about a team.
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TeamInfo {
     pub display: Text,
     /// 1: friendly fire, 2: see invisible teammates.
@@ -173,6 +178,7 @@ pub struct TeamInfo {
 /// World border changes (Bedrock clients have no world border: the connection makes one,
 /// bedrock/conn/border.rs).
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum BorderOp {
     /// `own`: the edges, where this is a border the player has for themself.
     Init { center: [f64; 2], old: f64, new: f64, lerp: i64, max: i32, warning_blocks: i32, warning_time: i32, own: Option<Edges> },
@@ -188,6 +194,7 @@ pub enum BorderOp {
 /// A dialog to show: a registered one (index in the `minecraft:dialog` registry the client
 /// received) or an inline definition.
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Dialog {
     Registered(i32),
     Inline(crate::nbt::Tag),
@@ -195,15 +202,18 @@ pub enum Dialog {
 
 /// A tick's locator bar messages for everyone, each different one once.
 #[derive(Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WaypointBatch {
     pub msgs: Vec<WaypointMsg>,
     /// The Java packets, encoded by the first connection that needs them.
+    #[serde(skip)]
     pub wire: std::sync::OnceLock<super::Wire>,
 }
 
 /// One locator bar change: op 0 track, 1 untrack, 2 update; the icon and where it is (None
 /// when untracking).
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WaypointMsg {
     pub op: u8,
     pub uuid: uuid::Uuid,
@@ -212,6 +222,7 @@ pub struct WaypointMsg {
 
 /// `Waypoint.Icon` as sent: a style id and an optional RGB colour.
 #[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WaypointIcon {
     pub style: String,
     pub color: Option<i32>,
@@ -219,6 +230,7 @@ pub struct WaypointIcon {
 
 /// Where a tracked waypoint is: an exact block, a chunk, or a direction (radians).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum WaypointKind {
     Block([i32; 3]),
     Chunk(i32, i32),
@@ -227,6 +239,7 @@ pub enum WaypointKind {
 
 /// What the commands that only Bedrock has do to its clients.
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ForBedrock {
     /// `/camerashake`; `turning`: it turns the camera rather than moving it.
     Shake { stop: bool, intensity: f32, seconds: f32, turning: bool },
@@ -253,6 +266,7 @@ pub enum ForBedrock {
 
 /// `/camera`: numbers of presets and eases are the client's.
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum CameraWord {
     Clear,
     /// It goes along with an entity (None: no longer).

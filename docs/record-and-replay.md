@@ -53,4 +53,4 @@ The game is a row of *turns*: a message from a player, a tick, and a few smaller
 
 In a replay the same turns are played with the same things handed in at the same places. Chunks come from the journal, so nothing is generated again.
 
-Game code that adds a new source of time, chance or outside answers has to go through `crate::journal` (`date`, `outside`, `told`), or a replay will differ. The tests in `src/game/sim/journaled_tests.rs` play games twice and name the first thing that is not the same.
+Game code that adds a new source of time, chance or outside answers has to go through `crate::journal` (`date`, `outside`, `told`), or a replay will differ. The tests in `src/game/sim/journaled_tests.rs` play games twice and name the first thing that is not the same. With `KEEP=/tmp/x` set they compare after every turn and write both states to files.
