@@ -47,6 +47,7 @@ mod keep;
 mod locator;
 mod mirrors;
 mod mob_list;
+mod on_body;
 mod own_body;
 mod own_commands;
 mod plugin_menu;
@@ -456,6 +457,10 @@ struct Conn {
     /// once the client is ready).
     shoulders: HashMap<i32, [Option<crate::game::Shoulder>; 2]>,
     my_shoulders: [Option<crate::game::Shoulder>; 2],
+    /// The same of plugins' models on them (`on_body`).
+    on_bodies: HashMap<i32, on_body::Shown>,
+    my_on_body: Option<Arc<crate::game::on_body::OnBody>>,
+    own_models: crate::game::on_body::Own,
     /// Seat links held back a moment (due time, rider actor, SetActorLink body).
     delayed_links: Vec<(Instant, i32, Vec<u8>)>,
     /// Displays whose animations are played again, and when (`flush_replays`).
@@ -867,6 +872,9 @@ impl Conn {
             pending_mobs: HashMap::new(),
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
+            my_on_body: None,
+            own_models: Default::default(),
+            on_bodies: HashMap::new(),
             delayed_links: Vec::new(),
             replays: Vec::new(),
             replay_round: (Instant::now() + REPLAY_ALL, Vec::new(), 0),
@@ -1702,6 +1710,7 @@ impl Conn {
                 }
                 let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
                 self.show_shoulders(me, mine, pos, true);
+                self.dress_own();
                 let mut pending: Vec<EntitySnapshot> = std::mem::take(&mut self.pending_entities).into_values().collect();
                 pending.sort_by_key(|e| e.id);
                 for e in &pending {
@@ -2193,7 +2202,7 @@ impl Conn {
             look: Default::default(),
             attrs: Default::default(),
             dim: self.dim,
-            shoulders: [None; 2],
+            shoulders: [None; 2], on_body: None,
             list_name: None,
             list_order: 0,
             shown_name: None,
@@ -2462,6 +2471,7 @@ impl Conn {
         if p.shoulders.iter().any(Option::is_some) {
             self.show_shoulders(p.id, p.shoulders, p.pos, true);
         }
+        self.dress(p.id, p.on_body.as_ref(), p.pos, true);
         self.tell_below_name(&p.name, true);
     }
 
@@ -2471,6 +2481,7 @@ impl Conn {
         self.bodies.remove(&id);
         if self.others.remove(&id).is_some() && self.stage == Stage::Playing {
             self.hide_shoulders(id);
+            self.undress(id);
             self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
         }
     }
@@ -3316,6 +3327,7 @@ impl Conn {
         if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
             let near = (pos.x - self.pos.x).abs().max((pos.z - self.pos.z).abs()) <= crate::game::LONGEST_MOVE;
             self.pos = pos;
+            self.sees_own();
             let tick = self.clock.moves();
             self.tell_clock(tick);
             self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed, turns: false });
@@ -3516,6 +3528,7 @@ impl Conn {
         for p in seated {
             self.hide_shoulders(p);
         }
+        self.undress_all();
         let mut gone: Vec<i64> = self.entities.drain().map(|(i, _)| i as i64).collect();
         gone.extend(self.decor.take_actors());
         self.records_end();
@@ -3597,6 +3610,7 @@ impl Conn {
         if self.stage == Stage::Playing {
             let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
             self.show_shoulders(me, mine, pos, true);
+            self.dress_own();
         }
     }
 
@@ -4580,6 +4594,21 @@ impl Conn {
             Event::Fogs(fogs) => self.lay_fogs(fogs.clone()),
             Event::ToMod { .. } => {}
             Event::SpinAttack { id, on } => self.spin_attack(*id, *on),
+            Event::OnBody { id, on } => {
+                let playing = self.stage == Stage::Playing;
+                if *id == self.id {
+                    self.my_on_body = on.clone();
+                    if playing {
+                        self.dress(*id, on.as_ref(), self.pos, false);
+                    }
+                } else if let Some(o) = self.others.get_mut(id) {
+                    o.on_body = on.clone();
+                    let pos = o.pos;
+                    if playing {
+                        self.dress(*id, on.as_ref(), pos, false);
+                    }
+                }
+            }
             Event::Shoulders { id, shoulders } => {
                 let playing = self.stage == Stage::Playing;
                 if *id == self.id {

@@ -48,7 +48,7 @@ pub mod bindings {
         additional_derives: [PartialEq],
         // (One player is equal to another record of the same one: below.)
         additional_derives_ignore: ["player", "entity"],
-        with: { "flint:plugin/types@0.161.0/error": crate::Error },
+        with: { "flint:plugin/types@0.162.0/error": crate::Error },
     });
 }
 
@@ -73,6 +73,7 @@ pub use bindings::flint::plugin::types::{
 pub use bindings::flint::plugin::types::{BodyPose, ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
 pub use bindings::flint::plugin::types::{Difficulty, ErrorKind, Viewers};
 pub use bindings::flint::plugin::types::{Hunger, ItemFood};
+pub use bindings::flint::plugin::types::{WornModel, WornOn};
 pub use bindings::flint::plugin::types::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
@@ -458,6 +459,7 @@ pub mod prelude {
     pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
     pub use crate::{Difficulty, Error, ErrorKind, Viewers};
     pub use crate::{Hunger, ItemFood};
+    pub use crate::{WornModel, WornOn};
     pub use crate::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
     pub use crate::{block_property, color, db, http, part, permission, settings, stash, tcp, template, words};
 }
@@ -2317,6 +2319,20 @@ impl Player {
     pub fn undisguise(&self) {
         let _ = server::set_disguise(self.id, None);
     }
+    /// Have them wear one of your models under a name of your own, for everybody and themself:
+    /// `p.wear_model("pack", &WornModel::new("leather_pack"))?`. It is a look alone, and lasts until
+    /// they leave: put it on again when they join.
+    pub fn wear_model(&self, name: &str, worn: &WornModel) -> Result<(), Error> {
+        server::wear_model(self.id, name, Some(worn))
+    }
+    /// Take off what they wear under that name.
+    pub fn take_off_model(&self, name: &str) {
+        let _ = server::wear_model(self.id, name, None);
+    }
+    /// What they wear of your models, by your names.
+    pub fn worn_models(&self) -> Vec<(String, WornModel)> {
+        server::worn_models(self.id)
+    }
     /// What they are disguised as.
     pub fn disguised_as(&self) -> Option<Disguise> {
         server::get_disguise(self.id)
@@ -4109,6 +4125,28 @@ impl PictureMoves {
     /// In this order, counted from 0 at the top; one may come more than once.
     pub fn order(mut self, pictures: &[u16]) -> PictureMoves {
         self.order = pictures.to_vec();
+        self
+    }
+}
+
+impl WornModel {
+    /// One of your models as it is made, on the trunk of a player: `WornModel::new("pack")`.
+    pub fn new(model: &str) -> WornModel {
+        WornModel { model: model.into(), part: WornOn::Body, offset: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pose: ModelPose::UPRIGHT, scale: 1.0 }
+    }
+    /// So many blocks to the wearer's right, up and behind them.
+    pub fn moved(mut self, right: f64, up: f64, behind: f64) -> WornModel {
+        self.offset = Vec3 { x: right, y: up, z: behind };
+        self
+    }
+    /// Turned round its middle.
+    pub fn posed(mut self, pose: ModelPose) -> WornModel {
+        self.pose = pose;
+        self
+    }
+    /// So large, where 1 is as made.
+    pub fn scaled(mut self, scale: f32) -> WornModel {
+        self.scale = scale;
         self
     }
 }

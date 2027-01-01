@@ -8,6 +8,7 @@ use super::held::Told;
 use super::item;
 use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
+use crate::game::on_body::OnBody;
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::decor::moving::Piece;
 use crate::game::mob::kinds::sulfur_cube;
@@ -2502,6 +2503,63 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
     link.bool(true); // rider initiated
     link.f32_le(0.0); // vehicle angular velocity
     (b, link)
+}
+
+/// Where a plugin's model on a player's body sits on them, and how it stands there: turned to have its
+/// north ahead, and tipped as far as the body leans. (It is tipped before it is turned, so what does
+/// not stand straight or backwards leans a little less than the body.)
+fn on_body(on: &OnBody, m: &crate::game::on_body::Model, skin: usize) -> ([f32; 3], crate::plugin::models::Told) {
+    use crate::plugin::models::{Look, Told};
+    // A player's origin is at the eyes, and a model's in the middle of its underside.
+    const EYES: f64 = 1.62;
+    let [x, y, z] = on.middle(m);
+    let seat = [x, y - 0.5 * on.scale(m) as f64 - EYES, z].map(|v| v as f32);
+    let leans = on.held.lean() as f32 * m.pose[1].to_radians().cos();
+    let look = Look { model: String::new(), pose: [m.pose[0] + leans, m.pose[1] + 180.0], axis: 1, spin: 0.0 };
+    (seat, Told::new(skin, &look, 0.0, [0.0; 3], 0))
+}
+
+/// One of them as an actor of its own, and the link that has the player carry it as they do a
+/// parrot (`shoulder_parrot`): it turns with them.
+pub fn add_on_body(player: i32, on: &OnBody, m: &crate::game::on_body::Model, model: &crate::plugin::models::Model, pos: [f32; 3], hidden: bool) -> (Vec<u8>, Vec<u8>) {
+    let (seat, told) = on_body(on, m, model.skin);
+    let mut meta = metadata(&crate::game::mob::data::Data::new(ty::ITEM_DISPLAY).snapshot(), m.id, [0.0; 2]);
+    const OWN: [u32; 3] = [key::SCALE, key::WIDTH, key::HEIGHT];
+    meta.entries.retain(|e| !OWN.contains(&e.0));
+    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(if hidden { 0.0 } else { on.scale(m) }));
+    meta.put(key::WIDTH, META_T_F32, |b| b.f32_le(0.0));
+    meta.put(key::HEIGHT, META_T_F32, |b| b.f32_le(0.0));
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
+    meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(1));
+    let mut b = Vec::with_capacity(160);
+    b.zz64(m.id as i64);
+    b.uvar64(m.id as u64);
+    b.str(&model.actor);
+    b.vec3(pos[0], pos[1], pos[2]);
+    b.vec3(0.0, 0.0, 0.0);
+    for _ in 0..4 {
+        b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
+    }
+    b.uvar(0); // attributes
+    meta.write(&mut b);
+    told.write(&mut b, None);
+    b.uvar(0); // links (sent on their own)
+    b.bool(false); // not riding a block
+    (b, link(player, m.id, 2))
+}
+
+/// SetActorData for one that lies another way than before.
+pub fn on_body_moves(on: &OnBody, m: &crate::game::on_body::Model, model: &crate::plugin::models::Model, hidden: bool) -> Vec<u8> {
+    let (seat, told) = on_body(on, m, model.skin);
+    let mut meta = Meta { entries: Vec::new(), values: Vec::new() };
+    meta.put(key::SCALE, META_T_F32, |b| b.f32_le(if hidden { 0.0 } else { on.scale(m) }));
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(seat[0], seat[1], seat[2]));
+    let mut b = Vec::with_capacity(96);
+    b.uvar64(m.id as u64);
+    meta.write(&mut b);
+    told.write(&mut b, None);
+    b.uvar64(0); // tick
+    b
 }
 
 /// The villager a trade screen with nobody behind it opens on (Bedrock's needs an actor), too

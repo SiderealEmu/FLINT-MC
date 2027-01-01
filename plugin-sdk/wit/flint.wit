@@ -56,7 +56,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.161.0;
+package flint:plugin@0.162.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2477,6 +2477,27 @@ interface types {
     record model-pose {
         x: f32,
         y: f32,
+    }
+
+    /// What of a player a model is fixed to. (The trunk. Arms, legs and the head are swung by each
+    /// player's own game, which a server can't follow closely.)
+    enum worn-on { body }
+
+    /// A model a player wears (`server.wear-model`).
+    record worn-model {
+        /// One of this plugin's models: `gems:pack`, or `pack`.
+        model: string,
+        part: worn-on,
+        /// How far it is moved from where it lies as made, in blocks for a player of the usual size and
+        /// along the model's own axes: x to the wearer's right, y up, z behind them. As made, the trunk
+        /// fills the boxes from 4, 0, 6 to 12, 12, 10 of the model, with north ahead: what has a z above
+        /// 10 is on the back (11 leaves room for armor). At most 4 blocks each way.
+        offset: vec3,
+        /// How it is turned round its middle (8, 8, 8).
+        pose: model-pose,
+        /// How large it is, round its middle: 1 as made, where a sixteenth of the model is a pixel of a
+        /// player's skin. 0.05 to 4. It grows and shrinks with the player besides (`minecraft:scale`).
+        scale: f32,
     }
 
     /// The movement keys a player holds (or the stick, on Bedrock).
@@ -5232,7 +5253,7 @@ interface types {
 /// A call that asks for something is called by what it gives (`block`, `inventory`). Only where a type
 /// has that name already stands a `get-` before it (`get-player`, `get-weather`).
 interface server {
-    use types.{error, viewers, difficulty, body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, attribute-bonus, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, screen-corner, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
+    use types.{error, viewers, difficulty, body-pose, hunger, spawn-group, spawning, found-way, dragon-state, biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, attribute-bonus, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, ranked, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, screen-corner, full-picture, worn-model, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, point-of-interest, advancement, advancement-progress, known-command};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -6585,6 +6606,17 @@ interface server {
     /// keeps spinning by itself until told otherwise; it costs the server a packet to the
     /// Java players near it every second or so, and nothing for Bedrock players.
     spin-model: func(id: s32, axis: model-axis, degrees: f32) -> result<_, error>;
+    /// Have a player wear one of this plugin's models, such as a backpack, under a `name` of the
+    /// plugin's own (up to 64 of a to z, 0 to 9, `_`, `-` and `.`): another one under that name takes its
+    /// place, none takes it off. Everybody sees it on them, themself included, with nothing installed. It
+    /// goes with their body: as they turn, sneak, swim, glide and ride, and into other worlds. Nothing is
+    /// seen of it on who is invisible, sleeps, is dead, disguised or a spectator. It is a look alone: no
+    /// entity of the world, it takes no slot and nobody can hit it. It lasts until it is taken off, until
+    /// they leave or until the plugin stops, so put it on again in `on-join`. Fails for a model that
+    /// is not this plugin's, and for more than 4 at a time on one player.
+    wear-model: func(player: s32, name: string, worn: option<worn-model>) -> result<_, error>;
+    /// What this plugin has them wear, by its names.
+    worn-models: func(player: s32) -> list<tuple<string, worn-model>>;
     /// Have a mob with a shape of its own play one of its animations, by the last word of
     /// its name, from the start: on top of its walking or standing, and in place of an
     /// `attack` or `hurt` it would play. One that does not loop is over at its end; others go
