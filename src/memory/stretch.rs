@@ -8,6 +8,10 @@
 //! the file is mapped where the memory was: it says the same as before, but nobody keeps it.
 //! What is looked at comes back by itself, from the system's own copy of the file or the disk,
 //! and what is written to is the server's own memory again, as it is with the code of a program.
+//!
+//! Two things are never written there. What a plugin began with lies in the file of its code: where
+//! it was not changed since, that stays what is seen. And some memory holds nothing between two
+//! calls ([`Stretch::only_for_a_call`]): it is given back.
 
 use std::fs::File;
 use std::io;
@@ -28,6 +32,10 @@ pub struct Stretch {
     /// Where something else than zeros was mapped at first, which a page nobody has touched
     /// still says.
     image: Range<usize>,
+    /// By `GRAIN`: what was put away, and is still seen there and not in the file, as nobody had changed it.
+    still: Vec<bool>,
+    /// What is in there is of no use to anybody when it is put away.
+    for_a_call: bool,
     /// The file, which has what the first `filed` bytes said when they were put away.
     file: Option<File>,
     filed: usize,
@@ -37,6 +45,14 @@ pub struct Stretch {
 
 // SAFETY: it owns the memory as a `Vec` does, and whoever looks into it by `base` says so.
 unsafe impl Send for Stretch {}
+
+/// How much of an image stays or goes at a time. (Each change between the two is one more mapping, and
+/// a process can have 65,530.)
+const GRAIN: usize = 64 << 10;
+
+fn grain() -> usize {
+    GRAIN.max(page())
+}
 
 fn page() -> usize {
     static PAGE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
@@ -48,6 +64,11 @@ fn page() -> usize {
 const HERE: u64 = 1 << 63;
 const AWAY: u64 = 1 << 62;
 const FILES: u64 = 1 << 61;
+
+/// Whether a page that was seen in a file at first still is: nobody wrote there.
+fn unchanged(says: &u64) -> bool {
+    says & AWAY == 0 && says & (HERE | FILES) != HERE
+}
 
 impl Stretch {
     /// `len` bytes of zeros that can grow to `room`, with `guard` bytes behind them that
@@ -61,7 +82,7 @@ impl Stretch {
         if base == libc::MAP_FAILED {
             return Err(io::Error::last_os_error());
         }
-        let mut s = Stretch { base: base.cast(), len: 0, room, whole, image: 0..0, file: None, filed: 0, never: false };
+        let mut s = Stretch { base: base.cast(), len: 0, room, whole, image: 0..0, still: Vec::new(), for_a_call: false, file: None, filed: 0, never: false };
         s.grow(len)?;
         Ok(s)
     }
@@ -98,6 +119,11 @@ impl Stretch {
         self.image = at;
     }
 
+    /// Whenever it is put away, what it says is over and done with: it says zeros afterwards.
+    pub fn only_for_a_call(&mut self) {
+        self.for_a_call = true;
+    }
+
     /// What the system says of the pages of a part.
     fn pages(&self, of: Range<usize>) -> io::Result<Vec<u64>> {
         let maps = File::open("/proc/self/pagemap")?;
@@ -111,7 +137,14 @@ impl Stretch {
         Ok(self.pages(0..self.len)?.iter().filter(|e| *e & (HERE | FILES) == HERE).count() * page())
     }
 
-    /// Puts away up to `most` bytes from `from` on. Returns where to go on (None: that was all).
+    /// How much room its file takes.
+    #[cfg(test)]
+    pub fn filed(&self) -> usize {
+        use std::os::unix::fs::MetadataExt;
+        self.file.as_ref().map_or(0, |f| f.metadata().unwrap().blocks() as usize * 512)
+    }
+
+    /// Puts away up to `most` bytes (or a few more) from `from` on. Returns where to go on (None: that was all).
     ///
     /// # Safety
     /// Nobody writes to the memory meanwhile.
@@ -120,9 +153,14 @@ impl Stretch {
         if self.never || from >= self.len {
             return None;
         }
+        if self.for_a_call {
+            // SAFETY: nobody asks for what it said. (No file and no image is there, so it says zeros.)
+            unsafe { libc::madvise(self.base.cast(), self.len, libc::MADV_DONTNEED) };
+            return None;
+        }
         // (A part is either in the file already or not at all.)
-        let end = if from < self.filed { self.filed } else { self.len };
-        let part = from..end.min(from + most.next_multiple_of(page()).max(page()));
+        let (from, end) = if from < self.filed { (from / grain() * grain(), self.filed) } else { (from, self.len) };
+        let part = from..end.min(from + most.next_multiple_of(grain()).max(grain()));
         // SAFETY: as the caller says.
         let done = unsafe { if from < self.filed { self.again(part.clone()) } else { self.first(self.filed..part.end) } };
         if let Err(e) = done {
@@ -142,9 +180,19 @@ impl Stretch {
 
     /// Of a part that was put away before: what was written to since then.
     unsafe fn again(&mut self, part: Range<usize>) -> io::Result<()> {
+        let mut says = self.pages(part.clone())?;
+        // What was not in the file yet, as nobody had changed it: now somebody has.
+        for (g, says) in part.clone().step_by(grain()).zip(says.chunks_mut(grain() / page())) {
+            if self.still.get(g / grain()) == Some(&true) && !says.iter().all(unchanged) {
+                // SAFETY: as the caller says.
+                unsafe { self.into_file(g..g + says.len() * page(), says)? };
+                self.still[g / grain()] = false;
+                says.fill(FILES);
+            }
+        }
         let file = self.file.as_ref().ok_or(io::ErrorKind::NotFound)?;
         let mut at = part.start;
-        for run in self.pages(part)?.chunk_by(|a, b| a & (HERE | FILES) == b & (HERE | FILES)) {
+        for run in says.chunk_by(|a, b| a & (HERE | FILES) == b & (HERE | FILES)) {
             let pages = at..at + run.len() * page();
             at = pages.end;
             if run[0] & (HERE | FILES) != HERE {
@@ -173,11 +221,39 @@ impl Stretch {
             }
             self.file = Some(file);
         }
-        let file = self.file.as_ref().unwrap();
         // (What nobody writes there is zeros.)
-        file.set_len(part.end as u64)?;
+        self.file.as_ref().unwrap().set_len(part.end as u64)?;
+        let says = self.pages(part.clone())?;
+        // What a plugin began with and did not change is in a file already.
+        let still: Vec<bool> = (part.clone().step_by(grain()).zip(says.chunks(grain() / page())))
+            .map(|(g, says)| self.image.start <= g && g + grain() <= self.image.end && says.iter().all(unchanged))
+            .collect();
+        let mut at = part.start;
+        for run in still.chunk_by(|a, b| a == b) {
+            let of = at..part.end.min(at + run.len() * grain());
+            at = of.end;
+            if run[0] {
+                // SAFETY: nobody changed it, so it comes back as it was when it is looked at.
+                unsafe { libc::madvise(self.base.add(of.start).cast(), of.len(), libc::MADV_DONTNEED) };
+            } else {
+                // SAFETY: as the caller says.
+                unsafe { self.into_file(of.clone(), &says[(of.start - part.start) / page()..(of.end - part.start) / page()])? };
+            }
+        }
+        if part.start < self.image.end {
+            self.still.resize(part.start / grain(), false);
+            self.still.extend(still);
+        }
+        self.filed = part.end;
+        Ok(())
+    }
+
+    /// Writes a part to the file, which has nothing of it yet, and the file is seen there from now on.
+    /// `said`: what the system says of its pages.
+    unsafe fn into_file(&self, part: Range<usize>, said: &[u64]) -> io::Result<()> {
+        let file = self.file.as_ref().unwrap();
         // Untouched pages are zeros as well, except where the image is.
-        let says: Vec<bool> = (part.clone().step_by(page()).zip(self.pages(part.clone())?))
+        let says: Vec<bool> = (part.clone().step_by(page()).zip(said))
             .map(|(at, e)| (e & (HERE | AWAY) != 0 || self.image.contains(&at)) && self.bytes(at..at + page()).iter().any(|b| *b != 0))
             .collect();
         let mut at = part.start;
@@ -203,7 +279,6 @@ impl Stretch {
             }
             return Err(e);
         }
-        self.filed = part.end;
         Ok(())
     }
 }
@@ -244,13 +319,23 @@ mod tests {
             let mut like = vec![0u8; 100 * page()];
             if round % 2 == 1 {
                 // An image, as a plugin's first data is.
-                let first: Vec<u8> = (0..20 * page()).map(|i| (i / 7) as u8).collect();
+                let first: Vec<u8> = (0..90 * page()).map(|i| (i / 7) as u8).collect();
                 let f = super::super::cold::nameless().unwrap();
                 f.write_all_at(&first, 0).unwrap();
                 let at = unsafe { libc::mmap(s.base.add(10 * page()).cast(), first.len(), libc::PROT_READ | libc::PROT_WRITE, libc::MAP_PRIVATE | libc::MAP_FIXED, f.as_raw_fd(), 0) };
                 assert_ne!(at, libc::MAP_FAILED);
-                s.has_image(10 * page()..30 * page());
-                like[10 * page()..30 * page()].copy_from_slice(&first);
+                s.has_image(10 * page()..100 * page());
+                like[10 * page()..100 * page()].copy_from_slice(&first);
+            }
+            // (Once where hardly anything is changed before it is put away.)
+            if round == 3 {
+                unsafe { *s.base.add(40 * page()) = 9 };
+                like[40 * page()] = 9;
+                assert_eq!(unsafe { s.put_away(0, usize::MAX / 2) }, None);
+                // What it began with is not written to the file, except round what was changed.
+                assert!(s.filed() <= (6 + 4) * page() + grain(), "{}", s.filed() / page());
+                assert_eq!((s.own().unwrap(), s.still.iter().filter(|s| **s).count()), (0, (100 * page() / grain()) - 10usize.div_ceil(grain() / page()) - 1));
+                assert!(s.bytes(0..s.len()) == &like[..]);
             }
             let mut from = Some(0);
             for step in 0..4000 {
@@ -286,6 +371,20 @@ mod tests {
             }
             assert_eq!((s.own().unwrap(), s.filed), (0, s.len()));
             assert!(s.bytes(0..s.len()) == &like[..], "round {round}");
+        }
+    }
+
+    /// What is of no use between two calls is zeros again, and nobody writes it anywhere.
+    #[test]
+    fn what_is_only_for_a_call_goes() {
+        let mut s = Stretch::new(50 * page(), 80 * page(), page()).unwrap();
+        s.only_for_a_call();
+        for len in [50, 70, 80] {
+            s.grow(len * page()).unwrap();
+            unsafe { std::slice::from_raw_parts_mut(s.base, s.len) }.fill(7);
+            assert_eq!(unsafe { s.put_away(0, 10 * page()) }, None);
+            assert_eq!((s.own().unwrap(), s.filed()), (0, 0));
+            assert!(s.bytes(0..s.len()).iter().all(|b| *b == 0));
         }
     }
 
