@@ -513,6 +513,11 @@ impl Sections {
         self.kinds.get(ty as usize).map_or(&[], |k| &k.ids)
     }
 
+    /// Whether there may be any of these types. (They may all be gone by now.)
+    pub fn may_have(&self, types: &[u16]) -> bool {
+        types.iter().any(|&t| self.kinds.get(t as usize).is_some_and(|k| !k.ids.is_empty()))
+    }
+
     pub fn of_uuid(&self, u: Uuid) -> Option<i32> {
         self.uuids.get(&u).copied()
     }

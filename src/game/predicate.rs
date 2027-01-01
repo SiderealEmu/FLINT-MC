@@ -479,6 +479,24 @@ impl Cond {
             _ => false,
         }
     }
+
+    /// Whether it hangs on nothing but the biome and the dimension a player (`this`) is in.
+    pub fn only_biomes(&self) -> bool {
+        match self {
+            Cond::AllOf(l) | Cond::AnyOf(l) => l.iter().all(Cond::only_biomes),
+            Cond::Inverted(c) => c.only_biomes(),
+            Cond::Entity { target: Target::This, pred: Some(p) } => p.parts.iter().all(|p| matches!(p, EPart::Location(l) if l.only_biomes())),
+            _ => false,
+        }
+    }
+}
+
+impl LocPred {
+    fn only_biomes(&self) -> bool {
+        let LocPred { x, y, z, biomes: _, dimension: _, structures, smokey, light, block, fluid, can_see_sky } = self;
+        let anywhere = [x, y, z].iter().all(|b| b.any());
+        anywhere && structures.is_none() && smokey.is_none() && light.is_none() && block.is_none() && fluid.is_none() && can_see_sky.is_none()
+    }
 }
 
 #[derive(Clone, Debug)]

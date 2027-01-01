@@ -88,8 +88,11 @@ impl Sim {
     pub(super) fn player_contact(&self, p: &Player) -> Contact {
         let mut c = Contact::default();
         let Some(b) = self.player_fluid_box(p) else { return c };
-        let region = Region::new(&self.world);
         let (lo, hi) = (b.min.map(|v| v.floor() as i32), b.max.map(|v| v.ceil() as i32 - 1));
+        if self.nook(p).is_open(lo, hi) {
+            return c;
+        }
+        let region = Region::new(&self.world);
         let pushed = !p.is_flying();
         // Height, sum of the currents and how many, for water and lava.
         let mut cur = [(0.0f64, [0.0f64; 3], 0u32); 2];
@@ -302,14 +305,22 @@ impl Sim {
         }
         let Some(p) = self.players.get(&id) else { return };
         let (was_on_fire, was_freezing, fire_before) = (p.env.fire > 0, p.env.frozen > 0, p.env.fire);
-        let world = self.world.clone();
-        let region = Region::new(&world);
-        let going = self.known_motion(id);
-        let mut on_way = OnWay { sim: self, id, pos, width: size[0], grounded, going, effects: Effects::default() };
-        way::walk(&region, &moves, size, &mut on_way);
-        let effects = on_way.effects;
-        for deed in effects.take() {
-            self.player_deed(id, pos, deed);
+        // (Most of the time there is only air on the way.)
+        let nook = self.nook(p);
+        let nothing = moves.iter().all(|m| {
+            let (lo, hi) = way::around(m, size);
+            nook.is_air(lo, hi)
+        });
+        if !nothing || self.passes_are_watched() {
+            let world = self.world.clone();
+            let region = Region::new(&world);
+            let going = self.known_motion(id);
+            let mut on_way = OnWay { sim: self, id, pos, width: size[0], grounded, going, effects: Effects::default() };
+            way::walk(&region, &moves, size, &mut on_way);
+            let effects = on_way.effects;
+            for deed in effects.take() {
+                self.player_deed(id, pos, deed);
+            }
         }
         (self.plugins.cause, self.plugins.behind) = (cause, behind);
         let in_rain = self.players.get(&id).is_some_and(|p| self.player_in_rain(p));
