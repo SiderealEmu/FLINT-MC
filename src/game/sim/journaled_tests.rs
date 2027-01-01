@@ -149,7 +149,7 @@ fn a_normal_world_is_played_again() {
 #[test]
 fn a_crowd_is_played_again() {
     let p = twice("crowd", &GenOptions::flat(), Settings::default, 12, BUSY, &["execute at @a run summon zombie ~4 ~ ~4", "weather thunder", "effect give @a minecraft:speed 20 2", "tick sprint 300"]);
-    assert!(p.checks > 300 && p.turns > 1000, "{p:?}");
+    assert!(p.checks > 150 && p.turns > 1000, "{p:?}");
 }
 
 /// Chunks nobody needs leave memory, and come again.

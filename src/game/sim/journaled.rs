@@ -168,6 +168,9 @@ impl Sim {
             place(&mut h, p.snap.id, [[at.x, at.y, at.z], [at.yaw as f64, at.pitch as f64, p.health as f64]]);
             h.write_i32(p.xp_total);
             h.write_u8(p.food);
+            for i in p.inv.slots.iter().chain([&p.inv.cursor]) {
+                h.write_u32((i.id as u32) << 8 | i.count as u32);
+            }
         }
         h.finish()
     }
@@ -196,6 +199,11 @@ impl Sim {
         let mut all: Vec<_> = self.players.all().map(|p| (p.snap.id, format!("player {} {:?} {:?} {} {} {}", p.snap.id, p.snap.dim, p.snap.pos, p.health, p.food, p.xp_total))).collect();
         all.sort();
         out.extend(all.into_iter().map(|p| p.1));
+        if self.tick % 20 == 0 {
+            let mut all: Vec<_> = self.players.all().map(|p| (p.snap.id, format!("save {} {:?}", p.snap.id, p.to_nbt()))).collect();
+            all.sort();
+            out.extend(all.into_iter().map(|p| p.1));
+        }
         out
     }
 }
