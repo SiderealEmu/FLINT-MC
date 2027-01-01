@@ -10,7 +10,7 @@ use super::*;
 use crate::game::collide::Who;
 use crate::game::mob::motion;
 use crate::game::mob::types_gen::attr;
-use crate::game::mob::view::{Region, boxes_in_way, has_collision_for};
+use crate::game::mob::view::{Region, boxes_in_way, has_collision_but_for_blocks, has_collision_for};
 use std::time::Instant;
 
 /// How much two boxes may overlap and still only touch (`1.0E-5F`).
@@ -86,12 +86,23 @@ pub(super) struct Went {
 /// What a player runs into: blocks, the world border, boats and the like.
 pub(super) struct Walls<'a> {
     region: Region<'a>,
+    /// Mostly there are no blocks in the way at all.
+    nook: super::nook::Nook,
     border: crate::world::border::Edges,
     pub who: Who<'static>,
     /// Among them are those nobody walks through,
     mobs: &'a super::moblist::MobList,
     /// but for what the player rides.
     mount: Option<i32>,
+    /// There are such mobs in the level.
+    solids: bool,
+}
+
+/// The types of mobs that nobody walks through (`Mob::solid`: `canBeCollidedWith`), some of them only at times.
+fn solid_types() -> &'static [u16] {
+    use crate::game::mob::types_gen::{TYPES, base, id};
+    static THEM: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    THEM.get_or_init(|| (0..TYPES.len() as u16).filter(|&t| t == id::SHULKER || t == id::HAPPY_GHAST || TYPES[t as usize].is_a(base::ABSTRACTBOAT)).collect())
 }
 
 /// Blocks in one move, along either side.
@@ -100,14 +111,18 @@ const FURTHEST_SNEAK: f64 = 32.0;
 impl Walls<'_> {
     /// Whether there is something in `area` that nobody walks through, of whose box `f` says so.
     fn any_solid(&self, area: &Aabb, mut f: impl FnMut(Aabb) -> bool) -> bool {
-        self.mobs.any_near(area, |m| m.solid && m.alive() && Some(m.id) != self.mount && f(m.bb()))
+        #[cfg(test)]
+        assert!(self.solids || !self.mobs.any_near(area, |m| m.solid && m.alive()), "somebody is in the way");
+        self.solids && self.mobs.any_near(area, |m| m.solid && m.alive() && Some(m.id) != self.mount && f(m.bb()))
     }
 
     /// All of it in `area`.
     pub fn boxes(&self, from: &Aabb, area: &Aabb, out: &mut Vec<Aabb>) {
         out.clear();
         out.extend(self.who.walls(self.border, area));
-        boxes_in_way(&self.region, &self.who, from, area, out);
+        if !self.nook.no_walls(area) || self.region.moves_in(area) {
+            boxes_in_way(&self.region, &self.who, from, area, out);
+        }
         self.any_solid(area, |b| {
             out.push(b);
             false
@@ -116,7 +131,7 @@ impl Walls<'_> {
 
     /// `noCollision`.
     pub fn free(&self, area: &Aabb) -> bool {
-        !has_collision_for(&self.region, &self.who, area)
+        !(if self.nook.no_walls(area) { has_collision_but_for_blocks(&self.region, &self.who, area) } else { has_collision_for(&self.region, &self.who, area) })
             && !self.any_solid(area, |_| true)
             && !self.who.walls(self.border, area).any(|b| b.intersects(area))
     }
@@ -173,7 +188,7 @@ fn shrunk(b: &Aabb, by: f64) -> Aabb {
 impl Sim {
     /// What player `p` runs into.
     pub(super) fn walls_for(&self, p: &Player) -> Walls<'_> {
-        Walls { region: Region::new(&self.world), border: self.border_for(p.snap.id), who: Who::player(p), mobs: &self.mobs.list, mount: p.vehicle }
+        Walls { region: Region::new(&self.world), nook: self.nook(p), border: self.border_for(p.snap.id), who: Who::player(p), mobs: &self.mobs.list, mount: p.vehicle, solids: self.mobs.list.sections.may_have(solid_types()) }
     }
 
     /// `moved too quickly`: further since the last tick than 10 blocks for each move (17 with

@@ -101,6 +101,7 @@ mod buried_tests;
 mod many_tests;
 mod mob_loot;
 mod near;
+pub(in crate::game) mod nook;
 pub(super) mod spear;
 mod ice;
 pub(in crate::game) mod special_items;

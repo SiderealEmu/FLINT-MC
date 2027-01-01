@@ -90,6 +90,9 @@ impl Sim {
     pub(super) fn player_eye_in(&self, p: &Player) -> u8 {
         let ey = p.eye()[1];
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
+        if self.nook(p).is_open([x, y, z], [x, y, z]) {
+            return crate::data::behavior::EMPTY;
+        }
         // (Who is shown air there by a plugin, or the foam of a wave, sees no water and need not hold
         // their breath.)
         if p.shown_at(p.snap.dim, [x, y, z]).is_some_and(|s| crate::data::behavior::fluid(s).0 == crate::data::behavior::EMPTY) {
@@ -110,10 +113,14 @@ impl Sim {
         let w = p.width() * 0.8;
         let e = p.eye();
         let eb = Aabb { min: [e[0] - w / 2.0, e[1] - 5.0e-7, e[2] - w / 2.0], max: [e[0] + w / 2.0, e[1] + 5.0e-7, e[2] + w / 2.0] };
+        let (lo, hi) = (eb.min.map(|v| v.floor() as i32), eb.max.map(|v| v.floor() as i32));
+        if self.nook(p).is_open(lo, hi) {
+            return false;
+        }
         let reg = registry();
-        for x in eb.min[0].floor() as i32..=eb.max[0].floor() as i32 {
-            for y in eb.min[1].floor() as i32..=eb.max[1].floor() as i32 {
-                for z in eb.min[2].floor() as i32..=eb.max[2].floor() as i32 {
+        for x in lo[0]..=hi[0] {
+            for y in lo[1]..=hi[1] {
+                for z in lo[2]..=hi[2] {
                     let s = self.world.get_block(x, y, z);
                     if !crate::data::reloaded::suffocates(s) {
                         continue;

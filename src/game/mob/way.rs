@@ -186,12 +186,16 @@ fn is_air(state: u16) -> bool {
     registry().info(state).has(flag::AIR)
 }
 
+/// The blocks around the way of something `size` wide and high, the first and the last.
+pub fn around(m: &Move, size: [f64; 2]) -> (P, P) {
+    let (a, b) = (Aabb::at(m.from, size[0], size[1]), Aabb::at(m.to, size[0], size[1]));
+    (std::array::from_fn(|i| a.min[i].min(b.min[i]).below()), std::array::from_fn(|i| a.max[i].max(b.max[i]).below()))
+}
+
 /// Whether there is no block around the way that `counts`. (Not looked at for the big and the fast,
 /// who go past more than they meet.)
 fn none_there<V: BlockView + ?Sized>(v: &V, m: &Move, size: [f64; 2], counts: impl Fn(u16) -> bool) -> bool {
-    let (a, b) = (Aabb::at(m.from, size[0], size[1]), Aabb::at(m.to, size[0], size[1]));
-    let lo: P = std::array::from_fn(|i| a.min[i].min(b.min[i]).below());
-    let hi: P = std::array::from_fn(|i| a.max[i].max(b.max[i]).below());
+    let (lo, hi) = around(m, size);
     let n: i64 = (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product();
     n <= 24 && (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| !counts(v.block(x, y, z)))))
 }
