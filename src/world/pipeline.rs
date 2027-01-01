@@ -814,6 +814,13 @@ impl Pipeline {
             self.found_full(g, pos, &existing);
             return Some(c);
         }
+        // (It was whole already, and has been let go since it was looked for: meanwhile the last chunk
+        // beside it became whole too, see `collect`. Planned once more, it is found in the world.)
+        if !g.slots.contains_key(&pos)
+            && let Some(&prio) = g.wanted.get(&pos)
+        {
+            g.plan_q.push_back((pos, prio));
+        }
         for p in around(pos, 2) {
             self.check_features(g, p);
         }
@@ -2068,6 +2075,25 @@ pub(super) mod tests {
         let mut given = host.given.lock().clone();
         given.sort_by_key(|p| p.x);
         assert_eq!(given, [a, c]);
+        p.stop();
+    }
+
+    /// A whole chunk that is asked for once more is handed over, also if the pipeline lets go of it just then, as the
+    /// last chunk beside it is whole too.
+    #[test]
+    fn asked_for_while_it_is_let_go() {
+        let (c, last, corner) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 1, z: 1 }, ChunkPos { x: -3, z: -3 });
+        let (host, p) = slow("pipe-let-go", Slow::default());
+        around(c, 1).filter(|q| *q != last).for_each(|q| p.request(q));
+        until("the first ones are not made", || p.stats().1 == 0);
+        // (As `tidy` forgets chunks nobody needs: this one is looked up for the request.)
+        p.inner.lock().slots.remove(&corner);
+        *host.slow.lock() = Some(corner);
+        p.request(c);
+        std::thread::sleep(Duration::from_millis(50));
+        p.request(last);
+        until("a request was forgotten", || p.stats().1 == 0);
+        assert_eq!(host.given.lock().iter().filter(|q| **q == c).count(), 2);
         p.stop();
     }
 
