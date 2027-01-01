@@ -441,7 +441,16 @@ impl World {
                 }
             }
         }
-        let (mut cells, mut new): (Vec<(i32, i32, i32)>, Vec<_>) = Default::default();
+        // (Light ends where nothing is loaded. It goes on when something comes there.)
+        let lost = |p: ChunkPos| {
+            let (x, z) = ((p.x - low.x) as usize, (p.z - low.z) as usize);
+            x < wide && z < deep && lives[z * wide + x].is_none() && those.iter().any(|d| near(d, &p))
+        };
+        let mut edges: Vec<owed::Edge> = match away {
+            true => guards.iter().enumerate().filter_map(|(i, g)| Some((i, g.as_ref()?))).flat_map(|(i, g)| owed::Edge::all(i, at[i], g, lost)).collect(),
+            false => Vec::new(),
+        };
+        let mut cells: Vec<(i32, i32, i32)> = Vec::new();
         let mut often = Vec::new();
         changed.retain_mut(|(i, of)| {
             let (c, p, before) = (guards[*i].as_ref().expect("it is loaded"), at[*i], cells.len());
@@ -450,11 +459,10 @@ impl World {
             // What is as it was, or shines and shades as it did, needs nothing.
             let these = of.list.iter().map(|&(c, old)| (place(c), old)).filter(|&((x, ly, z), old)| differs(old, c.block(x, ly, z).unwrap_or(ids::AIR)));
             cells.extend(these.map(|((x, ly, z), old)| {
-                let at = (p.x * 16 + x, ly, p.z * 16 + z);
-                if away && old != ANEW {
-                    new.push(at);
+                if old != ANEW {
+                    edges.iter_mut().filter(|e| e.slot == *i).for_each(|e| e.block(x, ly, z));
                 }
-                at
+                (p.x * 16 + x, ly, p.z * 16 + z)
             }));
             cells.len() > before
         });
@@ -467,17 +475,10 @@ impl World {
                     }
                 }
             }
-            // (Light ends where nothing is loaded. It goes on when something comes there.)
-            let beyond = match away {
-                true => owed::beyond(&new, self.dim.has_skylight(), |p| {
-                    let (x, z) = ((p.x - low.x) as usize, (p.z - low.z) as usize);
-                    guards.get(z * wide + x).and_then(|g| g.as_ref()).map(|g| &***g)
-                }),
-                false => Vec::new(),
-            };
             let slots = guards.iter_mut().map(|g| g.as_mut().map_or(Slot::Away, |g| Slot::Read(&mut *g))).collect();
             let mut area = Area { low, wide, dim: self.dim, slots, relit: vec![relight::NONE; lives.len()] };
             light::blocks_changed(&mut area, &cells, q);
+            edges.iter_mut().for_each(|e| e.compare(area.chunk(e.slot).expect("it is loaded")));
             let written: Vec<usize> = (0..area.slots.len()).filter(|&i| matches!(area.slots[i], Slot::Written(_))).collect();
             let relit = area.relit;
             drop(guards);
@@ -490,7 +491,7 @@ impl World {
                     live.relit.note(edit, relit[i]);
                 }
             }
-            beyond.iter().for_each(|(p, r)| self.owe_light(due, *p, r));
+            edges.iter().for_each(|e| self.owe_light(due, e));
         } else {
             drop(guards);
         }
