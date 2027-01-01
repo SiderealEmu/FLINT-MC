@@ -19,6 +19,34 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// How many densities from the first on are above zero, or are not.
+fn stretch(densities: &[f32], solid: bool) -> usize {
+    let (sixteens, _) = densities.as_chunks::<16>();
+    let whole = |of: &&[f32; 16]| {
+        let mut others = 0;
+        for &d in *of {
+            others |= ((d > 0.0) != solid) as u32;
+        }
+        others == 0
+    };
+    let n = sixteens.iter().take_while(whole).count() * 16;
+    n + densities[n..].iter().take_while(|&&d| (d > 0.0) == solid).count()
+}
+
+/// The last density above zero.
+fn highest_solid(densities: &[f32]) -> Option<usize> {
+    let (rest, sixteens) = densities.as_rchunks::<16>();
+    let none = |of: &&[f32; 16]| {
+        let mut solid = 0;
+        for &d in *of {
+            solid |= (d > 0.0) as u32;
+        }
+        solid == 0
+    };
+    let n = rest.len() + (sixteens.len() - sixteens.iter().rev().take_while(none).count()) * 16;
+    densities[..n].iter().rposition(|&d| d > 0.0)
+}
+
 /// Blocks and biomes of a chunk being generated (`ProtoChunk`).
 pub struct Proto {
     pub cx: i32,
@@ -943,17 +971,18 @@ impl Generator {
             for x in 0..16 {
                 let (bx, bz) = (vol.block_x(x), vol.block_z(z));
                 let from = density.column(x, z);
-                let mut found = -1;
-                for y in (0..sampled).rev() {
-                    if y >= air && !(density.at(from + y as usize) > 0.0) {
-                        continue;
-                    }
-                    if what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz) != AIR {
-                        found = y;
-                        break;
-                    }
+                // The highest solid block, and whether there is water above it.
+                let rock = highest_solid(density.run(from, from + sampled as usize - 1)).map_or(-1, |y| y as i32);
+                let mut y = (sampled - 1).min(air - 1);
+                while y > rock {
+                    y = match aquifer.alike(&mut ctx, bx, vol.block_y(y), bz, vol.block_y(rock + 1)) {
+                        Some((AIR, last)) => last - vol.min_y - 1,
+                        Some(_) => break,
+                        None if what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz) != AIR => break,
+                        None => y - 1,
+                    };
                 }
-                max_ys[(x + z * 16) as usize] = found;
+                max_ys[(x + z * 16) as usize] = y.max(rock);
             }
         }
         // The ground that structures want otherwise.
@@ -1015,22 +1044,32 @@ impl Generator {
                 let grad_x = (max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z)) / step;
                 let grad_z = (max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0))) / step;
                 let from = density.column(x, z);
-                let mut y = -1;
-                while y < noise_tops[(x + z * 16) as usize] {
-                    y += 1;
+                let to = noise_tops[(x + z * 16) as usize] + 1;
+                let mut y = 0;
+                while y < to {
                     // Most of it is rock.
-                    let rock = density.run(from + y as usize, from + noise_tops[(x + z * 16) as usize] as usize).iter().take_while(|&&d| d > 0.0).count();
-                    if rock > 0 {
-                        column[y as usize..][..rock].fill(SOLID);
-                        y += rock as i32 - 1;
-                        continue;
+                    let rock = stretch(density.run(from + y as usize, from + to as usize - 1), true) as i32;
+                    column[y as usize..][..rock as usize].fill(SOLID);
+                    y += rock;
+                    if y == to {
+                        break;
                     }
-                    let b = what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz);
-                    if b != AIR {
-                        column[y as usize] = b;
-                        if b != SOLID && aquifer.should_schedule_fluid_update() {
-                            fluid_updates[y as usize] = true;
+                    let open = y + stretch(density.run(from + y as usize, from + to as usize - 1), false) as i32;
+                    while y < open {
+                        if let Some((b, last)) = aquifer.alike(&mut ctx, bx, vol.block_y(y), bz, vol.block_y(open - 1)) {
+                            let next = last - vol.min_y + 1;
+                            if b != AIR {
+                                column[y as usize..next as usize].fill(b);
+                            }
+                            y = next;
+                            continue;
                         }
+                        let b = what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz);
+                        if b != AIR {
+                            column[y as usize] = b;
+                            fluid_updates[y as usize] = b != SOLID && aquifer.should_schedule_fluid_update();
+                        }
+                        y += 1;
                     }
                 }
                 let change: Option<super::structure::even::Change> = changes[(x + z * 16) as usize];
@@ -1339,6 +1378,67 @@ mod tests {
 
     fn overworld(seed: i64) -> Generator {
         Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384).unwrap()
+    }
+
+    #[test]
+    fn stretches_of_densities() {
+        let mut r = fastrand::Rng::with_seed(4);
+        for _ in 0..20_000 {
+            let odds = [1, 8, 60][r.usize(..3)];
+            let mut d = r.f32() - 0.5;
+            let all: Vec<f32> = (0..r.usize(..90))
+                .map(|_| {
+                    if r.u32(..odds) == 0 {
+                        d = [r.f32() - 0.5, 0.0, f32::NAN][r.usize(..3)];
+                    }
+                    d
+                })
+                .collect();
+            let count = |solid: bool| all.iter().take_while(|&&d| (d > 0.0) == solid).count();
+            assert_eq!([stretch(&all, true), stretch(&all, false)], [count(true), count(false)], "{all:?}");
+            assert_eq!(highest_solid(&all), all.iter().rposition(|&d| d > 0.0), "{all:?}");
+        }
+    }
+
+    /// What is told of water and air by whole stretches is what each of their blocks is, whatever its density.
+    #[test]
+    fn stretches_of_water_and_air_are_the_same_as_one_by_one() {
+        let mut settings = crate::data::items::datapack_json("worldgen/noise_settings/overworld").unwrap();
+        let mut told = [0; 3];
+        for (sea, fluid) in [(63, "water"), (-20, "water"), (-58, "water"), (100, "water"), (40, "lava")] {
+            settings["sea_level"] = json!(sea);
+            settings["default_fluid"] = json!(format!("minecraft:{fluid}"));
+            let g = Generator::with_settings(&settings, Source::MultiNoise(biome::preset("overworld").unwrap()), 5, -64, 384).unwrap();
+            for (cx, cz) in [(0, 0), (40, 40), (-310, 77), (900, -1204)] {
+                let vol = Volume::blocks(16, 384, 16, cx * 16, -64, cz * 16);
+                let (mut ctx, mut ctx2) = (Ctx::cached(), Ctx::cached());
+                let mut aquifer = Aquifer::new(&g.rs, &mut ctx, &vol, g.picker);
+                let mut single = Aquifer::new(&g.rs, &mut ctx2, &vol, g.picker);
+                for (x, z) in (0..256).step_by(7).map(|i| (cx * 16 + i % 16, cz * 16 + i / 16)) {
+                    for up in [true, false] {
+                        let end = if up { 319 } else { -64 };
+                        let mut y = if up { -64 } else { 319 };
+                        while y != end {
+                            let to = aquifer.alike(&mut ctx, x, y, z, end);
+                            told[to.is_some() as usize] += 1;
+                            let last = to.map_or(y, |t| t.1);
+                            assert!(if up { (y..=end).contains(&last) } else { (end..=y).contains(&last) });
+                            for (y, d) in (y.min(last)..=y.max(last)).flat_map(|y| [0.0, -0.03, -0.4, -9.0].map(|d| (y, d))) {
+                                let is = single.compute(&mut ctx2, x, y, z, d);
+                                assert_eq!(aquifer.compute(&mut ctx, x, y, z, d), is);
+                                if let Some((b, _)) = to {
+                                    assert!(b == is && !single.should_schedule_fluid_update(), "{b} is {is} at {x} {y} {z}, {d}, sea level {sea}");
+                                    told[2] += 1;
+                                }
+                            }
+                            y = if last == end { end } else { last + if up { 1 } else { -1 } };
+                        }
+                    }
+                }
+            }
+        }
+        // (Most of it is told in stretches.)
+        assert!(told[0] > 1000 && told[2] > 20 * 4 * told[0], "{told:?}");
     }
 
     /// Whole stretches of a column and the rules left in a biome give the blocks that vanilla's way

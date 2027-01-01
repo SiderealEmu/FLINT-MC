@@ -39,9 +39,22 @@ pub struct FluidPicker {
 }
 
 impl FluidPicker {
+    /// Below it the land is full of lava.
+    #[inline]
+    fn lava_level(&self) -> i32 {
+        (-54).min(self.sea_level)
+    }
+
+    /// What is at a height, and the last height from there to `last` where that is the same.
+    #[inline]
+    fn alike(&self, y: i32, last: i32) -> (u16, i32) {
+        let f = self.at(0, y, 0);
+        (f.at(y), same_side(f.level, y, same_side(self.lava_level(), y, last)))
+    }
+
     #[inline]
     pub fn at(&self, _x: i32, y: i32, _z: i32) -> Fluid {
-        if y < (-54).min(self.sea_level) { Fluid { level: -54, block: ids::LAVA } } else { Fluid { level: self.sea_level, block: self.default_fluid } }
+        if y < self.lava_level() { Fluid { level: -54, block: ids::LAVA } } else { Fluid { level: self.sea_level, block: self.default_fluid } }
     }
 }
 
@@ -72,49 +85,77 @@ enum Around {
 /// (With fewer blocks some of the twelve would never have been needed.)
 const ENOUGH: u8 = 12;
 
-/// The twelve centres round the blocks of one column (of one cell of the grid).
+/// Blocks above each other that have the same twelve centres round them: the height of a cell of the grid.
+const ROWS: usize = 12;
+
+/// The twelve centres round the blocks of a cell of the grid, from the lowest corner of the cell.
+struct Twelve {
+    x: [i16; 12],
+    y: [i16; 12],
+    z: [i16; 12],
+    centre: [usize; 12],
+}
+
+/// The blocks of one column in one cell of the grid.
 struct Column {
-    /// The lowest corner of the twelve, and the column.
+    /// The lowest corner of their twelve centres, and the column.
     of: (usize, i32, i32),
-    /// How far each is from the column, squared, times 16, and in the last four bits a number that
-    /// puts the later of two at the same distance first, as vanilla does.
-    flat: [i32; 12],
-    y: [i32; 12],
+    /// The lowest of the blocks.
+    low: i32,
+    /// For each of them, from the lowest up, the four nearest centres, the nearest first: how far
+    /// it is, squared, times 16, and in the last four bits 11 less its number. So the later of two at the same
+    /// distance comes first, as in vanilla. (All of it is below 1,500 times 16. There are 16 to fill
+    /// whole registers.)
+    near: [[i16; 16]; 4],
     centre: [usize; 12],
 }
 
 impl Column {
-    /// The four nearest to a block, the nearest first: the distance squared, and which centre it is.
+    /// Finds the nearest centres of all the blocks, which are `x` and `z` from the corner of the cell.
     ///
-    /// Nothing here is a jump: which centre is nearer than those before is anybody's guess.
-    #[inline(always)]
-    fn nearest(&self, y: i32) -> [(i32, usize); 4] {
-        let mut keys = [0i32; 12];
+    /// Nothing here is a jump: which centre is nearer than those before is anybody's guess. And the blocks
+    /// go side by side, so that it takes hardly more than for one of them.
+    fn look(&mut self, of: &Twelve, x: i16, z: i16) {
+        let [mut a, mut b, mut c, mut d] = [[i16::MAX; 16]; 4];
         for i in 0..12 {
-            let dy = self.y[i] - y;
-            keys[i] = self.flat[i] + ((dy * dy) << 4);
+            let (dx, dz) = (of.x[i] - x, of.z[i] - z);
+            let flat = (dx * dx + dz * dz) << 4 | (11 - i as i16);
+            let mut k = [0i16; 16];
+            for (row, k) in k.iter_mut().enumerate() {
+                let dy = of.y[i] - row as i16;
+                *k = flat + ((dy * dy) << 4);
+            }
+            for row in 0..16 {
+                let (k0, a0) = (k[row], a[row]);
+                a[row] = a0.min(k0);
+                let (k0, b0) = (a0.max(k0), b[row]);
+                b[row] = b0.min(k0);
+                let (k0, c0) = (b0.max(k0), c[row]);
+                c[row] = c0.min(k0);
+                d[row] = d[row].min(c0.max(k0));
+            }
         }
-        let [mut a, mut b, mut c, mut d] = [i32::MAX; 4];
-        for k in keys {
-            let k = {
-                let more = a.max(k);
-                a = a.min(k);
-                more
-            };
-            let k = {
-                let more = b.max(k);
-                b = b.min(k);
-                more
-            };
-            let k = {
-                let more = c.max(k);
-                c = c.min(k);
-                more
-            };
-            d = d.min(k);
-        }
-        [a, b, c, d].map(|k| (k >> 4, self.centre[11 - (k & 15) as usize]))
+        self.near = [a, b, c, d];
+        self.centre = of.centre;
     }
+
+    /// One of the four nearest to a block: the distance squared, and which centre it is.
+    #[inline(always)]
+    fn nearest(&self, n: usize, y: i32) -> (i32, usize) {
+        let k = self.near[n][(y - self.low) as usize & 15];
+        ((k >> 4) as i32, self.centre[11 - (k & 15) as usize])
+    }
+}
+
+/// How much further the second nearest centre has to be for a block to belong to the nearest alone, and how much
+/// further for nothing to flow there (`similarity` 0 and `FLOWING_UPDATE_SIMILARITY`; both are distances squared).
+const ALONE: i32 = 25;
+const STILL: i32 = 45;
+
+/// The last of the heights from `y` to `last` that are on the same side of a level.
+#[inline(always)]
+fn same_side(level: i32, y: i32, last: i32) -> i32 {
+    if y < level { last.min(level - 1) } else { last.max(level) }
 }
 
 pub struct NoiseAquifer {
@@ -149,6 +190,10 @@ pub struct NoiseAquifer {
     cell_gy: i32,
     cell_centres: usize,
     column: Column,
+    /// What `column` is made of, for the cells of the grid that were asked for, and by the lowest corner of the
+    /// twelve which one it is (`u16::MAX`: nobody asked yet).
+    twelve: Vec<Twelve>,
+    twelve_at: Vec<u16>,
     pub schedule_fluid_update: bool,
 }
 
@@ -216,7 +261,9 @@ impl Aquifer {
             at_once: rs.waters.is_none(),
             cell_gy: grid_y(rs.heights.0 + 1) - 1,
             cell_centres: (grid_y(rs.heights.0 + rs.heights.1) - grid_y(rs.heights.0 + 1) + 3).max(0) as usize,
-            column: Column { of: (usize::MAX, 0, 0), flat: [0; 12], y: [0; 12], centre: [0; 12] },
+            column: Column { of: (usize::MAX, 0, 0), low: 0, near: [[0; 16]; 4], centre: [0; 12] },
+            twelve: Vec::new(),
+            twelve_at: vec![u16::MAX; total],
             schedule_fluid_update: false,
         };
         aq.max_surface = aq.max_surface_level(ctx);
@@ -250,6 +297,17 @@ impl Aquifer {
                 }
             }
             Aquifer::Noise(a) => a.block::<ASKS>(ctx, x, y, z, density),
+        }
+    }
+
+    /// What a block is if its density is 0 or less, and the last height from there up or down to `last` where
+    /// that is the same: wherever the density is 0 or less, however much less, and without anything that flows.
+    /// None: it has to be looked at by itself (`compute`).
+    #[inline]
+    pub fn alike(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, last: i32) -> Option<(u16, i32)> {
+        match self {
+            Aquifer::Disabled(p) => Some(p.alike(y, last)),
+            Aquifer::Noise(a) => a.alike(ctx, x, y, z, last),
         }
     }
 
@@ -352,7 +410,7 @@ impl NoiseAquifer {
         }
         let (xa, ya, za) = ((x - 5) >> 4, grid_y(y + 1), (z - 5) >> 4);
         let here = self.index(xa, ya, za);
-        match self.around[here] {
+        match self.what_is_around(ctx, here, [xa, ya, za]) {
             Around::Same(f) => {
                 let fluid = f.at(y);
                 // (Water right above the lava at the bottom flows, if a second centre is near.)
@@ -361,14 +419,11 @@ impl NoiseAquifer {
                     return fluid;
                 }
             }
-            Around::Asked(ENOUGH) => self.around[here] = self.look_around(ctx, xa, ya, za),
-            Around::Asked(n) => self.around[here] = Around::Asked(n + 1),
-            Around::Mixed => {}
+            Around::Asked(_) | Around::Mixed => {}
         }
-        if self.column.of != (here, x, z) {
-            self.stand_in(here, x, z, [xa, ya, za]);
-        }
-        let [(d1, c1), (d2, c2), (d3, c3), (d4, c4)] = self.column.nearest(y);
+        self.stand_in(here, x, z, [xa, ya, za]);
+        let [(d1, c1), (d2, c2)] = [self.column.nearest(0, y), self.column.nearest(1, y)];
+        let [(d3, c3), (d4, c4)] = [self.column.nearest(2, y), self.column.nearest(3, y)];
         let s1 = self.status(ctx, c1);
         let sim12 = similarity(d1, d2);
         let fluid = s1.at(y);
@@ -385,11 +440,12 @@ impl NoiseAquifer {
             self.schedule_fluid_update = true;
             return fluid;
         }
-        if ASKS && density.is_nan() {
+        let s2 = self.status(ctx, c2);
+        // (Between centres that are alike there is no barrier, whatever the density.)
+        if ASKS && density.is_nan() && !(s1 == s2 && s1 == self.status(ctx, c3)) {
             return ASK;
         }
         let mut barrier = f64::NAN;
-        let s2 = self.status(ctx, c2);
         let b12 = sim12 * self.pressure(ctx, x, y, z, &mut barrier, s1, s2);
         if density + b12 > 0.0 {
             self.schedule_fluid_update = false;
@@ -423,19 +479,106 @@ impl NoiseAquifer {
         fluid
     }
 
+    /// `Aquifer::alike`. It goes by what `block` does, without its density.
+    fn alike(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, last: i32) -> Option<(u16, i32)> {
+        let global = self.picker.alike(y, last);
+        let mut last = same_side(self.skip_above + 1, y, global.1);
+        if y > self.skip_above {
+            return Some((global.0, last));
+        }
+        if global.0 == ids::LAVA {
+            return Some(global);
+        }
+        // From here to `last` there is no lava in the land's own depths, but right below there can be.
+        let over_lava = |p: &FluidPicker, y: i32| p.at(x, y - 1, z).at(y - 1) == ids::LAVA;
+        let (xa, ya, za) = ((x - 5) >> 4, grid_y(y + 1), (z - 5) >> 4);
+        let low = ya * ROWS as i32 - 1;
+        last = last.clamp(low, low + ROWS as i32 - 1);
+        let here = self.index(xa, ya, za);
+        if let Around::Same(f) = self.what_is_around(ctx, here, [xa, ya, za]) {
+            let fluid = f.at(y);
+            last = same_side(f.level, y, last);
+            if fluid != ids::WATER || !over_lava(&self.picker, y) {
+                if last < y && fluid == ids::WATER && over_lava(&self.picker, last) {
+                    last += 1;
+                }
+                return Some((fluid, last));
+            }
+            last = y;
+        }
+        self.stand_in(here, x, z, [xa, ya, za]);
+        let fluid = self.settled(ctx, x, y, z)?;
+        let step = if last < y { -1 } else { 1 };
+        let mut to = y;
+        while to != last && self.settled(ctx, x, to + step, z) == Some(fluid) {
+            to += step;
+        }
+        Some((fluid, to))
+    }
+
+    /// What a block of `column` is if its density is 0 or less. None: that depends on how much less, or something flows there.
+    #[inline(always)]
+    fn settled(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32) -> Option<u16> {
+        let [(d1, c1), (d2, c2)] = [self.column.nearest(0, y), self.column.nearest(1, y)];
+        let s1 = self.status(ctx, c1);
+        let fluid = s1.at(y);
+        if d2 - d1 >= STILL {
+            return Some(fluid);
+        }
+        if s1 != self.status(ctx, c2) {
+            return None;
+        }
+        if d2 - d1 >= ALONE {
+            return Some(fluid);
+        }
+        if fluid == ids::WATER && self.picker.at(x, y - 1, z).at(y - 1) == ids::LAVA {
+            return None;
+        }
+        // No barriers between centres that are alike, and nothing flows unless the fourth is another and near.
+        let [(d3, c3), (d4, c4)] = [self.column.nearest(2, y), self.column.nearest(3, y)];
+        let alike = s1 == self.status(ctx, c3) && (d3 - d1 >= STILL || d4 - d1 >= STILL || s1 == self.status(ctx, c4));
+        alike.then_some(fluid)
+    }
+
+    /// What is known of the twelve centres from grid cell (xa, ya - 1, za) on. Who asks often enough has them looked at.
+    #[inline]
+    fn what_is_around(&mut self, ctx: &mut Ctx, here: usize, [xa, ya, za]: [i32; 3]) -> Around {
+        match self.around[here] {
+            Around::Asked(ENOUGH) => self.around[here] = self.look_around(ctx, xa, ya, za),
+            Around::Asked(n) => self.around[here] = Around::Asked(n + 1),
+            _ => {}
+        }
+        self.around[here]
+    }
+
     /// Makes `column` that of (x, z), with the twelve centres from grid cell (xa, ya - 1, za) on.
+    #[inline]
     fn stand_in(&mut self, here: usize, x: i32, z: i32, [xa, ya, za]: [i32; 3]) {
-        self.column.of = (here, x, z);
+        if self.column.of == (here, x, z) {
+            return;
+        }
+        if self.twelve_at[here] == u16::MAX {
+            self.find_twelve(here, [xa, ya, za]);
+        }
+        (self.column.of, self.column.low) = ((here, x, z), ya * ROWS as i32 - 1);
+        self.column.look(&self.twelve[self.twelve_at[here] as usize], (x - (xa << 4)) as i16, (z - (za << 4)) as i16);
+    }
+
+    #[cold]
+    fn find_twelve(&mut self, here: usize, [xa, ya, za]: [i32; 3]) {
+        let mut of = Twelve { x: [0; 12], y: [0; 12], z: [0; 12], centre: [0; 12] };
         for i in 0..12 {
             let (gx, gy, gz) = (xa + i / 6, ya - 1 + i / 2 % 3, za + i % 2);
             let index = self.index(gx, gy, gz);
             let loc = self.location(index, gx, gy, gz);
-            let (dx, dz) = (pos_x(loc) - x, pos_z(loc) - z);
             let i = i as usize;
-            self.column.flat[i] = (dx * dx + dz * dz) << 4 | (11 - i as i32);
-            self.column.y[i] = pos_y(loc);
-            self.column.centre[i] = index;
+            of.x[i] = (pos_x(loc) - (xa << 4)) as i16;
+            of.y[i] = (pos_y(loc) - (ya * ROWS as i32 - 1)) as i16;
+            of.z[i] = (pos_z(loc) - (za << 4)) as i16;
+            of.centre[i] = index;
         }
+        self.twelve_at[here] = self.twelve.len() as u16;
+        self.twelve.push(of);
     }
 
     /// Where the centre of a grid cell is.
@@ -597,25 +740,30 @@ mod tests {
     fn the_nearest_centres_are_those_vanilla_finds() {
         let mut r = fastrand::Rng::with_seed(9);
         let mut ties = 0;
-        for _ in 0..200_000 {
+        for _ in 0..30_000 {
             // (Few places, so that many are equally far.)
-            let far = [3, 12, 24][r.usize(0..3)];
+            let far = [3, 12, 22][r.usize(0..3)];
             let at: [[i32; 3]; 12] = std::array::from_fn(|_| [r.i32(-far..far), r.i32(-far..far), r.i32(-far..far)]);
-            let y = r.i32(-12..12);
-            let (mut d, mut c) = ([i32::MAX; 4], [0usize; 4]);
-            let mut column = Column { of: (0, 0, 0), flat: [0; 12], y: [0; 12], centre: std::array::from_fn(|i| i + 100) };
-            for (i, [dx, cy, dz]) in at.into_iter().enumerate() {
-                column.flat[i] = (dx * dx + dz * dz) << 4 | (11 - i as i32);
-                column.y[i] = cy;
-                let nd = dx * dx + (cy - y) * (cy - y) + dz * dz;
-                ties += d.contains(&nd) as u32;
-                if let Some(place) = d.iter().position(|&d| d >= nd) {
-                    d[place..].rotate_right(1);
-                    c[place..].rotate_right(1);
-                    (d[place], c[place]) = (nd, i + 100);
+            let (x, z, low) = (r.i32(0..4), r.i32(0..4), r.i32(-80..80));
+            let of = |i: usize| at.map(|p| p[i] as i16);
+            let all = Twelve { x: of(0).map(|v| v + x as i16), y: of(1), z: of(2).map(|v| v + z as i16), centre: std::array::from_fn(|i| i + 100) };
+            let mut column = Column { of: (0, 0, 0), low, near: [[0; 16]; 4], centre: [0; 12] };
+            column.look(&all, x as i16, z as i16);
+            for row in 0..ROWS as i32 {
+                let (mut d, mut c) = ([i32::MAX; 4], [0usize; 4]);
+                for (i, [dx, cy, dz]) in at.into_iter().enumerate() {
+                    let nd = dx * dx + (cy - row) * (cy - row) + dz * dz;
+                    ties += d.contains(&nd) as u32;
+                    if let Some(place) = d.iter().position(|&d| d >= nd) {
+                        d[place..].rotate_right(1);
+                        c[place..].rotate_right(1);
+                        (d[place], c[place]) = (nd, i + 100);
+                    }
+                }
+                for n in 0..4 {
+                    assert_eq!(column.nearest(n, low + row), (d[n], c[n]));
                 }
             }
-            assert_eq!(column.nearest(y), std::array::from_fn(|i| (d[i], c[i])));
         }
         assert!(ties > 10_000);
     }
