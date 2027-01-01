@@ -410,6 +410,15 @@ impl Model {
     }
 }
 
+/// The item of a model display as Java clients need it, if that is another: `custom_data` tells the
+/// server how the model stands and spins, and a display's item never comes back from a client.
+pub fn without_notes(item: &ItemStack) -> Option<ItemStack> {
+    item.component("custom_data")?.as_compound()?.str(MODEL)?;
+    let mut plain = item.clone();
+    plain.remove_component("custom_data");
+    Some(plain)
+}
+
 /// Puts the models whose names differ only in the number they end in (`sea:wave0`, `sea:wave1`)
 /// into families: Bedrock draws a family with one entity type, so that a display can go from
 /// one of them to another without its actor being taken away. `models` are in the order of

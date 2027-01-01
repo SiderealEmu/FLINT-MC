@@ -55,6 +55,23 @@ fn told(s: &mut Sim, rx: &mut Rx) -> Told {
     t
 }
 
+/// What something new looks like comes with it, and not a second time; what changes then is told alone.
+#[test]
+fn what_is_new_is_described_once() {
+    let (mut s, _player, mut rx) = world("display_once");
+    let id = summon(&mut s, "item_display", "{item:{id:\"stone\"},view_range:3f,transformation:[2f,0f,0f,0f,0f,2f,0f,0f,0f,0f,2f,0f,0f,0f,0f,1f]}");
+    let cow = summon(&mut s, "cow", "{NoAI:1b,Glowing:1b,attributes:[{id:\"scale\",base:2d}]}");
+    let t = told(&mut s, &mut rx);
+    assert!([id, cow].iter().all(|id| t.shown.iter().any(|(i, _)| i == id)));
+    // (Without a value: what only Bedrock is told.)
+    assert!(t.data.iter().all(|(_, dirty)| *dirty == 0), "{:?}", t.data);
+    let m = s.mobs.list.get_mut(&id).unwrap();
+    assert!(m.data.snapshot().set >> meta::DISPLAY_SCALE & 1 == 1, "who comes now is told of all of it");
+    m.data.set_float(meta::DISPLAY_VIEW_RANGE, 2.0);
+    assert_eq!(told(&mut s, &mut rx).data, [(id, 1 << meta::DISPLAY_VIEW_RANGE)]);
+    assert!(told(&mut s, &mut rx).data.is_empty());
+}
+
 #[test]
 fn an_interaction_remembers_who_hit_and_who_clicked_it() {
     let (mut s, player, _rx) = world("display_clicks");

@@ -2995,6 +2995,7 @@ impl Sim {
                 return;
             }
             let first = out.len();
+            track::told_at_birth(m);
             track::changes(m, out);
             if bedrock {
                 mob::far::tick(m, out, first);
