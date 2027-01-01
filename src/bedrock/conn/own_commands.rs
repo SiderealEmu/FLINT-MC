@@ -184,8 +184,9 @@ impl Conn {
                     TitleKind::Subtitle => 7,
                     TitleKind::ActionBar => 8,
                 };
-                self.before_title(kind);
-                self.title(action, json, [-1; 3]);
+                if self.before_title(kind, None) {
+                    self.title(action, json, [-1; 3]);
+                }
             }
         }
     }

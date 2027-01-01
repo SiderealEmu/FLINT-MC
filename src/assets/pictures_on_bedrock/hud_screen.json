@@ -66,6 +66,18 @@
     ]
   },
 
+  // The same when a real title's words go with it: its name and the line below it come first.
+  "flint_picture_words@hud.flint_picture_text": {
+    "bindings": [
+      { "binding_name": "#hud_subtitle_text_string", "binding_type": "global" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_subtitle_text_string - 'flint_pic_t_')",
+        "target_property_name": "#text"
+      }
+    ]
+  },
+
   // The last picture of its corner, for while another title has the screen: a real one, or
   // another corner's picture.
   "flint_picture_kept@hud.flint_picture_text": {
@@ -223,6 +235,75 @@
     ]
   },
 
+  // The bars again, two rows further down in a text that begins with words.
+  "flint_picture_bar_below_words": {
+    "type": "panel",
+    "size": [81, 9],
+    "layer": 2,
+    "clips_children": true,
+    "$at|default": [0, -2],
+    "$beside|default": [0.25, -2],
+    "controls": [
+      { "below@hud.flint_picture_words": { "offset": "$beside", "layer": 1 } },
+      { "above@hud.flint_picture_words": { "offset": "$at", "layer": 2 } }
+    ],
+    "bindings": [
+      { "binding_name": "#hud_subtitle_text_string", "binding_type": "global" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(not ((#hud_subtitle_text_string - 'flint_pic_t_') = #hud_subtitle_text_string))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+
+  // A real title beside pictures, which have the title of the moment: a window onto the first
+  // row of that text and one onto the second. It stands in the upper part, half as big as the
+  // game's, so that it has room beside a map.
+  "flint_title_row@hud.flint_picture_words": {
+    "size": [1000, "default"],
+    "shadow": true,
+    "text_alignment": "center",
+    "anchor_from": "top_middle",
+    "anchor_to": "top_middle"
+  },
+  "flint_title": {
+    "type": "panel",
+    "size": ["100%", 37],
+    "offset": [0, "-25%"],
+    "layer": 30,
+    "controls": [
+      {
+        "name": {
+          "type": "panel",
+          "size": ["100%", 20],
+          "anchor_from": "top_middle",
+          "anchor_to": "top_middle",
+          "clips_children": true,
+          "controls": [{ "text@hud.flint_title_row": { "font_scale_factor": 2 } }]
+        }
+      },
+      {
+        "line": {
+          "type": "panel",
+          "size": ["100%", 10],
+          "anchor_from": "bottom_middle",
+          "anchor_to": "bottom_middle",
+          "clips_children": true,
+          "controls": [{ "text@hud.flint_title_row": { "font_scale_factor": 1, "offset": [0, -10] } }]
+        }
+      }
+    ],
+    "bindings": [
+      { "binding_name": "#hud_subtitle_text_string", "binding_type": "global" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(not ((#hud_subtitle_text_string - 'flint_pic_t_') = #hud_subtitle_text_string))",
+        "target_property_name": "#visible"
+      }
+    ]
+  },
+
   // A picture that fills the screen, and the dark around it. Its pixels are two of the
   // interface's, so its characters are twice as big, and the gaps between them too. The text
   // lies in a panel wider than any screen: a line without room for it would be broken.
@@ -321,7 +402,9 @@
         "operation": "insert_back",
         "value": [
           { "flint_picture_hearts@hud.flint_picture_bar": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
-          { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } }
+          { "flint_picture_hearts_below_words@hud.flint_picture_bar_below_words": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
+          { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } },
+          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } }
         ]
       }
     ]
@@ -333,7 +416,9 @@
         "operation": "insert_back",
         "value": [
           { "flint_picture_hearts@hud.flint_picture_bar": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
-          { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } }
+          { "flint_picture_hearts_below_words@hud.flint_picture_bar_below_words": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
+          { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } },
+          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } }
         ]
       }
     ]
@@ -345,7 +430,9 @@
         "operation": "insert_back",
         "value": [
           { "flint_picture_hearts@hud.flint_picture_bar": { "anchor_from": "top_left", "anchor_to": "top_left", "offset": [2, 2] } },
-          { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "top_right", "anchor_to": "top_right", "offset": [-2, 2] } }
+          { "flint_picture_hearts_below_words@hud.flint_picture_bar_below_words": { "anchor_from": "top_left", "anchor_to": "top_left", "offset": [2, 2] } },
+          { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "top_right", "anchor_to": "top_right", "offset": [-2, 2] } },
+          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "top_right", "anchor_to": "top_right", "offset": [-2, 2] } }
         ]
       }
     ]
@@ -363,6 +450,7 @@
           { "flint_picture_left@hud.flint_picture_l": { "anchor_from": "top_left", "anchor_to": "top_left" } },
           { "flint_picture_middle@hud.flint_picture_m": { "anchor_from": "top_middle", "anchor_to": "top_middle" } },
           { "flint_picture_right@hud.flint_picture_r": { "anchor_from": "top_right", "anchor_to": "top_right" } },
+          { "flint_title@hud.flint_title": {} },
           { "flint_picture_full@hud.flint_picture_f": {} }
         ]
       }
