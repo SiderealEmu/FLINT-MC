@@ -112,14 +112,14 @@ fn tags(b: &Block) -> Vec<Tag> {
 
 /// A block's geometry, by its name: one of the game's own, or one from the pack.
 fn geometry(identifier: &str) -> Tag {
-    geometry_of_bones(identifier, Vec::new())
+    geometry_of_bones(identifier, Vec::new(), "")
 }
 
-/// The same with the bones that are only seen when something holds.
-fn geometry_of_bones(identifier: &str, bones: Vec<(&str, Tag)>) -> Tag {
+/// The same with the bones that are only seen when something holds, and with what of the pack says which faces a neighbour hides.
+fn geometry_of_bones(identifier: &str, bones: Vec<(&str, Tag)>, culling: &str) -> Tag {
     compound(vec![
         ("bone_visibility", compound(bones)),
-        ("culling", text("")),
+        ("culling", text(culling)),
         ("culling_layer", text("minecraft:culling_layer.undefined")),
         ("culling_shape", text("")),
         ("identifier", text(identifier)),
@@ -540,7 +540,7 @@ fn is(name: &str, value: &str) -> String {
 fn joined_geometry(shape: Shape) -> Tag {
     let bones = fences::bones(shape);
     let seen = bones.iter().filter_map(|bone| Some((bone.name.as_str(), text(&bone.when.map(|(name, value)| is(name, value))?))));
-    geometry_of_bones(&format!("geometry.{}", fences::geometry(shape)), seen.collect())
+    geometry_of_bones(&format!("geometry.{}", fences::geometry(shape)), seen.collect(), "")
 }
 
 /// Whether redstone goes through a block as through stone.
@@ -657,7 +657,7 @@ pub fn look(state: u16, d: &block_looks::Drawn, number: i32) -> Compound {
     components.extend([
         ("minecraft:destructible_by_mining", compound(vec![("value", Tag::Float(hardness))])),
         ("minecraft:destruction_particles", bits),
-        ("minecraft:geometry", geometry(&d.geometry)),
+        ("minecraft:geometry", geometry_of_bones(&d.geometry, Vec::new(), &d.culling)),
         ("minecraft:light_dampening", compound(vec![("lightLevel", Tag::Byte(info.dampening.min(15) as i8))])),
     ]);
     if info.emission > 0 {

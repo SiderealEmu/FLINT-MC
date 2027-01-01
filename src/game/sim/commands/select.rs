@@ -573,10 +573,14 @@ impl Sim {
 
     /// Whether anybody but players may have a tag in a level.
     fn tag_there(&self, d: Dim, tag: &str) -> bool {
-        if d == self.dim() && !self.looks_over() {
+        // (Of a level in areas only one is at hand. Who asks in the active one alone means that one.)
+        if self.scattered(d) && (d != self.dim() || self.looks_over()) {
+            return true;
+        }
+        if d == self.dim() {
             return self.mobs.list.may_have_tag(tag) || self.entities.may_have_tag(tag);
         }
-        self.scattered(d) || self.levels[d.index()].as_ref().is_some_and(|l| l.mobs.list.may_have_tag(tag) || l.entities.may_have_tag(tag))
+        self.levels[d.index()].as_ref().is_some_and(|l| l.mobs.list.may_have_tag(tag) || l.entities.may_have_tag(tag))
     }
 
     /// `select` in the active level only (players come from every dimension unless the

@@ -1176,3 +1176,76 @@ fn questions_about_a_place_keep_the_areas() {
         assert_eq!(said, Host::run_command(&mut *s, line), "{line}");
     }
 }
+
+/// Whatever a selector asks for, a plugin finds the same as a command does: with everybody in one place, where a level
+/// has no areas, and in areas.
+#[test]
+fn plugins_find_what_commands_find() {
+    use crate::plugin::{Dimension, Host, Location};
+    let mut s = sim("areas-finds");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let _one: Vec<(i32, Rx)> = vec![join(&mut s, Dim::Overworld, [0.5, -60.0, 0.5])];
+    let to = |dimension, x: f64| Location { dimension, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+    let (here, below) = (Dimension::Overworld, Dimension::Nether);
+    s.console_command("execute in the_nether run forceload add 0 0", false);
+    s.console_command("scoreboard objectives add n dummy", false);
+    s.console_command("team add red", false);
+    Host::spawn_entity(&mut *s, "minecraft:armor_stand", to(here, 4.5), Some("{Tags:[\"new\"],CustomName:\"Bo\",NoGravity:1b}")).unwrap();
+    Host::spawn_entity(&mut *s, "minecraft:text_display", to(here, 6.5), Some("{Tags:[\"new\",\"text\"]}")).unwrap();
+    Host::spawn_entity(&mut *s, "minecraft:item", to(here, 5.5), Some("{Item:{id:stone},Tags:[\"thing\"],NoGravity:1b}")).unwrap();
+    Host::spawn_entity(&mut *s, "minecraft:armor_stand", to(below, 4.5), Some("{Tags:[\"deep\"],NoGravity:1b}")).unwrap();
+    for line in ["tag @a add new", "scoreboard players set @e[type=armor_stand,tag=new] n 4", "team join red @e[tag=new,type=armor_stand]"] {
+        s.console_command(line, false);
+    }
+    let mut far = Vec::new();
+    for split in [false, true] {
+        if split {
+            far.push(join(&mut s, Dim::Overworld, [1200.5, -60.0, 0.5]));
+        }
+        for (selector, many) in [
+            ("@e[tag=new]", 3),
+            ("@e[tag=new,limit=1,sort=nearest]", 1),
+            ("@e[tag=thing]", 1),
+            ("@e[tag=deep]", 1),
+            ("@e[tag=nobody]", 0),
+            ("@a[tag=new]", 1),
+            ("@e[tag=!new,type=armor_stand]", 1),
+            ("@e[type=text_display,tag=text]", 1),
+            ("@e[tag=new,distance=..9]", 3),
+            ("@e[tag=new,x=0]", 3),
+            ("@e[tag=deep,x=0]", 0),
+            ("@e[scores={n=4}]", 1),
+            ("@e[team=red]", 1),
+            ("@e[name=Bo]", 1),
+            ("@e[nbt={Tags:[\"text\"]}]", 1),
+        ] {
+            for at in [to(here, 0.5), to(below, 0.5)] {
+                for _ in 0..3 {
+                    s.run_tick();
+                }
+                assert_eq!(s.scattered(Dim::Overworld), split);
+                s.about_to_select(selector, at);
+                let found: Vec<i32> = Host::select(&mut *s, selector, at, None).unwrap().iter().map(|e| e.id).collect();
+                s.has_looked();
+                s.about_to_select(selector, at);
+                let counted = Host::count_entities(&mut *s, selector, at, None).unwrap() as usize;
+                s.has_looked();
+                let line = format!("execute if entity {selector}");
+                s.about_to_run(&line);
+                let said = Host::run_command(&mut *s, &line).join(" ");
+                s.has_looked();
+                s.all_whole();
+                let all: Vec<i32> = Host::select(&mut *s, selector, at, None).unwrap().iter().map(|e| e.id).collect();
+                assert_eq!((&found, counted), (&all, all.len()), "{selector} split: {split}");
+                if at.dimension == here {
+                    assert_eq!(all.len(), many, "{selector} split: {split}");
+                    // (The command is read at the world's spawn.)
+                    assert!(many == 0 || said.contains(&many.to_string()) || selector.contains("distance"), "{line}: {said}");
+                }
+            }
+        }
+    }
+}
