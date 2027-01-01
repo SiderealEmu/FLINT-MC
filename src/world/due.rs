@@ -14,7 +14,7 @@
 
 use super::chunk::Chunk;
 use super::light::{self, LightView, Queues};
-use super::{ChunkPos, LiveChunk, World, chunk, registry, relight};
+use super::{ChunkPos, LiveChunk, World, chunk, owed, registry, relight};
 use crate::data::generated as ids;
 use parking_lot::{MappedRwLockWriteGuard, Mutex};
 use std::sync::{Arc, OnceLock};
@@ -79,6 +79,8 @@ struct List {
     cells: rustc_hash::FxHashMap<ChunkPos, Cells>,
     /// The chunks being worked on, no longer in `cells`.
     now: Vec<ChunkPos>,
+    /// Chunks that have just come, and light from next door waited for them (`owed`).
+    came: Vec<ChunkPos>,
 }
 
 #[derive(Default)]
@@ -95,10 +97,12 @@ struct Cells {
 /// In place of a state: light from next door has come through the block as it was in between,
 /// so the place has to be lit whatever stands there in the end.
 const PASSED: u16 = u16::MAX;
+/// The same where nothing has changed: light has to come in, or go, across the border of a chunk that has just come.
+const ANEW: u16 = u16::MAX - 1;
 
 /// A place in a chunk as one number: those of a column follow each other.
 #[inline]
-fn cell(x: i32, ly: i32, z: i32) -> u32 {
+pub(super) fn cell(x: i32, ly: i32, z: i32) -> u32 {
     ((z & 15) << 20 | (x & 15) << 16 | ly) as u32
 }
 
@@ -110,7 +114,7 @@ fn place(c: u32) -> (i32, i32, i32) {
 /// Whether a place that had one state and has another needs light.
 #[inline]
 fn differs(old: u16, new: u16) -> bool {
-    old == PASSED || super::light_differs(old, new)
+    old >= ANEW || super::light_differs(old, new)
 }
 
 impl Cells {
@@ -120,7 +124,9 @@ impl Cells {
         let often = &mut self.often;
         self.list.dedup_by(|c, before| {
             let same = c.0 == before.0;
-            if same {
+            if same && (c.1 == ANEW) != (before.1 == ANEW) {
+                before.1 = PASSED;
+            } else if same {
                 *often |= 1 << (place(c.0).1 >> 4).min(63);
             }
             same
@@ -136,7 +142,7 @@ impl Cells {
         self.tidy();
         for (at, old) in &mut self.list {
             let (x, ly, z) = place(*at);
-            if differs(*old, c.block(x, ly, z).unwrap_or(ids::AIR)) {
+            if *old != ANEW && differs(*old, c.block(x, ly, z).unwrap_or(ids::AIR)) {
                 *old = PASSED;
             }
         }
@@ -197,6 +203,25 @@ impl Due {
         self.waits.store(true, Ordering::Release);
     }
 
+    /// Light has to be worked out anew at places of a chunk, whatever stands there.
+    pub(super) fn anew(&self, pos: ChunkPos, places: impl Iterator<Item = u32>) {
+        let mut l = self.list.lock();
+        self.marks.around(pos);
+        let cells = l.cells.entry(pos).or_default();
+        let before = cells.list.len();
+        cells.list.extend(places.map(|at| (at, ANEW)));
+        self.many.fetch_add((cells.list.len() - before) as u32, Ordering::Relaxed);
+        self.waits.store(true, Ordering::Release);
+    }
+
+    /// A chunk is there now that light waited for.
+    pub(super) fn came(&self, pos: ChunkPos) {
+        let mut l = self.list.lock();
+        self.marks.around(pos);
+        l.came.push(pos);
+        self.waits.store(true, Ordering::Release);
+    }
+
     /// Whether light in the chunk may be out of date: something is due there or next to it.
     /// (It goes no further than 15 blocks.)
     #[inline]
@@ -207,7 +232,7 @@ impl Due {
     fn is_near(&self, pos: ChunkPos) -> bool {
         let near = |p: &ChunkPos| (p.x - pos.x).abs() <= 1 && (p.z - pos.z).abs() <= 1;
         let l = self.list.lock();
-        l.now.iter().any(near)
+        l.now.iter().chain(&l.came).any(near)
             || match l.cells.len() {
                 0..9 => l.cells.keys().any(near),
                 _ => (0..9).any(|i| l.cells.contains_key(&beside(pos, i))),
@@ -305,9 +330,19 @@ impl World {
     fn light_what_is_due(&self, due: &Due) {
         let mut q = due.working.lock();
         loop {
+            let came = {
+                let mut l = due.list.lock();
+                let came = std::mem::take(&mut l.came);
+                l.now.extend(&came);
+                came
+            };
+            if !came.is_empty() {
+                came.iter().for_each(|&p| self.settle_light(due, p));
+                due.list.lock().now.clear();
+            }
             let mut todo: Vec<ChunkPos> = {
                 let l = due.list.lock();
-                if l.cells.is_empty() {
+                if l.cells.is_empty() && l.came.is_empty() {
                     due.waits.store(false, Ordering::Release);
                     due.ticks.store(0, Ordering::Relaxed);
                     due.many.store(0, Ordering::Relaxed);
@@ -373,7 +408,13 @@ impl World {
         let deep = (those.iter().map(|p| p.z).max().unwrap_or(0) + 2 - low.z) as usize;
         let at: Vec<ChunkPos> = (0..wide * deep).map(|i| ChunkPos { x: low.x + (i % wide) as i32, z: low.z + (i / wide) as i32 }).collect();
         // (Light goes no further than one chunk from where something changed.)
-        let lives: Vec<Option<Arc<LiveChunk>>> = at.iter().map(|p| if those.iter().any(|d| near(d, p)) { self.loaded(*p) } else { None }).collect();
+        let mut away = false;
+        let mut there = |p: &ChunkPos| {
+            let live = self.loaded(*p);
+            away |= live.is_none();
+            live
+        };
+        let lives: Vec<Option<Arc<LiveChunk>>> = at.iter().map(|p| if those.iter().any(|d| near(d, p)) { there(p) } else { None }).collect();
         let mut guards: Vec<Option<MappedRwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
         // (No block here can change now, so the list and the blocks are of the same moment.)
         let mut changed: Vec<(usize, Cells)> = Vec::with_capacity(those.len());
@@ -388,7 +429,7 @@ impl World {
                 }
             }
         }
-        let mut cells: Vec<(i32, i32, i32)> = Vec::new();
+        let (mut cells, mut new): (Vec<(i32, i32, i32)>, Vec<_>) = Default::default();
         let mut often = Vec::new();
         changed.retain_mut(|(i, of)| {
             let (c, p, before) = (guards[*i].as_ref().expect("it is loaded"), at[*i], cells.len());
@@ -396,7 +437,13 @@ impl World {
             often.push((p, of.often));
             // What is as it was, or shines and shades as it did, needs nothing.
             let these = of.list.iter().map(|&(c, old)| (place(c), old)).filter(|&((x, ly, z), old)| differs(old, c.block(x, ly, z).unwrap_or(ids::AIR)));
-            cells.extend(these.map(|((x, ly, z), _)| (p.x * 16 + x, ly, p.z * 16 + z)));
+            cells.extend(these.map(|((x, ly, z), old)| {
+                let at = (p.x * 16 + x, ly, p.z * 16 + z);
+                if away && old != ANEW {
+                    new.push(at);
+                }
+                at
+            }));
             cells.len() > before
         });
         if !changed.is_empty() {
@@ -408,6 +455,14 @@ impl World {
                     }
                 }
             }
+            // (Light ends where nothing is loaded. It goes on when something comes there.)
+            let beyond = match away {
+                true => owed::beyond(&new, self.dim.has_skylight(), |p| {
+                    let (x, z) = ((p.x - low.x) as usize, (p.z - low.z) as usize);
+                    guards.get(z * wide + x).and_then(|g| g.as_ref()).map(|g| &***g)
+                }),
+                false => Vec::new(),
+            };
             let slots = guards.iter_mut().map(|g| g.as_mut().map_or(Slot::Away, |g| Slot::Read(&mut *g))).collect();
             let mut area = Area { low, wide, dim: self.dim, slots, relit: vec![relight::NONE; lives.len()] };
             light::blocks_changed(&mut area, &cells, q);
@@ -423,6 +478,7 @@ impl World {
                     live.relit.note(edit, relit[i]);
                 }
             }
+            beyond.iter().for_each(|(p, r)| self.owe_light(due, *p, r));
         } else {
             drop(guards);
         }
@@ -499,6 +555,30 @@ impl LightView for Area<'_> {
 }
 
 #[cfg(test)]
+impl World {
+    /// The light of a chunk is that of the same blocks lit from nothing. (The chunks around it are there.)
+    pub fn assert_lit(&self, at: ChunkPos) {
+        let fresh = |i| {
+            let mut c = self.chunk_if_loaded(beside(at, i)).unwrap();
+            light::relight_chunk_standalone(Arc::make_mut(&mut c));
+            c
+        };
+        let mut chunks: Vec<Arc<Chunk>> = (0..9).map(fresh).collect();
+        let mut area = Area { low: beside(at, 0), wide: 3, dim: self.dim, relit: vec![relight::NONE; 9], slots: chunks.iter_mut().map(Slot::Read).collect() };
+        light::relight_borders(&mut area);
+        drop(area);
+        let (want, have) = (&chunks[4], self.chunk_if_loaded(at).unwrap());
+        for ly in want.dim.light_ly() {
+            for i in 0..256 {
+                let (x, z) = (i & 15, i >> 4);
+                let of = |c: &Chunk| (c.light(true, x, ly, z), c.light(false, x, ly, z));
+                assert_eq!(of(&have), of(want), "sky and block light at {} {} {}, {:?}", at.x * 16 + x, ly - 16 + super::min_y(), at.z * 16 + z, registry().block_of(have.block(x, ly, z).unwrap_or(ids::AIR)).name);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::data::blocks::registry;
@@ -545,25 +625,7 @@ mod tests {
 
     /// The light of the chunks 0 and 1 is that of the same blocks lit from nothing.
     fn check(w: &World) {
-        let fresh = |p: ChunkPos| {
-            let mut c = w.chunk_if_loaded(p).unwrap();
-            light::relight_chunk_standalone(Arc::make_mut(&mut c));
-            c
-        };
-        for at in around(0..2) {
-            let mut chunks: Vec<Arc<Chunk>> = (0..9).map(|i| fresh(ChunkPos { x: at.x + i % 3 - 1, z: at.z + i / 3 - 1 })).collect();
-            let mut area = Area { low: ChunkPos { x: at.x - 1, z: at.z - 1 }, wide: 3, dim: w.dim, relit: vec![relight::NONE; 9], slots: chunks.iter_mut().map(Slot::Read).collect() };
-            light::relight_borders(&mut area);
-            drop(area);
-            let (want, have) = (&chunks[4], w.chunk_if_loaded(at).unwrap());
-            for ly in want.dim.light_ly() {
-                for i in 0..256 {
-                    let (x, z) = (i & 15, i >> 4);
-                    let of = |c: &Chunk| (c.light(true, x, ly, z), c.light(false, x, ly, z));
-                    assert_eq!(of(&have), of(want), "sky and block light at {} {} {}, {:?}", at.x * 16 + x, ly - 16 + super::super::min_y(), at.z * 16 + z, registry().block_of(have.block(x, ly, z).unwrap()).name);
-                }
-            }
-        }
+        around(0..2).for_each(|at| w.assert_lit(at));
     }
 
     #[test]

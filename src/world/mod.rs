@@ -31,6 +31,7 @@ pub mod bulk;
 pub mod made;
 pub mod missing;
 mod old;
+mod owed;
 pub mod over;
 mod past;
 pub mod movers;
@@ -530,6 +531,8 @@ pub struct Land {
     /// Found by looking at section palettes when a chunk loads, so chunks without portals
     /// cost a few comparisons, and kept up to date as blocks change.
     portals: Mutex<HashMap<ChunkPos, Vec<[i32; 3]>>>,
+    /// Where light waits for chunks that are not there.
+    owed: owed::Owed,
     /// Chunks a portal search has looked at, loaded or not: `portals` stays right for them
     /// after they are unloaded (nothing changes a chunk that isn't loaded), so mobs streaming
     /// through a portal don't have the chunks around its far side read again and again.
@@ -1175,6 +1178,7 @@ impl World {
             compression_level,
             clock: Arc::new(Clock { started: Instant::now(), now: AtomicU32::new(0) }),
             portals: Mutex::new(HashMap::new()),
+            owed: Default::default(),
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(all_new),
             travel: Default::default(),
@@ -1286,6 +1290,7 @@ impl World {
             compression_level: overworld.compression_level,
             clock: overworld.clock.clone(),
             portals: Mutex::new(HashMap::new()),
+            owed: Default::default(),
             portals_known: Mutex::new(HashSet::new()),
             past: past::Known::new(overworld.past.all_new),
             travel: Default::default(),
@@ -1658,6 +1663,10 @@ impl World {
             relit: relight::Relit::from(came),
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
+        // (Before anybody can read its light.)
+        if self.owed.to(pos) {
+            tracks.due.came(pos);
+        }
         w.insert(pos, live.clone());
         self.travel.fetch_add(1, Ordering::Release);
         if generated || dirty {
