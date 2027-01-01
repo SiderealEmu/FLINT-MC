@@ -1106,7 +1106,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         let was = frozen.players.get(&id).copied().unwrap_or_default();
         let from = rewind.is_some().then(|| was.at.into());
         // (In a world of another day the block may be another one.)
-        let busy = if rewind.is_some() { Busy::default() } else { was.busy };
+        let busy = if rewind.is_some() { was.busy.in_another_day() } else { was.busy };
         sessions.push(Session { sid: sid as u32, edition: edition.into(), sprinting: was.sprinting, sneaking: was.sneaking, from, busy, again: hear_again[sid], record });
     }
     let mut routes: Vec<String> = crate::bedrock::route_addrs().iter().map(|a| a.to_string()).collect();

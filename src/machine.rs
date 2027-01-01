@@ -15,6 +15,7 @@ use std::time::Duration;
 
 pub mod about;
 mod measure;
+pub mod process;
 
 /// `flint --measure`: measure this machine again, say what comes out, and end.
 pub const MEASURE_ARG: &str = "--measure";

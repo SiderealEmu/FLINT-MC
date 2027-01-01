@@ -1677,6 +1677,8 @@ pub struct Busy {
     pub dug: Option<DigOn>,
     /// The hand whose item they eat, draw or raise, and for how many ticks they have.
     pub using: Option<(u8, u64)>,
+    /// The server's figures are on their screen (`/stats`).
+    pub live_stats: bool,
 }
 
 /// A block that is being dug.
@@ -1694,6 +1696,11 @@ pub struct DigOn {
 }
 
 impl Busy {
+    /// What is left of it in a world of another day (`/backup restore`).
+    pub fn in_another_day(&self) -> Busy {
+        Busy { live_stats: self.live_stats, ..Busy::default() }
+    }
+
     /// The longest any of it has lasted, in ticks.
     pub fn ticks(&self) -> u64 {
         let digs = [self.dig, self.late, self.dug].into_iter().flatten().map(|d| d.ticks);

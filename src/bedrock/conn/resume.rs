@@ -183,7 +183,7 @@ impl Parked {
         for sub in &mut self.rec.subs {
             if let Some(p) = transient.get(&sub.entity_id) {
                 (sub.sprinting, sub.sneaking) = (p.sprinting, p.sneaking);
-                sub.busy = if rewound { Default::default() } else { p.busy };
+                sub.busy = if rewound { p.busy.in_another_day() } else { p.busy };
                 sub.from = rewound.then(|| p.at.into());
             }
         }

@@ -1281,8 +1281,19 @@ impl Sim {
     fn sidebar_gone(&self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         p.send(Event::Cmd(Arc::new(CmdEvent::Objective { name: SIDEBAR.into(), method: 1, display: Text::plain(""), hearts: false, format: None })));
-        if let Some(real) = &self.cmd.scores.slots()[1] {
-            p.send(Event::Cmd(Arc::new(CmdEvent::DisplayObjective { slot: 1, name: real.clone() })));
+        if !self.sees_stats(id) {
+            self.own_sidebar_back(id);
+        }
+    }
+
+    /// What was in the place of a player's sidebar is gone: a plugin's is there again, or else the
+    /// scoreboard's own.
+    pub(super) fn own_sidebar_back(&self, id: i32) {
+        let plugins = self.plugins.screens.sidebars.contains_key(&id).then(|| SIDEBAR.to_string());
+        if let Some(p) = self.players.get(&id)
+            && let Some(name) = plugins.or_else(|| self.cmd.scores.slots()[1].clone())
+        {
+            p.send(Event::Cmd(Arc::new(CmdEvent::DisplayObjective { slot: 1, name })));
         }
     }
 
@@ -5504,8 +5515,11 @@ impl pl::Host for Sim {
         for i in lines.len()..old.map_or(0, |o| o.lines.len()) {
             send(CmdEvent::ResetScore { holder: sidebar_line(i), objective: Some(SIDEBAR.into()) });
         }
-        // Said every time: a `/scoreboard` change in between took the slot back.
-        send(CmdEvent::DisplayObjective { slot: 1, name: SIDEBAR.into() });
+        // Said every time: a `/scoreboard` change in between took the slot back. (Whoever asked for
+        // the server's figures sees those.)
+        if !self.sees_stats(id) {
+            send(CmdEvent::DisplayObjective { slot: 1, name: SIDEBAR.into() });
+        }
         let was = self.plugins.screens.sidebars.insert(id, pl::Sidebar { plugin: plugin.to_string(), title: title.to_string(), lines: lines.to_vec() });
         if let Some(was) = was.filter(|w| w.plugin != plugin) {
             self.plugins.screens.sidebars_below.entry(id).or_default().push(was);
