@@ -122,7 +122,7 @@ fn corner(p: &ScreenPicture) -> usize {
         ScreenCorner::TopLeft => 0,
         ScreenCorner::Top => 1,
         ScreenCorner::TopRight => 2,
-        ScreenCorner::Hearts | ScreenCorner::HungerBar => BARS,
+        ScreenCorner::Hearts | ScreenCorner::HungerBar | ScreenCorner::BesideHotbar => BARS,
     }
 }
 
@@ -135,10 +135,10 @@ fn rows(at: usize, pictures: &[&ScreenPicture]) -> String {
     let middle = |p: &ScreenPicture| p.x.clamp(-AWAY, AWAY) - p.width as i32 / 2;
     let half = pictures.iter().map(|p| (-middle(p)).max(middle(p) + p.width as i32)).max().unwrap_or(0);
     let wide = pictures.iter().map(|p| side(p).0 + side(p).1).max().unwrap_or(0);
-    // (Over a bar it is as wide as that: the hunger bar's is put down by its right end.)
+    // (At the lower edge it is as wide as the place: the hunger bar's is put down by its right end.)
     let w = match at {
         1 => half * 2,
-        3.. => super::BAR_SIZE[0] as i32,
+        3.. => pictures.first().and_then(|p| super::room(p.corner)).map_or(0, |[w, _]| w as i32),
         _ => wide,
     } as usize;
     let h = pictures.iter().map(|p| p.y as usize + p.height as usize).max().unwrap_or(0);
@@ -167,14 +167,18 @@ fn rows(at: usize, pictures: &[&ScreenPicture]) -> String {
     out
 }
 
-/// The rows over the hearts, and below them those over the hunger bar: each label shows its half.
+/// The rows over the hearts, below them those over the hunger bar, and then those beside the hotbar, if
+/// there is anything: each label shows its part.
 fn bars(pictures: &[&ScreenPicture]) -> String {
     let mut out = String::new();
-    for bar in [ScreenCorner::Hearts, ScreenCorner::HungerBar] {
+    for bar in [ScreenCorner::Hearts, ScreenCorner::HungerBar, ScreenCorner::BesideHotbar] {
         let here: Vec<&ScreenPicture> = pictures.iter().filter(|p| p.corner as u8 == bar as u8).copied().collect();
+        if here.is_empty() && matches!(bar, ScreenCorner::BesideHotbar) {
+            break;
+        }
         let text = rows(BARS, &here);
         let mut lines = text.split('\n');
-        for _ in 0..super::BAR_SIZE[1] {
+        for _ in 0..super::room(bar).map_or(0, |[_, h]| h) {
             if !out.is_empty() {
                 out.push('\n');
             }
@@ -644,6 +648,12 @@ pub(crate) mod tests {
         assert_eq!(below[MARKS[BARS].len()..].split('\n').count(), 18);
         let full: Vec<&str> = below[MARKS[BARS].len()..].split('\n').map(|l| if l == clear { "" } else { l }).collect();
         assert_eq!(draw(&format!("{}{}", MARKS[BARS], full.join("\n"))), (MARKS[BARS], BTreeMap::from(want)));
+        // What is beside the hotbar comes behind the two bars, which stay as they are.
+        let sign = picture(ScreenCorner::BesideHotbar, 30, 15, 4, 0xffffff);
+        let three = bars(&[&sign, &heart, &food]);
+        assert!(three.starts_with(&below[MARKS[BARS].len()..]) && three.split('\n').count() == 18 + 16);
+        let last = three.rsplit('\n').next().unwrap();
+        assert_eq!(last.chars().map(|c| c.to_string() != clear).collect::<Vec<_>>(), [vec![false; 30], vec![true; 4]].concat());
         assert_eq!(t.deadline(), Some(ms(3200)), "both are said again together");
         assert_eq!(t.next(ms(3200)).unwrap(), (Some(below), red.1.clone()));
         assert_eq!(t.deadline(), Some(ms(6200)));

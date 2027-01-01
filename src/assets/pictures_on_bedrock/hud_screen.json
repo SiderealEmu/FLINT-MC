@@ -54,7 +54,7 @@
     ]
   },
   // What lies over the hearts and the hunger bar comes as the subtitle, below whichever title is
-  // there: the rows over the hearts, then those over the hunger bar.
+  // there: the rows over the hearts, those over the hunger bar, then those beside the hotbar.
   "flint_picture_bars@hud.flint_picture_text": {
     "bindings": [
       { "binding_name": "#hud_subtitle_text_string", "binding_type": "global" },
@@ -212,8 +212,8 @@
     ]
   },
 
-  // A window as large as a row of hearts or drumsticks, onto its half of those rows. It stays
-  // below what else is drawn there.
+  // A window as large as a row of hearts or drumsticks, or as the place beside the hotbar, onto its
+  // part of those rows. It stays below what else is drawn there.
   "flint_picture_bar": {
     "type": "panel",
     "size": [81, 9],
@@ -394,7 +394,8 @@
 
   // The game has the rows of hearts and drumsticks in one of three panels, by the platform and its
   // settings, and draws them from a point: to the right of it and to the left. The numbers are those
-  // of the game's own file.
+  // of the game's own file. The first two end with the hotbar, the second with the button beside it. The
+  // third is as large as the screen, and its hotbar as wide as the player likes: that place is a guess.
   "centered_gui_elements_at_bottom_middle": {
     "modifications": [
       {
@@ -404,7 +405,9 @@
           { "flint_picture_hearts@hud.flint_picture_bar": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
           { "flint_picture_hearts_below_words@hud.flint_picture_bar_below_words": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
           { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } },
-          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } }
+          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } },
+          { "flint_picture_beside@hud.flint_picture_bar": { "size": [34, 16], "$at": [0, -18], "$beside": [0.25, -18], "anchor_from": "bottom_right", "anchor_to": "top_left", "offset": [7, -20] } },
+          { "flint_picture_beside_below_words@hud.flint_picture_bar_below_words": { "size": [34, 16], "$at": [0, -20], "$beside": [0.25, -20], "anchor_from": "bottom_right", "anchor_to": "top_left", "offset": [7, -20] } }
         ]
       }
     ]
@@ -418,7 +421,9 @@
           { "flint_picture_hearts@hud.flint_picture_bar": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
           { "flint_picture_hearts_below_words@hud.flint_picture_bar_below_words": { "anchor_from": "bottom_left", "anchor_to": "top_left", "offset": [-1, -41] } },
           { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } },
-          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } }
+          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "bottom_right", "anchor_to": "top_right", "offset": [1, -41] } },
+          { "flint_picture_beside@hud.flint_picture_bar": { "size": [34, 16], "$at": [0, -18], "$beside": [0.25, -18], "anchor_from": "bottom_right", "anchor_to": "top_left", "offset": [7, -20] } },
+          { "flint_picture_beside_below_words@hud.flint_picture_bar_below_words": { "size": [34, 16], "$at": [0, -20], "$beside": [0.25, -20], "anchor_from": "bottom_right", "anchor_to": "top_left", "offset": [7, -20] } }
         ]
       }
     ]
@@ -432,7 +437,9 @@
           { "flint_picture_hearts@hud.flint_picture_bar": { "anchor_from": "top_left", "anchor_to": "top_left", "offset": [2, 2] } },
           { "flint_picture_hearts_below_words@hud.flint_picture_bar_below_words": { "anchor_from": "top_left", "anchor_to": "top_left", "offset": [2, 2] } },
           { "flint_picture_hunger@hud.flint_picture_bar": { "$at": [0, -9], "$beside": [0.25, -9], "anchor_from": "top_right", "anchor_to": "top_right", "offset": [-2, 2] } },
-          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "top_right", "anchor_to": "top_right", "offset": [-2, 2] } }
+          { "flint_picture_hunger_below_words@hud.flint_picture_bar_below_words": { "$at": [0, -11], "$beside": [0.25, -11], "anchor_from": "top_right", "anchor_to": "top_right", "offset": [-2, 2] } },
+          { "flint_picture_beside@hud.flint_picture_bar": { "size": [34, 16], "$at": [0, -18], "$beside": [0.25, -18], "anchor_from": "bottom_middle", "anchor_to": "top_left", "offset": [114, -20] } },
+          { "flint_picture_beside_below_words@hud.flint_picture_bar_below_words": { "size": [34, 16], "$at": [0, -20], "$beside": [0.25, -20], "anchor_from": "bottom_middle", "anchor_to": "top_left", "offset": [114, -20] } }
         ]
       }
     ]

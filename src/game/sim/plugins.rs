@@ -4880,12 +4880,14 @@ impl pl::Host for Sim {
         let items = sc.items.get(&id);
         // (Those over the bars are counted by themselves: a map does not take their place.)
         let full = match picture.corner {
-            on @ (pl::ScreenCorner::Hearts | pl::ScreenCorner::HungerBar) => shown.values().filter(|p| p.corner == on).count() >= 2,
+            on @ (pl::ScreenCorner::Hearts | pl::ScreenCorner::HungerBar | pl::ScreenCorner::BesideHotbar) => {
+                shown.iter().filter(|(k, p)| p.corner == on && !items.is_some_and(|i| i.contains_key(*k))).count() >= 2
+            }
             _ => shown.iter().filter(|(k, p)| !pictures::on_a_bar(p) && !items.is_some_and(|i| i.contains_key(*k))).count() >= 4,
         };
         match shown.get(&key) {
             Some(old) if pl::pictures::same(old, picture) => return Ok(()),
-            None if full => return Err("a player has at most 4 pictures on the screen, and 2 on each bar".into()),
+            None if full => return Err("a player has at most 4 pictures on the screen, 2 on each bar and 2 beside the hotbar".into()),
             _ => {}
         }
         shown.insert(key, picture.clone());

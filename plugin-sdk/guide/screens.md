@@ -715,6 +715,10 @@ server::give_item(p.id, &item)?;
   of the hunger bar: take the picture away then. On Java these pictures come with the text above the
   hotbar (`send_action_bar`), which stands beside them if it is in plain English letters; with others the pictures
   are gone while it shows.
+- **Beside the hotbar:** `ScreenCorner::BesideHotbar` is a place of 34x16 pixels at the right end of the hotbar, for a sign that
+  somebody has to see in a fight, such as how long a move rests. It takes two pictures, which do not count among the four, and items too. It
+  is there in every game mode, and on Java it comes with the text above the hotbar as those over the bars do. Java's attack
+  indicator stands there for those who have set it to the hotbar, and so does what left-handed players have in their other hand.
 - The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
   before packing), so change it a few times a second at most, and draw long runs of one
   colour where you can.

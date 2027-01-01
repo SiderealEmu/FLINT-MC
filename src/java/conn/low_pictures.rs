@@ -149,6 +149,10 @@ mod tests {
         low.show(vec![dot(ScreenCorner::Hearts, 0)], ms(3200));
         assert_eq!((low.next(ms(3200)), low.deadline()), (None, Some(ms(5600))));
         assert_eq!(draw_low(&low.next(ms(5600)).unwrap(), 0), want[..1]);
+        // Beside the hotbar: 97 from the middle, and the first row is 20 from the lower edge.
+        let sign = ScreenPicture { y: 0, ..dot(ScreenCorner::BesideHotbar, 2) };
+        low.show(vec![sign], ms(5650));
+        assert_eq!(draw_low(&low.next(ms(5650)).unwrap(), 0), [(99, 55)]);
         // The last one is wiped off, and that was it.
         low.show(Vec::new(), ms(5700));
         assert_eq!(draw_low(&low.next(ms(5700)).unwrap(), 0), []);

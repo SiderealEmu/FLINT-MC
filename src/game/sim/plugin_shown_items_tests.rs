@@ -52,6 +52,14 @@ fn items_are_shown_as_soon_as_their_picture_is_there() {
     let small = pl::ScreenPicture { corner: pl::ScreenCorner::Top, x: 0, y: 1, width: 1, pixels: vec![0xffff_0000], height: 1 };
     (0..4).for_each(|n| s.show_picture("b", id, &n.to_string(), &small).unwrap());
     assert!(s.show_picture("b", id, "5", &small).is_err());
+    // Nor do two beside the hotbar, and an item there takes no place of those two.
+    let sign = pl::ScreenPicture { corner: pl::ScreenCorner::BesideHotbar, ..small.clone() };
+    let beside = OnScreen::new(&ItemStack::new(items::item_id("iron_hoe").unwrap(), 1), pl::ScreenCorner::BesideHotbar, 18, 0).unwrap();
+    s.show_item("b", id, "sign", beside).unwrap();
+    (0..2).for_each(|n| s.show_picture("b", id, &format!("sign{n}"), &sign).unwrap());
+    assert!(s.show_picture("b", id, "sign2", &sign).is_err());
+    (0..2).for_each(|n| s.hide_picture("b", id, &format!("sign{n}")));
+    s.hide_picture("b", id, "sign");
     (2..MOST).for_each(|n| s.show_item("b", id, &format!("i{n}"), item("iron_hoe", 0, 30)).unwrap());
     assert!(s.show_item("b", id, "more", item("iron_hoe", 0, 30)).is_err());
 

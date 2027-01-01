@@ -1129,6 +1129,8 @@ side ([guide](../plugin-sdk/README.md), in chapters).
   API 0.156, [guide](../plugin-sdk/guide/screens.md#screens-the-plugin-draws-itself))
 - [x] Plugins put items on a player's screen with the bar of how worn they are, and know how much an item takes (`show-item`,
   `item-durability`, API 0.160, [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
+- [x] A place for a plugin's sign beside the hotbar, the same on both editions (`beside-hotbar`, API 0.161,
+  [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
   ([guide](../plugin-sdk/js/README.md#keeping-things))
