@@ -18,9 +18,6 @@ use crate::data::blocks::registry;
 use std::borrow::Cow;
 use std::ops::{BitAnd, BitOr, BitOrAssign, Not, Range};
 
-/// The six neighbours by the face light leaves through (vanilla's Direction order).
-const DIRS: [usize; 6] = [5, 4, UP, DOWN, 3, 2];
-
 // ---------------------------------------------------------------- sets of blocks
 
 /// Some of the 256 blocks of a layer: x, then z.
@@ -136,6 +133,17 @@ fn from(l: &Levels, v: u32) -> Bits {
         ge = if v >> b & 1 != 0 { l & ge } else { l | ge };
     }
     ge
+}
+
+/// Those with one of these levels (a bit for each).
+#[inline(always)]
+fn any_of(l: &Levels, mut these: u16) -> Bits {
+    let mut all = NONE;
+    while these != 0 {
+        all |= equal(l, these.trailing_zeros());
+        these &= these - 1;
+    }
+    all
 }
 
 /// The brightest level among these. (There has to be one.)
@@ -256,17 +264,18 @@ fn kinds_of(mark: u8) -> [bool; 3] {
     [mark & TAKES == TAKES, mark & ODD != 0, mark & SHINES != 0]
 }
 
-/// Three bits for the kinds of a state.
+/// Three bits for the kinds of a state, and a fourth if it takes nothing from light.
 #[inline(always)]
 fn kind_bits(mark: u8) -> u8 {
     let [stops, odd, shines] = kinds_of(mark);
-    stops as u8 | (odd as u8) << 1 | (shines as u8) << 2
+    stops as u8 | (odd as u8) << 1 | (shines as u8) << 2 | ((mark & TAKES == 0) as u8) << 3
 }
 
-/// The same of layer `y` of a section, by the kinds (`kind_bits`) of each number of the palette.
-fn kinds_in(numbers: Indices, y: usize, of: &[u8]) -> Kinds {
+/// The same of layer `y` of a section, by the kinds (`kind_bits`, from bit `first` on) of each number of the palette.
+#[inline(always)]
+fn kinds_in<const N: usize>(numbers: Indices, y: usize, of: &[u8], first: usize) -> [Bits; N] {
     let mut room = [0; 320];
-    let mut kinds = [NONE; 3];
+    let mut kinds = [NONE; N];
     for (n, eight) in numbers.layer(y, &mut room).as_chunks::<8>().0.iter().enumerate() {
         let mut bytes = [0; 8];
         for (b, &n) in bytes.iter_mut().zip(eight) {
@@ -275,7 +284,7 @@ fn kinds_in(numbers: Indices, y: usize, of: &[u8]) -> Kinds {
         let bytes = u64::from_le_bytes(bytes);
         for (k, kind) in kinds.iter_mut().enumerate() {
             // (The first byte's bit comes to be the lowest of the highest byte, and so on.)
-            let bits = (bytes >> k & 0x0101_0101_0101_0101).wrapping_mul(0x0102_0408_1020_4080) >> 56;
+            let bits = (bytes >> (k + first) & 0x0101_0101_0101_0101).wrapping_mul(0x0102_0408_1020_4080) >> 56;
             kind.0[n / 8] |= bits << (n % 8 * 8);
         }
     }
@@ -304,7 +313,10 @@ enum Rows<'a> {
 struct Sec<'a> {
     blocks: &'a Blocks,
     what: What,
-    /// For `What::Palette`, once somebody wants to know.
+    /// Which of them take nothing from light: a bit for each number of the palette, or all bits
+    /// or none if they are the same in the whole section. (For `What::Many` it is in the kinds.)
+    free: u16,
+    /// Where four bits at most tell them apart, once somebody wants to know.
     numbers: Option<Rows<'a>>,
     /// Or the one level it has.
     levels: Result<Rows<'a>, u8>,
@@ -524,33 +536,53 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     #[inline(never)]
     fn look_at_blocks(&mut self, n: u32) -> Kinds {
         let l = &self.of.layers[n as usize];
-        let (sec, y) = (l.sec as usize, l.y as usize);
-        if let (What::Palette(_), None, Inside::Many(_, idx)) = (self.secs[sec].what, &self.secs[sec].numbers, self.secs[sec].blocks.look()) {
-            let rows = idx.rows().expect("four bits at most");
-            self.secs[sec].numbers = Some(self.of.keep(rows));
-        }
+        let (sec, y) = if let What::Palette(_) = self.secs[l.sec as usize].what { self.numbers_for(n) } else { (l.sec as usize, l.y as usize) };
         let s = &self.secs[sec];
         let kinds = match s.what {
             What::One(k) => k,
             What::Many(n) => {
                 let Inside::Many(_, idx) = s.blocks.look() else { unreachable!("it has a palette") };
-                kinds_in(idx, y, &self.of.many[n as usize..])
+                kinds_in(idx, y, &self.of.many[n as usize..], 0)
             }
             What::Palette(of) => {
                 let numbers = self.rows(s.numbers.as_ref().expect("just looked up"), y);
-                let mut kinds = [NONE; 3];
-                for (kind, of) in kinds.iter_mut().zip(of) {
-                    let mut of = of;
-                    while of != 0 {
-                        *kind |= equal(&numbers, of.trailing_zeros());
-                        of &= of - 1;
-                    }
-                }
-                kinds
+                of.map(|of| any_of(&numbers, of))
             }
         };
         self.of.layers[n as usize].kinds = Some(kinds);
         kinds
+    }
+
+    /// The section of a layer and which of its layers that is, with the numbers of its blocks at hand if they
+    /// have a small palette.
+    #[inline(always)]
+    fn numbers_for(&mut self, n: u32) -> (usize, usize) {
+        let l = &self.of.layers[n as usize];
+        let (sec, y) = (l.sec as usize, l.y as usize);
+        if let (None, Inside::Many(_, idx)) = (&self.secs[sec].numbers, self.secs[sec].blocks.look())
+            && let Some(rows) = idx.rows()
+        {
+            self.secs[sec].numbers = Some(self.of.keep(rows));
+        }
+        (sec, y)
+    }
+
+    /// The blocks of a layer that take nothing from light.
+    fn free(&mut self, n: u32) -> Bits {
+        let l = &self.of.layers[n as usize];
+        let (s, y) = (&self.secs[l.sec as usize], l.y as usize);
+        if let (What::Many(n), Inside::Many(_, idx)) = (s.what, s.blocks.look()) {
+            let [free] = kinds_in(idx, y, &self.of.many[n as usize..], 3);
+            return free;
+        }
+        match s.free {
+            0 => NONE,
+            0xffff => ALL,
+            of => {
+                let (sec, y) = self.numbers_for(n);
+                any_of(&self.rows(self.secs[sec].numbers.as_ref().expect("just looked up"), y), of)
+            }
+        }
     }
 
     /// What a section of a chunk (`li`: as light counts them) is made of and how bright it is.
@@ -565,12 +597,24 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         };
         let blocks = li.checked_sub(1).and_then(|i| c.sections.get(i)).map_or(&AIR, |s| &s.blocks);
         let one = |mark: u8| What::One(kinds_of(mark).map(|k| if k { ALL } else { NONE }));
+        let free = |s: u16| self.marks[s as usize] & TAKES == 0;
+        let mut free_ones = 0;
         let what = match blocks.look() {
-            Inside::One(s) => one(self.marks[s as usize]),
-            Inside::Many(palette, _) if palette.iter().all(|&s| self.marks[s as usize] & !1 == 0) => one(0),
+            Inside::One(s) => {
+                free_ones = (free(s) as u16).wrapping_neg();
+                one(self.marks[s as usize])
+            }
+            Inside::Many(palette, idx)
+                if palette.iter().all(|&s| self.marks[s as usize] & !1 == 0) && (matches!(idx.bits, 1 | 2 | 4) || palette.iter().all(|&s| free(s))) =>
+            {
+                let all = palette.iter().all(|&s| free(s));
+                free_ones = if all { !0 } else { palette.iter().enumerate().take(16).fold(0, |of, (n, &s)| of | (free(s) as u16) << n) };
+                one(0)
+            }
             Inside::Many(palette, idx) if matches!(idx.bits, 1 | 2 | 4) => {
                 let mut of = [0u16; 3];
                 for (n, &s) in palette.iter().enumerate().take(16) {
+                    free_ones |= (free(s) as u16) << n;
                     for (of, k) in of.iter_mut().zip(kinds_of(self.marks[s as usize])) {
                         *of |= (k as u16) << n;
                     }
@@ -583,7 +627,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
                 What::Many(at)
             }
         };
-        Sec { blocks, what, numbers: None, levels }
+        Sec { blocks, what, free: free_ones, numbers: None, levels }
     }
 
     #[inline(always)]
@@ -659,22 +703,6 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         }
     }
 
-    /// The place next to this one on face `d`, if light may come to it.
-    fn neighbour(&mut self, At { layer, i }: At, d: usize) -> Option<At> {
-        let (inside, to) = match d {
-            5 => (i & 15 != 15, i & 0xf0 | (i + 1) & 15),
-            4 => (i & 15 != 0, i & 0xf0 | i.wrapping_sub(1) & 15),
-            3 => (i >> 4 != 15, (i + 16) & 0xff),
-            2 => (i >> 4 != 0, i.wrapping_sub(16) & 0xff),
-            _ => (false, i),
-        };
-        if inside {
-            return Some(At { layer, i: to });
-        }
-        let at = self.beside(self.of.layers[layer as usize].at as usize, d);
-        Some(At { layer: self.enter(at)?, i: to })
-    }
-
     /// The light of these blocks of a layer goes on from them, if they have any.
     #[inline(always)]
     fn light_from(&mut self, n: u32, these: Bits) {
@@ -685,6 +713,103 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
             l.spread |= these;
             let lvl = brightest(&l.levels, these);
             self.wait(n, SPREAD, lvl);
+        }
+    }
+
+    /// Of a chunk alone without any sky light: lets the open sky in, to go on from there (`go`). Above layer `top`
+    /// there is only air. Returns from where on there is nothing but open sky: of the sections that lie there
+    /// whole it says nothing, they are all bright.
+    pub fn open_sky(&mut self, top: i32) -> i32 {
+        let end = self.low + self.high as i32;
+        let c = self.v.chunk(0).expect("there is a chunk");
+        let place = |ly: i32, f: &Self| ((ly - f.low + 1) as usize * f.deep + 1) * f.wide + 1;
+        let mut clear = top.min(end);
+        // The columns it is still open over, and those whose last block covers a face or a part of one.
+        let (mut open, mut covered) = (ALL, NONE);
+        let mut above = None;
+        let mut ly = clear;
+        while ly > self.low && open.any() {
+            if open == ALL && ly <= self.low + 16 {
+                // (Nothing at all stands there.)
+                return self.low;
+            }
+            if open == ALL && !covered.any() && ly & 15 == 0 {
+                let blocks = usize::try_from((ly >> 4) - 2).ok().and_then(|i| c.sections.get(i)).map_or(&AIR, |s| &s.blocks);
+                if let Inside::One(s) = blocks.look()
+                    && self.marks[s as usize] & (TAKES | SHAPED) == 0
+                {
+                    (ly, above) = (ly - 16, None);
+                    clear = ly;
+                    continue;
+                }
+            }
+            ly -= 1;
+            let Some(n) = self.enter(place(ly, self)) else { break };
+            let (now, covers) = if ly < self.low + 16 {
+                // What the light falls into at the bottom of the world lets it out below, whatever its
+                // lower side is like (`findLowestSourceY` looks at pairs of blocks). Only what is
+                // placed there later is looked at with the void below it (`sky_source`).
+                (open, NONE)
+            } else {
+                let (free, [_, odd, _]) = (self.free(n), self.look_at_blocks(n));
+                let mut now = open & free & !(odd | covered);
+                (open & free & (odd | covered)).each(|i| {
+                    let over = above.map_or(crate::data::generated::AIR, |layer| self.state(At { layer, i }));
+                    if !light::shape_occludes(over, self.state(At { layer: n, i }), DOWN) {
+                        now |= Bits::one(i);
+                    }
+                });
+                (now, now & odd)
+            };
+            if now == ALL {
+                clear = ly;
+            }
+            // It goes on down where a column ends, and to the sides where the next one has ended.
+            let ends = open & !now;
+            if ends.any() {
+                if above.is_none() && ly + 1 < end {
+                    above = self.enter(place(ly + 1, self));
+                    if let Some(n) = above {
+                        (self.layer(n).levels, self.layer(n).were) = ([ALL; 4], [ALL; 4]);
+                    }
+                }
+                if let Some(n) = above {
+                    self.layer(n).spread |= ends;
+                    self.wait(n, SPREAD, 15);
+                }
+            }
+            let [a, b, c, d] = (!now).inside();
+            let beside = now & (a | b | c | d);
+            let l = self.layer(n);
+            l.levels = [now; 4];
+            if beside.any() {
+                l.spread |= beside;
+                self.wait(n, SPREAD, 15);
+            }
+            (open, covered, above) = (now, covers, Some(n));
+        }
+        clear
+    }
+
+    /// Of a chunk alone without any block light: lets all shine in it that does, to go on from there (`go`).
+    pub fn shine(&mut self) {
+        let c = self.v.chunk(0).expect("there is a chunk");
+        for (si, s) in c.sections.iter().enumerate() {
+            if !s.blocks.may_have(|s| light::emission(s) > 0) {
+                continue;
+            }
+            for y in 0..16 {
+                let h = (si as i32 + 1) * 16 + y - self.low;
+                if h < 0 || h >= self.high as i32 {
+                    continue;
+                }
+                let Some(n) = self.enter(((h as usize + 1) * self.deep + 1) * self.wide + 1) else { continue };
+                self.look_at_blocks(n)[2].each(|i| {
+                    let at = At { layer: n, i };
+                    self.set(at, light::emission(self.state(at)));
+                    self.spread_from(at);
+                });
+            }
         }
     }
 
@@ -800,14 +925,38 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
             self.offer(self.beside(at, UP), plain, UP, lvl);
             self.offer(self.beside(at, DOWN), plain, DOWN, lvl);
         }
-        (these & odd).each(|i| {
-            let here = At { layer: n, i };
-            let state = self.state(here);
-            for d in DIRS {
-                if let Some(to) = self.neighbour(here, d) {
-                    self.step(state, to, d, lvl);
+        let odd = these & odd;
+        if odd.any() {
+            // (One by one only to neighbours that are not bright enough yet.)
+            for ((these, over), d) in odd.inside().into_iter().zip(odd.across()).zip([5, 4, 3, 2]) {
+                self.step_from(n, these, n, d, lvl);
+                if over.any() && let Some(to) = self.enter(self.beside(at, d)) {
+                    self.step_from(n, over, to, d, lvl);
                 }
             }
+            for d in [UP, DOWN] {
+                if let Some(to) = self.enter(self.beside(at, d)) {
+                    self.step_from(n, odd, to, d, lvl);
+                }
+            }
+        }
+    }
+
+    /// Light of a level goes to these blocks of layer `to`, each from its neighbour in layer `n` on the other side of
+    /// face `d`, whatever these are.
+    #[inline(always)]
+    fn step_from(&mut self, n: u32, these: Bits, to: u32, d: usize, lvl: u32) {
+        let dark = these & !from(&self.of.layers[to as usize].levels, lvl - 1);
+        dark.each(|i| {
+            let back = match d {
+                5 => i & 0xf0 | i.wrapping_sub(1) & 15,
+                4 => i & 0xf0 | (i + 1) & 15,
+                3 => i.wrapping_sub(16) & 0xff,
+                2 => (i + 16) & 0xff,
+                _ => i,
+            };
+            let state = self.state(At { layer: n, i: back });
+            self.step(state, At { layer: to, i }, d, lvl);
         });
     }
 
@@ -1207,7 +1356,7 @@ mod tests {
             let cubes = crate::world::bricks::Bricks::new(&all, 1 << 14).map(Light::cubes);
             for l in [Some(Light::array(bytes)), cubes, Some(Light::one(9))].into_iter().flatten() {
                 for (y, side) in (0..16).flat_map(|y| (2..6).map(move |side| (y, side))) {
-                    let edge = l.edge(y, side);
+                    let edge = l.side(side)[y];
                     for t in 0..16 {
                         let at = [t, 0xf0 | t, t << 4, t << 4 | 15][side - 2];
                         assert_eq!((edge >> (t * 4) & 15) as u8, l.get(y << 8 | at), "side {side}, layer {y}, {t}");
@@ -1236,7 +1385,7 @@ mod tests {
 
     #[test]
     fn new_land_is_lit_by_the_rules() {
-        for (seed, missing) in [(1, None), (2, None), (3, None), (4, None)] {
+        for (seed, missing) in (1..13).map(|s| (s, None)) {
             let mut n = land(seed, missing);
             for c in n.0.iter_mut().flatten() {
                 relight_chunk_standalone(c);

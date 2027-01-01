@@ -8,7 +8,7 @@
 //! when is in due.rs). Coordinates here use `ly`, the y offset from the bottom
 //! of the stored light (one section below the lowest a chunk has room for, `world::min_y`).
 
-use super::chunk::{Blocks, Chunk, Light};
+use super::chunk::{Chunk, Light};
 use super::dim::Dim;
 use super::flood::{Buffers, Flood, levels_of};
 use crate::data::blocks::registry;
@@ -73,9 +73,6 @@ pub fn opacity(s: u16) -> u8 {
 pub fn emission(s: u16) -> u8 {
     registry().info(s).emission
 }
-
-/// What is where a chunk has no section.
-static NONE: Blocks = Blocks::one(ids::AIR);
 
 // Faces, in vanilla's Direction order.
 pub const DOWN: usize = 0;
@@ -161,41 +158,6 @@ pub fn sky_source<V: LightView + ?Sized>(v: &V, x: i32, z: i32) -> i32 {
         }
     }
     ly
-}
-
-/// The same of all columns of a chunk (z times 16 plus x).
-fn sky_sources(c: &Chunk) -> [i32; 256] {
-    let lys = c.lys();
-    let top = c.column_top(0, 0).min(lys.end);
-    let mut src = [top; 256];
-    // The columns the sky is still open over, and the last block it fell through in each.
-    let mut open: Vec<u8> = (0..=255).collect();
-    let mut above = [ids::AIR; 256];
-    let mut room = [0; 320];
-    let mut ly = top;
-    while !open.is_empty() {
-        // What the light falls into at the bottom of the world lets it out below, whatever its
-        // lower side is like (`findLowestSourceY` looks at pairs of blocks). Only what is
-        // placed there later is looked at with the void below it (`sky_source`).
-        if ly <= lys.start + 16 {
-            open.iter().for_each(|&i| src[i as usize] = lys.start);
-            break;
-        }
-        ly -= 1;
-        let blocks = usize::try_from(ly - 16 >> 4).ok().and_then(|si| c.sections.get(si)).map_or(&NONE, |s| &s.blocks);
-        let mut one = 0;
-        let (layer, states) = blocks.layer((ly & 15) as usize, &mut room, &mut one);
-        open.retain(|&i| {
-            let i = i as usize;
-            let s = states[layer[i] as usize];
-            let falls = (s == ids::AIR && above[i] == ids::AIR) || passes_sky(above[i], s);
-            if falls {
-                (src[i], above[i]) = (ly, s);
-            }
-            falls
-        });
-    }
-    src
 }
 
 /// What lighting changed blocks takes, kept from one time to the next.
@@ -352,62 +314,19 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
 }
 
 fn sky_light_standalone(c: &mut Chunk, buffers: Buffers) -> Buffers {
-    let lys = c.lys();
-    let src = sky_sources(c);
-    let (low, high) = (src.iter().copied().min().unwrap_or(0), src.iter().copied().max().unwrap_or(0));
-    for li in 0..c.sky.len() {
-        let y0 = li as i32 * 16;
-        c.sky[li] = if y0 >= high {
-            Light::one(15)
-        } else if y0 + 16 <= low {
-            Light::one(0)
-        } else {
-            let mut levels = [0; 2048];
-            for (y, layer) in (y0..).zip(levels.as_chunks_mut::<128>().0) {
-                for (two, src) in layer.iter_mut().zip(src.as_chunks::<2>().0) {
-                    *two = (y >= src[0]) as u8 * 15 | (y >= src[1]) as u8 * 240;
-                }
-            }
-            Light::array(levels)
-        };
-    }
-    let mut f = Flood::new(&*c, true, lys.clone(), buffers);
-    for z in 0..16i32 {
-        for x in 0..16i32 {
-            let s = src[(z * 16 + x) as usize];
-            let mut hi = s;
-            for (nx, nz) in [(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)] {
-                if (0..16).contains(&nx) && (0..16).contains(&nz) {
-                    hi = hi.max(src[(nz * 16 + nx) as usize]);
-                }
-            }
-            for y in s..=hi.min(lys.end - 1) {
-                if let Some(at) = f.at(x, y, z) {
-                    f.spread_from(at);
-                }
-            }
-        }
-    }
+    let mut f = Flood::new(&*c, true, c.lys(), buffers);
+    let clear = f.open_sky(c.column_top(0, 0));
     f.go();
-    f.changed().write(c, true)
+    let buffers = f.changed().write(c, true);
+    for l in c.sky.iter_mut().skip((clear as usize).div_ceil(16)) {
+        *l = Light::one(15);
+    }
+    buffers
 }
 
 fn block_light_standalone(c: &mut Chunk, buffers: Buffers) -> Buffers {
     let mut f = Flood::new(&*c, false, c.lys(), buffers);
-    for (si, s) in c.sections.iter().enumerate() {
-        if !s.blocks.may_have(|s| emission(s) > 0) {
-            continue;
-        }
-        for i in 0..4096i32 {
-            let e = emission(s.blocks.get(i as usize));
-            if e > 0
-                && let Some(at) = f.at(i & 15, (si as i32 + 1) * 16 + (i >> 8), i >> 4 & 15)
-            {
-                f.set(at, e);
-                f.spread_from(at);
-            }
-        }
-    }
+    f.shine();
     f.go();
     f.changed().write(c, false)
 }
@@ -452,8 +371,11 @@ pub fn relight_borders<V: LightView + ?Sized>(v: &mut V) {
                     {
                         continue;
                     }
-                    for y in 0..16 {
-                        let (a, b) = (la.edge(y as usize, if east { 5 } else { 3 }), lb.edge(y as usize, if east { 4 } else { 2 }));
+                    let (a, b) = (la.side(if east { 5 } else { 3 }), lb.side(if east { 4 } else { 2 }));
+                    if a == b {
+                        continue;
+                    }
+                    for (y, (a, b)) in (0..16).zip(a.into_iter().zip(b)) {
                         if a == b {
                             continue;
                         }
@@ -531,8 +453,14 @@ mod tests {
             for _ in 0..round * 60 {
                 c.set(rng.i32(0..16), rng.i32(0..70), rng.i32(0..16), kinds[rng.usize(..kinds.len())]);
             }
-            let all = sky_sources(&c);
-            (0..256).for_each(|i| assert_eq!(all[i as usize], sky_source(&c, i & 15, i >> 4), "round {round}, column {i}"));
+            relight_chunk_standalone(&mut c);
+            let bottom = c.lys().start + 16;
+            for i in 0..256 {
+                let (x, z) = (i & 15, i >> 4);
+                let from = sky_source(&c, x, z);
+                assert!((from..c.lys().end).all(|ly| sky(&c, x, ly, z) == 15), "round {round}, column {i}: open from {from} on");
+                assert!(from <= bottom || sky(&c, x, from - 1, z) < 15, "round {round}, column {i}: it ends at {from}");
+            }
         }
         // At the bottom of the world: vanilla 26.4.1 lights the void under a slab in land that is
         // made so, and not under a slab somebody puts there.

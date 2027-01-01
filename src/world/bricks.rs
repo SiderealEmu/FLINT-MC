@@ -498,23 +498,28 @@ impl Bricks {
         }
     }
 
-    /// Sixteen of them in a line from block `at` on, four bits each: from west to east, or from
-    /// north to south.
-    pub fn line(&self, at: usize, east: bool) -> u64 {
-        let step = if east { 1 } else { 16 };
-        let mut line = 0;
-        for four in 0..4 {
-            let (cube, first) = place(at + four * 4 * step);
-            let head = self.head_of(cube);
-            let v = head & (VALUES - 1);
-            let part = if head < VALUES {
-                v as u64 * 0x1111
-            } else {
-                (0..4).rev().fold(0, |all, i| all << 4 | self.within(head >> AT, v as usize, first + if east { i } else { i * 4 }) as u64)
-            };
-            line |= part << (four * 16);
+    /// Those along a side of a section, four bits each: for each layer a row from north to south at the first or
+    /// `last` x (`of_x`), or from west to east at such a z.
+    pub fn side(&self, of_x: bool, last: bool) -> [u64; 16] {
+        let (heads, mut out) = (self.heads(), [0; 16]);
+        // (From one cube of a row to the next, and from one block in a cube to the next.)
+        let (step, aside) = if of_x { (4, 1) } else { (1, 4) };
+        let first = last as usize * 3 * aside;
+        for (layers, out) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            for four in 0..4 {
+                let head = heads[layers * 16 + first + four * step];
+                let v = head & (VALUES - 1);
+                for (y, out) in out.iter_mut().enumerate() {
+                    let part = if head < VALUES {
+                        v as u64 * 0x1111
+                    } else {
+                        (0..4).rev().fold(0, |all, i| all << 4 | self.within(head >> AT, v as usize, y * 16 + first + i * step) as u64)
+                    };
+                    *out |= part << (four * 16);
+                }
+            }
         }
-        line
+        out
     }
 
     /// Which of the values are among `such` (a bit for each value below 64), a bit each: rows of

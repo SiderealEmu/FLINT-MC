@@ -2310,6 +2310,15 @@ pub(super) mod tests {
             }
         }
         eprintln!("land {land:016x}");
+        // And of how bright it is there, sky light and block light.
+        let mut light = 0xcbf29ce484222325u64;
+        for c in &order {
+            let chunks = sink_any.0.lock();
+            for l in chunks[c].sky.iter().chain(chunks[c].block_light.iter()) {
+                l.levels().into_iter().for_each(|two| light = (light ^ two as u64).wrapping_mul(0x100000001b3));
+            }
+        }
+        eprintln!("light {light:016x}");
         let delivered: usize = sink_any.0.lock().values().map(size).sum();
         let kept: usize = g.slots.values().filter_map(|s| s.chunk.as_ref()).map(|c| size(&c.lock().copy())).sum();
         let packed: usize = g
