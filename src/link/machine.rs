@@ -5,7 +5,7 @@
 
 use super::frames::{Frame, Pipe, messages};
 use super::wire::End;
-use super::words::{Answer, Down, State, Up};
+use super::words::{Answer, Down, Home, State, Up};
 use crate::game::{Event, GameHandle, ToGame, post};
 use crate::world::mirror::{Feed, News};
 use rustc_hash::FxHashMap;
@@ -49,7 +49,8 @@ struct Machine {
 struct Closed;
 
 /// Serve a door whose handshake is done, until it goes.
-pub fn serve(pipe: Pipe, game: GameHandle, name: String) -> std::io::Result<()> {
+pub fn serve(pipe: Pipe, game: GameHandle, home: &Home, name: String) -> std::io::Result<()> {
+    let home = home.now();
     let rt = tokio::runtime::Handle::current();
     std::thread::Builder::new().name("flint-link".into()).spawn(move || {
         let _ctx = rt.enter();
@@ -71,7 +72,7 @@ pub fn serve(pipe: Pipe, game: GameHandle, name: String) -> std::io::Result<()> 
             rt: rt.clone(),
         };
         log::info!("The door {name} is open");
-        if rt.block_on(m.run(&mut frames, &mut dones)).is_err() {
+        if rt.block_on(m.run(home, &mut frames, &mut dones)).is_err() {
             log::info!("The door {name} is gone, and {} player(s) with it", m.players.len());
         }
         for (id, _) in &m.players {
@@ -91,13 +92,17 @@ pub fn serve(pipe: Pipe, game: GameHandle, name: String) -> std::io::Result<()> 
 }
 
 impl Machine {
-    async fn run(&mut self, frames: &mut mpsc::UnboundedReceiver<Vec<u8>>, dones: &mut mpsc::UnboundedReceiver<Done>) -> Result<(), Closed> {
+    async fn run(&mut self, home: Home, frames: &mut mpsc::UnboundedReceiver<Vec<u8>>, dones: &mut mpsc::UnboundedReceiver<Done>) -> Result<(), Closed> {
         let mut answers = Vec::new();
         let bell = self.bell.clone();
         // (The first thing a door hears is what world this is.)
-        while !self.game.world.knows_its_spawn() {
-            tokio::time::sleep(IDLE).await;
-        }
+        let facts = loop {
+            match self.game.world.facts() {
+                Some(f) => break f,
+                None => tokio::time::sleep(IDLE).await,
+            }
+        };
+        self.put(&Down::Home(home.into(), facts.into()));
         loop {
             let more = self.tell(&mut answers).await?;
             let wait = if more {

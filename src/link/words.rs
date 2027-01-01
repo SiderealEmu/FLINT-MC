@@ -1,10 +1,12 @@
 //! What goes over a link, in both directions.
 
+use crate::game::features::{self, Features};
 use crate::game::links::Link;
 use crate::game::{Control, Event, GameHandle, JoinInfo, Listed, Listing, ToGame};
 use crate::plugin::server_menu::Menu;
 use crate::text::Text;
-use crate::world::mirror::{Ask, News};
+use crate::world::dimgen::Listed as Dimension;
+use crate::world::mirror::{Ask, Facts, News};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -25,6 +27,8 @@ pub enum Up {
 /// A machine speaks.
 #[derive(Serialize, Deserialize)]
 pub enum Down {
+    /// The first thing it says.
+    Home(Box<Home>, Box<Facts>),
     State(Box<State>),
     Land(News),
     Answer(u64, Answer),
@@ -43,6 +47,37 @@ pub enum Answer {
     Menu(Menu),
     /// The game is not there any more.
     None,
+}
+
+/// What the door cannot know of the world by itself, as nothing is in its own folder.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Home {
+    dims: Vec<Dimension>,
+    features: Features,
+    pub hardcore: bool,
+    /// The tags of Java's games, if data packs have changed them (`data::java_tags`).
+    tags: Option<Vec<u8>>,
+}
+
+impl Home {
+    pub fn of(cfg: &crate::config::Config) -> std::io::Result<Home> {
+        let gen_settings = crate::world::gen_settings_of(std::path::Path::new(&cfg.world));
+        let dims = crate::world::dimgen::list(gen_settings.as_ref()).map_err(std::io::Error::other)?;
+        Ok(Home { dims, features: features::world(), hardcore: cfg.hardcore, tags: None })
+    }
+
+    /// The same as it is now.
+    pub fn now(&self) -> Home {
+        Home { tags: crate::data::java_tags().map(|t| t.to_vec()), ..self.clone() }
+    }
+
+    /// Before anything else is made of the world: this program is one for it now.
+    pub fn settle(&self) -> std::io::Result<()> {
+        crate::world::dim::install(&self.dims).map_err(std::io::Error::other)?;
+        features::set_world(self.features);
+        crate::data::set_java_tags(self.tags.clone().map(Arc::new));
+        Ok(())
+    }
 }
 
 /// An event is shared by all who are told it.

@@ -101,7 +101,7 @@ fn args() -> Vec<String> {
 
 /// What `flint --version` says. The builds people download also name the commit they were made
 /// from (GitHub's workflow sets FLINT_COMMIT): several of them can have the same number.
-fn version() -> String {
+pub fn version() -> String {
     let commit = option_env!("FLINT_COMMIT").and_then(|c| c.get(..8)).map_or_else(String::new, |c| format!("commit {c}, "));
     format!("Flint {} ({commit}plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION)
 }
@@ -274,19 +274,21 @@ fn main() {
     }
     let world_dir = std::path::Path::new(&cfg.world);
     // (In a live update the old server still runs the world: `run` does it later.)
-    if !upgrade::taking_over()
+    // (A door has no world of its own.)
+    let own_world = !upgrade::taking_over() && start.door.is_none();
+    if own_world
         && let Err(e) = backup::restore::go_on(world_dir)
     {
         log::error!("cannot finish taking \"{}\" back to a backup: {e}", cfg.world);
         std::process::exit(1);
     }
-    if !upgrade::taking_over()
+    if own_world
         && let Err(e) = world::crossing::shell::at_start(world_dir)
     {
         log::error!("cannot take over the world: {e}");
         std::process::exit(1);
     }
-    if !upgrade::taking_over()
+    if own_world
         && let Err(e) = world::datafix::folder::upgrade_world(world_dir)
     {
         log::error!("cannot open world \"{}\": {e}", cfg.world);
@@ -322,6 +324,11 @@ fn main() {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").on_thread_park(memory::rest).build().expect("tokio runtime");
+    if let Some(to) = &start.door {
+        let code = rt.block_on(link::program::run(cfg, to));
+        logger::finish();
+        std::process::exit(code);
+    }
     let code = rt.block_on(run(cfg, start, plugins, test.map(|(part, _)| Arc::new(part)), again));
     logger::finish();
     if code != 0 {
@@ -630,6 +637,12 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
                 open.push("Bedrock Edition");
             }
             Err(e) => shut.push(("Bedrock Edition", upgrade::no_port(&cfg.bedrock.bind, "UDP", "[bedrock]", &e))),
+        }
+    }
+    if !cfg.link.bind.is_empty() {
+        match link::program::listen(&cfg, game.clone()).await {
+            Ok(addr) => log::info!("Doors to this world can be opened through {addr} (an experiment)"),
+            Err(e) => log::error!("No door can be opened to this world: {e}"),
         }
     }
     let nobody = open.is_empty() && !shut.is_empty();

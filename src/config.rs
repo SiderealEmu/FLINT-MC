@@ -181,6 +181,7 @@ pub struct Config {
     pub status_heartbeat_interval: u32,
     pub rcon: RconConfig,
     pub proxy: ProxyConfig,
+    pub link: LinkConfig,
     pub plugins: PluginsConfig,
     pub replays: ReplaysConfig,
     pub combat: CombatConfig,
@@ -677,6 +678,16 @@ impl Default for RconConfig {
     }
 }
 
+/// One world on several machines (docs/elastic-scaling.md), an experiment: it is not in the file a new server gets.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct LinkConfig {
+    /// Where doors reach this server (`flint --door`). Empty: none do.
+    pub bind: String,
+    /// What a door and its server both know.
+    pub secret: String,
+}
+
 /// Behind a proxy (net/proxy.rs).
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -862,6 +873,7 @@ impl Default for Config {
             status_heartbeat_interval: 0,
             rcon: RconConfig::default(),
             proxy: ProxyConfig::default(),
+            link: LinkConfig::default(),
             plugins: PluginsConfig::default(),
             replays: ReplaysConfig::default(),
             combat: CombatConfig::default(),
@@ -1453,7 +1465,7 @@ pub fn pack_list(s: &str) -> Vec<String> {
 
 /// A settings file without its remarks, passwords and keys, and without paths to files that hold some.
 fn blank_secrets(text: &str) -> Result<String, String> {
-    const SECRETS: [&[&str]; 7] = [&["rcon", "password"], &["management_server_secret"], &["management_server_tls_keystore"], &["management_server_tls_keystore_password"], &["skins", "mineskin_key"], &["text_filtering_config"], &["bedrock", "tls_key"]];
+    const SECRETS: [&[&str]; 9] = [&["rcon", "password"], &["proxy", "velocity_secret"], &["link", "secret"], &["management_server_secret"], &["management_server_tls_keystore"], &["management_server_tls_keystore_password"], &["skins", "mineskin_key"], &["text_filtering_config"], &["bedrock", "tls_key"]];
     let mut file: toml::Table = toml::from_str(text).map_err(|e| e.message().to_string())?;
     for path in SECRETS {
         let (key, tables) = path.split_last().expect("none is empty");
@@ -1500,7 +1512,7 @@ impl Config {
 
     /// Whether the settings hold a password or a key.
     pub fn holds_secrets(&self) -> bool {
-        [&self.rcon.password, &self.proxy.velocity_secret, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
+        [&self.rcon.password, &self.proxy.velocity_secret, &self.link.secret, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
     }
 
     /// The file these were read from, without passwords and keys: for a journal of the game.

@@ -179,3 +179,17 @@ pub mod once_if {
         Ok(Option::<Came<T>>::deserialize(d)?.map(|c| c.0))
     }
 }
+
+/// JSON as its own text. (The form recordings have says what it is by where it stands.)
+pub mod json {
+    use super::*;
+    use serde_json::Value;
+
+    pub fn serialize<S: Serializer>(v: &Value, s: S) -> Result<S::Ok, S::Error> {
+        v.to_string().serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+        serde_json::from_str(&String::deserialize(d)?).map_err(D::Error::custom)
+    }
+}

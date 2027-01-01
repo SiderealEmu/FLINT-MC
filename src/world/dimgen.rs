@@ -105,11 +105,13 @@ pub fn terrain(gen_settings: Option<&Compound>, d: Dim) -> Result<Option<Terrain
 }
 
 /// A dimension the world is made of.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Listed {
     /// With its namespace.
     pub key: String,
     /// The dimension type's id, without `minecraft:`.
     pub type_id: String,
+    #[serde(with = "crate::link::wire::json")]
     pub ty: Value,
     /// False for one of vanilla's three the world was made without.
     pub there: bool,

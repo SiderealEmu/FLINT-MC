@@ -451,13 +451,8 @@ impl Told {
 }
 
 impl World {
-    /// Whether the search for a new world's spawn is over.
-    pub fn knows_its_spawn(&self) -> bool {
-        !self.spawn.spawn.lock().searching
-    }
-
     /// What it says of itself. None: it does not know its spawn yet.
-    fn facts(&self) -> Option<Facts> {
+    pub fn facts(&self) -> Option<Facts> {
         let spawn = self.spawn.spawn.lock();
         (!spawn.searching).then(|| Facts {
             dim: self.dim,

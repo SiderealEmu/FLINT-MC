@@ -2,11 +2,11 @@
 
 use super::frames::{Frame, Pipe, messages};
 use super::wire::End;
-use super::words::{Answer, Down, Up};
+use super::words::{Answer, Down, Home, Up};
 use crate::game::{EventTx, GameHandle, JoinInfo, ToGame, post};
 use crate::plugin::server_menu::Menu;
 use crate::text::Text;
-use crate::world::mirror::{Ask, News, Packs};
+use crate::world::mirror::{Ask, Packs};
 use crate::world::{World, Worlds};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
@@ -36,12 +36,19 @@ pub struct Desk {
     /// The machine is gone.
     shut: AtomicBool,
     pub gone: Notify,
+    /// The door is to close.
+    close: Notify,
 }
 
 impl Desk {
     /// A player's "Allow Server Listings" option changed.
     pub fn listed(&self, id: i32, allows: bool) {
         self.listed.lock().push((id, allows));
+    }
+
+    /// Everybody is sent home.
+    pub fn shut(&self) {
+        self.close.notify_one();
     }
 
     fn waits(&self, w: Waits) -> u64 {
@@ -75,15 +82,17 @@ impl Desk {
 }
 
 /// The game behind a link whose handshake is done.
-pub async fn open(pipe: Pipe, packs: Packs) -> Result<GameHandle> {
+/// `settle`: what has to be done first with what the machine says of its world.
+pub async fn open(pipe: Pipe, packs: Packs, settle: impl FnOnce(&Home) -> Result<()>) -> Result<(GameHandle, Home)> {
     let Pipe { out, mut frames } = pipe;
     let first = frames.recv().await.ok_or(ErrorKind::UnexpectedEof)?;
     let mut first = messages(&first);
     let mut reads = End::new(None);
     // (The world comes first, as soon as the machine knows where it begins.)
-    let Down::Land(News::Facts(facts)) = read(&mut reads, first.next().flatten())? else {
+    let Down::Home(home, facts) = read(&mut reads, first.next().flatten())? else {
         return Err(Error::new(ErrorKind::InvalidData, "the machine does not say what world it has"));
     };
+    settle(&home)?;
     let (ask, asks) = mpsc::unbounded_channel();
     let desk = Arc::new(Desk::default());
     let world = World::mirror(&facts, packs, ask);
@@ -104,7 +113,7 @@ pub async fn open(pipe: Pipe, packs: Packs) -> Result<GameHandle> {
         }
         door.desk.shuts();
     })?;
-    Ok(game)
+    Ok((game, *home))
 }
 
 fn read(end: &mut End, m: Option<&[u8]>) -> Result<Down> {
@@ -160,8 +169,10 @@ struct Door {
 impl Door {
     async fn run(&mut self, frames: &mut mpsc::UnboundedReceiver<Vec<u8>>) -> Result<()> {
         let mut tidied = Instant::now();
+        let desk = self.desk.clone();
         loop {
             let f = tokio::select! {
+                _ = desk.close.notified() => return Ok(()),
                 f = frames.recv() => match f {
                     Some(f) => Some(f),
                     None => return Ok(()),
@@ -196,6 +207,7 @@ impl Door {
 
     fn take(&mut self, d: Down) -> Result<()> {
         match d {
+            Down::Home(..) => {}
             Down::State(s) => s.put(&self.game),
             Down::Land(n) => self.worlds.hear(n).map_err(|e| Error::new(ErrorKind::InvalidData, e))?,
             Down::Answer(n, a) => {
@@ -212,7 +224,12 @@ impl Door {
                     _ => {}
                 }
             }
-            Down::Event(e) => self.batch.push(e),
+            Down::Event(e) => {
+                if let crate::game::Event::Tags(body) = &*e {
+                    crate::data::set_java_tags(Some(body.clone()));
+                }
+                self.batch.push(e);
+            }
             Down::To(all) => {
                 for (id, list) in all {
                     let Some(tx) = self.players.get(&id) else { continue };
