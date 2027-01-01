@@ -741,6 +741,9 @@ impl Dress {
 /// A glide begins with this, wherever it goes.
 const START: u64 = 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS;
 
+/// What else has a client make up anew how a bone stands.
+const AFRESH: u64 = 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE | 1 << meta::ITEM_DISPLAY_ITEM_STACK;
+
 impl Dress {
     /// Which values of a bone are others than they were for `old`. `k`: the first one has the name;
     /// `hand`: what it holds in that hand is all there is of it.
@@ -957,11 +960,14 @@ impl Body {
                 self.bones[k] = Told { from, to: if there { from } else { to }, start: now, until, ..told };
             }
             let mut dirty = if dressed { self.dress.unlike(&was, k, k.checked_sub(self.shape.drawn.len())) } else { 0 };
-            if glide.is_some() && !there {
+            // `Display.tick`: with another item or brightness a client has the bone glide from where it
+            // is, but by the clock of the glide before. So they come with the start of a new one.
+            if glide.is_some() && !there || dirty & AFRESH != 0 {
                 // What is new of how it is to stand, and that a glide begins: now, from where the
                 // client has the bone.
                 let b = &mut self.bones[k];
-                let (old, new) = (b.sent, (b.to, b.until - now));
+                (b.from, b.start) = (from, now);
+                let (old, new) = (b.sent, (b.to, b.until.saturating_sub(now)));
                 b.sent = new;
                 dirty |= START
                     | u64::from(old.0.at != new.0.at) << meta::DISPLAY_TRANSLATION

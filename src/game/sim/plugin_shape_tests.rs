@@ -63,6 +63,15 @@ struct Client {
     events: Vec<Arc<Event>>,
 }
 
+/// `Display.RENDER_STATE_IDS` as far as bones have them, and what `ItemDisplay` adds.
+const AFRESH: u64 = 1 << meta::DISPLAY_TRANSLATION
+    | 1 << meta::DISPLAY_SCALE
+    | 1 << meta::DISPLAY_LEFT_ROTATION
+    | 1 << meta::DISPLAY_RIGHT_ROTATION
+    | 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE
+    | 1 << meta::ITEM_DISPLAY_ITEM_STACK
+    | 1 << meta::ITEM_DISPLAY_ITEM_DISPLAY;
+
 impl Client {
     fn new(rx: Rx) -> Client {
         Client { rx, now: 0, shown: Vec::new(), hidden: Vec::new(), bones: BTreeMap::new(), data: BTreeMap::new(), sent: 0, events: Vec::new() }
@@ -104,19 +113,29 @@ impl Client {
                         let MobUpdate::Data { id, data, dirty, .. } = u else { continue };
                         let Some((has, told)) = self.data.get_mut(id) else { continue };
                         *told |= dirty;
-                        let was = has.clone();
                         for i in (0..has.len()).filter(|i| dirty >> i & 1 != 0) {
                             has[i] = data.get(i as u8).clone();
                         }
-                        let has = has.clone();
-                        if self.bones.contains_key(id) && dirty & 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0 {
-                            let from = self.bone(*id);
-                            let Value::Int(ticks) = at(&has, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION) else { panic!("not a number") };
-                            self.bones.insert(*id, (from, placed(&has), self.now, ticks as u32));
-                            self.sent += 1;
-                        } else if self.bones.contains_key(id) {
-                            assert_eq!(placed(&was), placed(&has), "it would jump");
+                        if !self.bones.contains_key(id) {
+                            continue;
                         }
+                        // `Display.onSyncedDataUpdated` and `tick`: the clock starts when it is told to, how
+                        // long it runs is a value like others, and with any of `AFRESH` the bone goes from
+                        // where it is to where it is to stand, by that clock.
+                        let to = placed(has);
+                        let Value::Int(ticks) = at(has, meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION) else { panic!("not a number") };
+                        let is = self.bone(*id);
+                        let b = self.bones.get_mut(id).unwrap();
+                        if dirty & 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS != 0 {
+                            b.2 = self.now;
+                            self.sent += 1;
+                        }
+                        b.3 = ticks as u32;
+                        if dirty & AFRESH != 0 {
+                            (b.0, b.1) = (if ticks == 0 { to } else { is }, to);
+                        }
+                        let jump = body::apart(&is, &self.bone(*id), 1.0);
+                        assert!(jump < 0.01, "tick {}, bone {id}: jumps {jump} blocks, told {dirty:b}", self.now);
                     }
                 }
                 _ => {}
@@ -337,6 +356,31 @@ fn formulas_are_followed() {
     s.mobs.list.get_mut(&id).unwrap().fire_ticks = 200;
     step(&mut s, &mut c, 6);
     assert!((swing(c.bone(id + 3)) - 90.0).abs() < 0.5, "{}", swing(c.bone(id + 3)));
+}
+
+/// A hit colours its bones at once, and those on their way go on from where they are.
+#[test]
+fn a_hit_on_the_way_moves_nothing() {
+    let (mut s, _content) = zoo("shape_hit_on_the_way");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 8.5]);
+    let mut c = Client::new(rx);
+    let id = new(&mut s, "zoo:strider", 0.5, 0.5, Some("{NoAI:1b}"));
+    step(&mut s, &mut c, 20);
+    let (mut worst, mut coloured) = (0.0f32, 0);
+    for k in 0..200 {
+        let m = s.mobs.list.get_mut(&id).unwrap();
+        m.pos[2] += 0.05;
+        if k % 11 == 0 {
+            m.hurt_time = 5;
+        }
+        step(&mut s, &mut c, 1);
+        let item = |u: &&MobUpdate| matches!(u, MobUpdate::Data { dirty, .. } if dirty >> meta::ITEM_DISPLAY_ITEM_STACK & 1 != 0);
+        coloured += c.updates().filter(item).count();
+        if k >= 20 {
+            worst = worst.max(c.off(&s.mobs.list[&id]));
+        }
+    }
+    assert!(coloured > 30 && worst < 0.05, "{coloured} bones coloured, {worst} blocks off");
 }
 
 /// What it holds is in the hands its shape has: of displays for Java clients, which are told
