@@ -220,7 +220,7 @@ impl Sim {
         self.tell_live_stats();
     }
 
-    pub(super) fn tell_live_stats(&mut self) {
+    fn tell_live_stats(&mut self) {
         let lines = self.live_lines();
         self.cmd.live.told = Some(Instant::now());
         for id in self.cmd.live.shown.keys().copied().collect::<Vec<_>>() {

@@ -247,7 +247,7 @@ impl Sim {
             self.close_screen(v, true);
         }
         self.enter(here);
-        Ok(self.plugins.stashes.remove(&self.worlds.overworld.dir, s))
+        Ok(self.plugins.stashes.remove(s))
     }
 
     /// A plugin changed what this player has: they are saved with the stashes that plugins change.
@@ -262,7 +262,7 @@ impl Sim {
     pub(super) fn save_stashes_and_movers(&mut self) {
         let movers = self.plugins.stashes.movers();
         for p in self.players.all().filter(|p| movers.contains(&p.snap.uuid)) {
-            self.save_player(p, false);
+            self.save_player_soon(p);
         }
         self.save_stashes(false);
     }

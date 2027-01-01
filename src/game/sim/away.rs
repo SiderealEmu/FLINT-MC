@@ -152,10 +152,13 @@ impl Sim {
 
     /// Have the files of all who are here written, each as they are now.
     pub(super) fn save_players_soon(&self) {
-        for p in self.players.all() {
-            let path = player::data_path(&self.world.dir, &p.snap.uuid);
-            self.aways.files.ask(p.snap.uuid, Job { path, data: Data::Rest(Box::new(p.save_later())), seen: None });
-        }
+        self.players.all().for_each(|p| self.save_player_soon(p));
+    }
+
+    /// The same for one of them.
+    pub(super) fn save_player_soon(&self, p: &Player) {
+        let path = player::data_path(&self.world.dir, &p.snap.uuid);
+        self.aways.files.ask(p.snap.uuid, Job { path, data: Data::Rest(Box::new(p.save_later())), seen: None });
     }
 
     fn write_player(&self, uuid: Uuid, data: Arc<Compound>, seen: Option<u64>, now: bool) {
