@@ -146,11 +146,12 @@ impl Sim {
             of.iter().flat_map(|(id, all)| all.keys().filter(|k| k.0 == plugin).map(|k| (*id, k.1.clone()))).collect()
         }
         let (bars, pictures, marks) = (named(&sc.bars, plugin), named(&sc.pictures, plugin), named(&sc.marks, plugin));
+        let items = named(&sc.items, plugin);
         let held: Vec<i32> = sc.held.iter().filter(|(_, by)| *by == plugin).map(|(id, _)| *id).collect();
         for (id, name) in bars {
             self.remove_boss_bar(plugin, id, &name);
         }
-        for (id, name) in pictures {
+        for (id, name) in pictures.into_iter().chain(items) {
             self.hide_picture(plugin, id, &name);
         }
         for (id, name) in marks {
