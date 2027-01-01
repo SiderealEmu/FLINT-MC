@@ -61,12 +61,20 @@ impl PackTold {
 }
 
 impl Play {
+    /// The player came through Velocity.
+    pub(super) fn through_velocity(&self) -> bool {
+        self.pack_told.as_ref().is_some_and(|t| t.at.velocity)
+    }
+
     /// A live update brought the client here: whether the pack it has will do.
     pub(super) fn offer_pack_again(&mut self, cfg: &Config) {
         let (Some(told), Some(p)) = (&mut self.pack_told, now()) else { return };
         let Offer::New(old) = offer(&told.offered, self.has_pack, p.id, p.means) else { return };
         told.offered = Some((p.id.to_string(), p.means));
         let url = plugin_pack_url(cfg, &told.at, &p.sha1);
+        if url.is_empty() {
+            return;
+        }
         push_plugin_pack(&mut self.c, cb::PLAY_RESOURCE_PACK_PUSH, p, &url, cfg.plugins.require_pack);
         // (In this order: a game that waits for a download goes on with what it has until then.)
         if let Some(old) = old {

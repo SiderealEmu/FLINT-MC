@@ -180,6 +180,7 @@ pub struct Config {
     /// Seconds between status notifications to management connections (0: none).
     pub status_heartbeat_interval: u32,
     pub rcon: RconConfig,
+    pub proxy: ProxyConfig,
     pub plugins: PluginsConfig,
     pub replays: ReplaysConfig,
     pub combat: CombatConfig,
@@ -676,6 +677,50 @@ impl Default for RconConfig {
     }
 }
 
+/// Behind a proxy (net/proxy.rs).
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct ProxyConfig {
+    /// What Velocity signs its word with. Not empty: Java players come through Velocity alone.
+    pub velocity_secret: String,
+    /// Where WaterdogPE connects from. Not empty: Bedrock players come from there alone.
+    pub waterdog_addresses: String,
+    /// Where games behind Velocity reach this server's Java port, for packs.
+    pub java_pack_address: String,
+}
+
+impl ProxyConfig {
+    /// Java players come through Velocity.
+    pub fn velocity(&self) -> bool {
+        !self.velocity_secret.is_empty()
+    }
+
+    /// `java_pack_address`, taken apart.
+    pub fn packs(&self) -> Result<Option<(String, u16)>, String> {
+        let text = self.java_pack_address.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let (host, port) = text.rsplit_once(':').filter(|(h, _)| !h.contains(':') || h.starts_with('[') && h.ends_with(']')).unwrap_or((text, "25565"));
+        let host = host.trim_start_matches('[').trim_end_matches(']');
+        let port = port.parse::<u16>().ok().filter(|p| *p != 0);
+        match port.filter(|p| crate::java::http::pack_url(host, *p, "").is_some()) {
+            Some(port) => Ok(Some((host.to_string(), port))),
+            None => Err(format!("java_pack_address = \"{text}\": it is an address and a port, like play.example.org:25566")),
+        }
+    }
+
+    fn check(&self) -> Result<(), String> {
+        // A file that somebody copied a line of into the settings may bring its line's end along: both sides
+        // would have other secrets, and nobody would see why.
+        if self.velocity_secret.trim() != self.velocity_secret {
+            return Err("velocity_secret begins or ends with a blank: it is the text of Velocity's forwarding.secret alone".into());
+        }
+        crate::net::proxy::Addresses::read(&self.waterdog_addresses).map_err(|e| format!("waterdog_addresses: {e}"))?;
+        self.packs().map(drop)
+    }
+}
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct JavaConfig {
@@ -816,6 +861,7 @@ impl Default for Config {
             management_server_tls_keystore_password: String::new(),
             status_heartbeat_interval: 0,
             rcon: RconConfig::default(),
+            proxy: ProxyConfig::default(),
             plugins: PluginsConfig::default(),
             replays: ReplaysConfig::default(),
             combat: CombatConfig::default(),
@@ -1127,6 +1173,22 @@ enabled = false
 bind = "0.0.0.0:25575"
 password = ""
 
+# Behind a proxy that makes one network out of several servers: Velocity for Java players, WaterdogPE
+# for Bedrock players. Read docs/proxies.md first: a server behind a proxy believes what the proxy says
+# of its players, so nobody else may be able to say it.
+[proxy]
+# The text of Velocity's file forwarding.secret, with player-info-forwarding-mode = "modern" in
+# velocity.toml. Java players can then only join through Velocity. Empty: no Velocity.
+velocity_secret = ""
+# The addresses or networks WaterdogPE connects from, comma-separated ("10.0.0.5, 10.1.0.0/24"), with
+# use_login_extras: true in its config.yml. Bedrock players can then only join from there.
+# Empty: no WaterdogPE.
+waterdog_addresses = ""
+# Where the games of players behind Velocity reach this server's own Java port, to download the
+# packs of plugins and looks ("play.example.org:25566"): Velocity passes no downloads on. Empty: only
+# players on the same network as this server are offered those packs.
+java_pack_address = ""
+
 # Recordings: /replay start records what everybody does, /replay plays it back on Java and
 # Bedrock alike (docs/replays.md). Nothing is recorded unless somebody starts it.
 [replays]
@@ -1400,7 +1462,7 @@ impl Config {
 
     /// Whether the settings hold a password or a key.
     pub fn holds_secrets(&self) -> bool {
-        [&self.rcon.password, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
+        [&self.rcon.password, &self.proxy.velocity_secret, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
     }
 
     /// What a settings file says.
@@ -1410,6 +1472,7 @@ impl Config {
         cfg.combat.rules()?;
         cfg.anticheat.rules()?;
         cfg.looks.read(&cfg.combat)?;
+        cfg.proxy.check()?;
         Ok(cfg)
     }
 
@@ -1427,7 +1490,11 @@ impl Config {
                     let _ = std::fs::write(path, DEFAULT_FILE);
                     return Self::parse("");
                 };
-                let moved = vanilla::take_over(&bytes);
+                let mut moved = vanilla::take_over(&bytes);
+                if let Some((text, news)) = vanilla::behind_velocity(theirs.parent().unwrap_or(Path::new(".")), &moved.text) {
+                    moved.text = text;
+                    moved.news.push(news);
+                }
                 let mut cfg = Self::parse(&moved.text)?;
                 (cfg.remarks, cfg.news) = (moved.remarks, moved.news);
                 cfg.remarks.extend(vanilla::beside(theirs.parent().unwrap_or(Path::new("."))));
@@ -1536,6 +1603,25 @@ mod tests {
         }
         assert_eq!(read("[combat]\nrules = \"bedrock\"\nbedrock_offhand = \"Java\""), Ok(true));
         assert!(read("[combat]\nbedrock_offhand = \"any\"").is_err());
+    }
+
+    /// A mistake in what says whom to believe stops the start.
+    #[test]
+    fn the_proxy_section_is_read() {
+        let read = |line: &str| Config::parse(&format!("[proxy]\n{line}")).map(|c| c.proxy);
+        let none = Config::parse(DEFAULT_FILE).unwrap();
+        assert!(!none.proxy.velocity() && none.proxy.waterdog_addresses.is_empty() && !none.holds_secrets());
+        assert!(read("velocity_secret = \"x\"").unwrap().velocity() && Config::parse("[proxy]\nvelocity_secret = \"x\"").unwrap().holds_secrets());
+        assert!(read("velocity_secret = \"x\\n\"").is_err());
+        assert!(read("waterdog_addresses = \"10.0.0.5, 10.1.0.0/24\"").is_ok() && read("waterdog_addresses = \"everybody\"").is_err());
+        let packs = |at: &str| read(&format!("java_pack_address = \"{at}\"")).map(|p| p.packs().unwrap());
+        let at = |host: &str, port| Ok(Some((host.to_string(), port)));
+        assert_eq!(packs(""), Ok(None));
+        assert_eq!((packs("play.example.org:25566"), packs("play.example.org")), (at("play.example.org", 25566), at("play.example.org", 25565)));
+        assert_eq!((packs("[2001:db8::1]:25566"), packs("[2001:db8::1]")), (at("2001:db8::1", 25566), at("2001:db8::1", 25565)));
+        for bad in ["play.example.org:", "play.example.org:0", "http://play.example.org", ":25565"] {
+            assert!(packs(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

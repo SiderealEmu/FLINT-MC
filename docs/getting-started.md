@@ -175,7 +175,7 @@ Flint automatically brings over your Overworld/Nether/End (including Paper/Spigo
 
 The same works in the folder of a Bedrock Dedicated Server, see [Bring a Bedrock world](#bring-a-bedrock-world).
 
-Paper/Spigot `.jar` plugins and `bukkit.yml`/`spigot.yml` don't transfer; Flint lists any `.jar` files it sees and points to built-in or Flint equivalents ([see the Paper migration guide](../plugin-sdk/guide/paper.md#where-the-well-known-plugins-work-is)). Permissions and groups are built in. *(Proxy setups like Velocity/BungeeCord aren't supported yet.)*
+Paper/Spigot `.jar` plugins and `bukkit.yml`/`spigot.yml` don't transfer; Flint lists any `.jar` files it sees and points to built-in or Flint equivalents ([see the Paper migration guide](../plugin-sdk/guide/paper.md#where-the-well-known-plugins-work-is)). Permissions and groups are built in. Velocity and WaterdogPE networks work too, see [Behind Velocity or WaterdogPE](proxies.md); BungeeCord doesn't.
 
 ## 6. Turn on backups
 

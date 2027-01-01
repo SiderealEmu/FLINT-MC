@@ -17,7 +17,9 @@
 //!
 //! Whoever is not the game itself (a proxy in between, a bot) may not take words that come
 //! early. An address whose connection ends before it has answered everything is asked
-//! step by step from then on.
+//! step by step from then on. So is everybody behind Velocity: it holds the world back until the
+//! game is ready, but not the kinds of packets that the configuration has too, and those then
+//! reach the game before the world does.
 
 use super::*;
 use crate::java::conn::farewell::Listens;

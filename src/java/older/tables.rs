@@ -189,6 +189,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("login_finished", "game_profile"),
     ("setup_compression", "login_compression"),
     ("key", "hello"),
+    ("custom_query_answer", "custom_query"),
     ("mount_screen_open", "horse_screen_open"),
     ("set_held_slot", "set_carried_item"),
     ("resource_pack_push", "resource_pack"),

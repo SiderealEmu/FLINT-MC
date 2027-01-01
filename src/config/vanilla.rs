@@ -381,10 +381,12 @@ pub fn take_over(bytes: &[u8]) -> Moved {
 pub fn beside(dir: &Path) -> Vec<String> {
     let read = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default();
     let mut out = Vec::new();
-    if is_on(&read("config/paper-global.yml"), &["proxies", "velocity", "enabled"]) || is_on(&read("spigot.yml"), &["settings", "bungeecord"]) {
+    if is_on(&read("config/paper-global.yml"), &["proxies", "velocity", "enabled"]) && secret_of_velocity(dir).is_none() {
+        out.push("This server was behind Velocity, and its secret could not be read from config/paper-global.yml: write it into flint.toml, as velocity_secret under [proxy] (docs/proxies.md). Until then nobody can join through the proxy".into());
+    } else if is_on(&read("spigot.yml"), &["settings", "bungeecord"]) && secret_of_velocity(dir).is_none() {
         out.push(
-            "This server was behind a proxy (Velocity or BungeeCord), which vouched for the players. Flint does not understand what such a proxy says of them: \
-             everybody comes with the proxy's address and another UUID, and with online_mode = false whoever reaches this port joins under any name"
+            "This server was behind a proxy that uses BungeeCord's old way to vouch for players, which anybody can imitate. Flint does not take it: everybody comes with the proxy's address \
+             and another UUID, and with online_mode = false whoever reaches this port joins under any name. Use Velocity with its \"modern\" forwarding (docs/proxies.md)"
                 .into(),
         );
     }
@@ -395,15 +397,46 @@ pub fn beside(dir: &Path) -> Vec<String> {
     out
 }
 
+/// The secret that a Paper server behind Velocity shares with it.
+fn secret_of_velocity(dir: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join("config/paper-global.yml")).ok()?;
+    let of = |name| value(&text, &["proxies", "velocity", name]);
+    let secret = match of("secret").filter(|_| of("enabled") == Some("true"))? {
+        v if v.len() > 1 && v.starts_with('\'') && v.ends_with('\'') => v[1..v.len() - 1].replace("''", "'"),
+        v if v.len() > 1 && v.starts_with('"') && v.ends_with('"') && !v.contains('\\') => v[1..v.len() - 1].to_string(),
+        v if v.starts_with(['"', '\'', '|', '>', '&', '*', '!']) => return None,
+        v => v.to_string(),
+    };
+    Some(secret).filter(|s| !s.is_empty())
+}
+
+/// A Paper server that was behind Velocity stays there: `text`, the new flint.toml, with its secret, and what to
+/// say of it.
+pub fn behind_velocity(dir: &Path, text: &str) -> Option<(String, String)> {
+    let mut text = set_in(text, "proxy", "velocity_secret", &toml_string(&secret_of_velocity(dir)?));
+    // Behind a proxy Paper's own online-mode is off; whether accounts were checked its other file says.
+    let paper = std::fs::read_to_string(dir.join("config/paper-global.yml")).unwrap_or_default();
+    if value(&paper, &["proxies", "velocity", "online-mode"]) != Some("false") {
+        text = set_in(&text, "", "online_mode", "true");
+    }
+    Config::parse(&text).ok()?;
+    Some((text, "This server was behind Velocity, and its secret is in flint.toml now: Java players join through the proxy as before, and only through it (docs/proxies.md)".into()))
+}
+
 /// Whether a setting in a YAML file is `true`, by the names on the way to it.
 fn is_on(text: &str, path: &[&str]) -> bool {
+    value(text, path) == Some("true")
+}
+
+/// What a setting in a YAML file is, as it stands there.
+fn value<'a>(text: &'a str, path: &[&str]) -> Option<&'a str> {
     let mut at: Vec<(usize, &str)> = Vec::new();
-    text.lines().any(|line| {
+    text.lines().find_map(|line| {
         let l = line.trim_start();
-        let Some((key, value)) = l.split_once(':').filter(|_| !l.starts_with(['#', '-'])) else { return false };
+        let (key, value) = l.split_once(':').filter(|_| !l.starts_with(['#', '-']))?;
         at.retain(|(depth, _)| *depth < line.len() - l.len());
         at.push((line.len() - l.len(), key.trim_matches(['"', '\''])));
-        value.split(" #").next().is_some_and(|v| v.trim() == "true") && at.iter().map(|a| a.1).eq(path.iter().copied())
+        at.iter().map(|a| a.1).eq(path.iter().copied()).then(|| value.split(" #").next().unwrap_or_default().trim())
     })
 }
 
@@ -504,6 +537,27 @@ mod tests {
         let (cfg, m) = moved("server-name=Ours\nserver-port=19140\nserver-portv6=19133\nlevel-name=my world\ngamemode=creative\ndifficulty=hard\nmax-players=7\nplayer-idle-timeout=30\nlevel-seed=");
         assert_eq!((&*cfg.bedrock.bind, &*cfg.world, &*cfg.gamemode, &*cfg.difficulty, cfg.max_players), ("0.0.0.0:19140", "worlds/my world", "creative", "hard", 7));
         assert!(m.remarks.is_empty(), "{:?}", m.remarks);
+    }
+
+    #[test]
+    fn a_server_behind_velocity_stays_there() {
+        let dir = std::env::temp_dir().join(format!("flint-behind-velocity-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("config")).unwrap();
+        let moved = |velocity: &str| {
+            std::fs::write(dir.join("config/paper-global.yml"), format!("proxies:\n  velocity:\n{velocity}")).unwrap();
+            behind_velocity(&dir, &set_in(DEFAULT_FILE, "", "online_mode", "false")).map(|(text, _)| Config::parse(&text).unwrap()).map(|c| (c.proxy.velocity_secret, c.online_mode))
+        };
+        let is = |secret: &str, online| Some((secret.to_string(), online));
+        assert_eq!(moved("    enabled: true\n    online-mode: true\n    secret: aB3 # ours\n"), is("aB3", true));
+        assert_eq!((beside(&dir), moved("    enabled: true\n    online-mode: false\n    secret: 'it''s \"1\"'\n")), (vec![], is("it's \"1\"", false)));
+        assert_eq!(moved("    enabled: false\n    secret: aB3\n"), None);
+        assert!(beside(&dir).is_empty());
+        // Not to be read as it stands there, or not there.
+        for secret in ["\"a\\n\"", "''", "", "|"] {
+            assert_eq!(moved(&format!("    enabled: true\n    secret: {secret}\n")), None, "{secret}");
+            assert!(beside(&dir)[0].contains("velocity_secret"));
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
