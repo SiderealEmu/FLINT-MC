@@ -22,16 +22,33 @@ use tokio::sync::mpsc::error::{SendError, TryRecvError};
 pub fn post<T: 'static>() -> (Tx<T>, Rx<T>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let bell = Arc::new(Notify::new());
-    (Tx::new(tx, bell.clone()), Rx { rx, bell, open: true })
+    (Tx::new(tx, Bell(bell.clone(), None)), Rx { rx, bell, open: true })
+}
+
+/// The same for somebody who reads many boxes: each ring is heard with `house`, too.
+pub fn post_to<T: 'static>(house: Arc<Notify>) -> (Tx<T>, Rx<T>) {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let bell = Arc::new(Notify::new());
+    (Tx::new(tx, Bell(bell.clone(), Some(house))), Rx { rx, bell, open: true })
 }
 
 /// Rings when it goes away: the reader has to learn that nobody writes any more. (Declared
 /// after the channel in `Tx`, so that the channel is closed by then.)
-struct Bell(Arc<Notify>);
+#[derive(Clone)]
+struct Bell(Arc<Notify>, Option<Arc<Notify>>);
+
+impl Bell {
+    fn ring(&self) {
+        self.0.notify_one();
+        if let Some(house) = &self.1 {
+            house.notify_one();
+        }
+    }
+}
 
 impl Drop for Bell {
     fn drop(&mut self) {
-        self.0.notify_one();
+        self.ring();
     }
 }
 
@@ -70,8 +87,8 @@ pub struct Kept<T> {
 }
 
 impl<T: 'static> Tx<T> {
-    fn new(tx: mpsc::UnboundedSender<T>, bell: Arc<Notify>) -> Self {
-        Tx { tx, mail: AtomicBool::new(false), bell: Bell(bell), sifts: AtomicBool::new(false), aside: Mutex::new(None) }
+    fn new(tx: mpsc::UnboundedSender<T>, bell: Bell) -> Self {
+        Tx { tx, mail: AtomicBool::new(false), bell, sifts: AtomicBool::new(false), aside: Mutex::new(None) }
     }
 
     /// Put `t` in the box. Its reader hears of it with the next `ring`.
@@ -153,21 +170,21 @@ impl<T: 'static> Tx<T> {
     #[inline]
     pub fn ring(&self) {
         if self.mail.load(Relaxed) && self.mail.swap(false, AcqRel) {
-            self.bell.0.notify_one();
+            self.bell.ring();
         }
     }
 }
 
 impl<T: 'static> Clone for Tx<T> {
     fn clone(&self) -> Self {
-        Tx::new(self.tx.clone(), self.bell.0.clone())
+        Tx::new(self.tx.clone(), self.bell.clone())
     }
 }
 
 /// A box whose reader looks into it by itself (tests).
 impl<T: 'static> From<mpsc::UnboundedSender<T>> for Tx<T> {
     fn from(tx: mpsc::UnboundedSender<T>) -> Self {
-        Tx::new(tx, Arc::new(Notify::new()))
+        Tx::new(tx, Bell(Arc::new(Notify::new()), None))
     }
 }
 

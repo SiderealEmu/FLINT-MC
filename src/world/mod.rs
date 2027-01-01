@@ -29,6 +29,7 @@ pub mod relight;
 mod relit;
 pub mod bulk;
 pub mod made;
+pub mod mirror;
 pub mod missing;
 mod old;
 mod owed;
@@ -560,6 +561,8 @@ pub struct Land {
     gate: OnceLock<gate::Gate>,
     /// How it is split into areas.
     division: areas::Division,
+    /// It is the land of a world that another machine runs.
+    mirror: Option<mirror::Mirror>,
     _lock: Option<std::fs::File>,
 }
 
@@ -1198,6 +1201,7 @@ impl World {
             follow: Default::default(),
             gate: Default::default(),
             division: Default::default(),
+            mirror: None,
             _lock: Some(lock),
         });
         world.load_map_references();
@@ -1253,6 +1257,9 @@ impl World {
     /// live in the dimension's own folder; it shares the world's seed and game time.
     pub fn open_dimension(overworld: &World, d: dim::Dim) -> Arc<Self> {
         assert_ne!(d, dim::Dim::Overworld);
+        if let Some(m) = &overworld.mirror {
+            return overworld.mirror_beside(m, d);
+        }
         let dir = &overworld.dir;
         let threads = overworld.gen_threads;
         let (terrain, seed, structures) = Terrain::in_world(dir, d, threads, overworld.seed, overworld.structures, false);
@@ -1312,6 +1319,7 @@ impl World {
             follow: overworld.follow.beside(),
             gate: Default::default(),
             division: Default::default(),
+            mirror: None,
             _lock: None,
         });
         world.load_map_references();
@@ -1783,6 +1791,10 @@ impl World {
         if ready::past_the_edge(pos) {
             return Some(self.insert(&mut shard.write(), pos, Arc::new(Chunk::empty_in(0, self.dim)), false, false));
         }
+        if let Some(m) = &self.mirror {
+            self.ask_behind(m, pos);
+            return None;
+        }
         let pl = match (&self.pipeline, &self.flat_pipeline) {
             (Some(pl), _) => pl,
             (None, Some(fp)) if self.pending[pos.shard()].lock().contains_key(&pos) || self.flat_needs(fp, pos) => fp,
@@ -1834,6 +1846,10 @@ impl World {
         }
         if let Some(g) = self.gate.get() {
             return self.wait_at(g, pos);
+        }
+        if self.mirror.is_some() {
+            // (Nobody who speaks to players may wait for another machine.)
+            return self.nothing();
         }
         let pl = self.gen_pipeline().expect("only generated chunks can be missing");
         self.ready.waits.fetch_add(1, Ordering::Relaxed);

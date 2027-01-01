@@ -73,7 +73,7 @@ impl World {
         self.packed(pos, BEDROCK, |l| self.bedrock_encoded(l, pos))
     }
 
-    fn packed<T>(self: &Arc<Self>, pos: ChunkPos, what: u8, get: impl Fn(&LiveChunk) -> Option<T>) -> Option<T> {
+    pub(super) fn packed<T>(self: &Arc<Self>, pos: ChunkPos, what: u8, get: impl Fn(&LiveChunk) -> Option<T>) -> Option<T> {
         loop {
             if let Some(l) = self.loaded(pos) {
                 l.last_used.store(self.now(), std::sync::atomic::Ordering::Relaxed);
@@ -98,7 +98,7 @@ impl World {
 
     /// Whether the world's files have the chunk.
     pub(super) fn saved(&self, pos: ChunkPos) -> bool {
-        self.store.lock().has(pos.x, pos.z)
+        self.mirror.is_none() && self.store.lock().has(pos.x, pos.z)
     }
 
     /// Queue a chunk. (Without a runtime, as in tests, it is worked on at once: true.)

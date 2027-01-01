@@ -40,6 +40,11 @@ impl End {
         End { worlds, ..End::default() }
     }
 
+    /// The reader has worlds from now on.
+    pub fn know(&mut self, worlds: Arc<Worlds>) {
+        self.worlds = Some(worlds);
+    }
+
     fn with<R>(&mut self, f: impl FnOnce() -> R) -> R {
         HERE.with(|h| *h.borrow_mut() = Some(std::mem::take(self)));
         let r = f();

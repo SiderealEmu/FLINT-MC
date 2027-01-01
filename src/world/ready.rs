@@ -185,6 +185,11 @@ impl World {
         if let Some(pl) = self.gen_pipeline().filter(|_| !far) {
             pl.expedite(pos);
         }
+        self.nothing()
+    }
+
+    /// What stands in for a chunk that is not there.
+    pub(super) fn nothing(&self) -> Arc<LiveChunk> {
         self.ready.nothing.get_or_init(|| Arc::new(LiveChunk::new(Arc::new(super::chunk::Chunk::empty_in(0, self.dim)), self.now()))).clone()
     }
 

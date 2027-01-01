@@ -1,0 +1,104 @@
+//! What goes over a link, in both directions.
+
+use crate::game::links::Link;
+use crate::game::{Control, Event, GameHandle, JoinInfo, Listed, Listing, ToGame};
+use crate::plugin::server_menu::Menu;
+use crate::text::Text;
+use crate::world::mirror::{Ask, News};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
+use uuid::Uuid;
+
+/// A door speaks.
+#[derive(Serialize, Deserialize)]
+pub enum Up {
+    /// What a player does.
+    Say(ToGame),
+    /// The same with an answer, which has this number.
+    Ask(u64, ToGame),
+    Land(Ask),
+    /// Whether a player is named in the server's list.
+    Listed(i32, bool),
+}
+
+/// A machine speaks.
+#[derive(Serialize, Deserialize)]
+pub enum Down {
+    State(Box<State>),
+    Land(News),
+    Answer(u64, Answer),
+    /// Something that players are told next (`To`).
+    Event(#[serde(with = "one")] Arc<Event>),
+    /// Each of these players is told these events of those since the last time, in this order.
+    To(Vec<(i32, Vec<u32>)>),
+    /// The game has nothing more to say to this player.
+    Gone(i32),
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum Answer {
+    Join(Box<Result<JoinInfo, Text>>),
+    Admit(Option<Text>),
+    Menu(Menu),
+    /// The game is not there any more.
+    None,
+}
+
+/// An event is shared by all who are told it.
+mod one {
+    use super::*;
+    use serde::{Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(e: &Arc<Event>, s: S) -> Result<S::Ok, S::Error> {
+        (**e).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Arc<Event>, D::Error> {
+        Event::deserialize(d).map(Arc::new)
+    }
+}
+
+/// What connections read of the server as a whole.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct State {
+    online: usize,
+    listing: Vec<(i32, Uuid, Arc<str>, bool)>,
+    motd: Arc<str>,
+    said: Option<Listing>,
+    max_players: i32,
+    gamemode: u8,
+    /// `enable_status`, `hide_online_players`, `accepts_transfers`, `plugins`, `menu`, whether accounts are linked.
+    flags: [bool; 6],
+    links: Vec<Link>,
+}
+
+impl State {
+    pub fn of(game: &GameHandle) -> State {
+        let c = &game.control;
+        State {
+            online: game.online(),
+            listing: game.listing.lock().iter().map(|l| (l.id, l.uuid, l.name.clone(), l.allows)).collect(),
+            motd: c.motd.read().clone(),
+            said: c.listing.read().as_deref().cloned(),
+            max_players: c.max_players.load(Relaxed),
+            gamemode: c.gamemode.load(Relaxed),
+            flags: [c.enable_status.load(Relaxed), c.hide_online_players.load(Relaxed), c.accepts_transfers.load(Relaxed), c.plugins.load(Relaxed), c.menu.load(Relaxed), c.links.on()],
+            links: c.links.all(),
+        }
+    }
+
+    pub fn put(self, game: &GameHandle) {
+        let c: &Control = &game.control;
+        game.online.store(self.online, Relaxed);
+        *game.listing.lock() = self.listing.into_iter().map(|(id, uuid, name, allows)| Listed { id, uuid, name, allows }).collect();
+        *c.motd.write() = self.motd;
+        *c.listing.write() = self.said.map(Arc::new);
+        c.max_players.store(self.max_players, Relaxed);
+        c.gamemode.store(self.gamemode, Relaxed);
+        for (flag, on) in [&c.enable_status, &c.hide_online_players, &c.accepts_transfers, &c.plugins, &c.menu].into_iter().zip(self.flags) {
+            flag.store(on, Relaxed);
+        }
+        c.links.know(self.links, self.flags[5]);
+    }
+}

@@ -484,11 +484,13 @@ impl World {
             drop(guards);
             let edit = self.next_edit();
             for (i, live) in lives.iter().enumerate().filter_map(|(i, l)| Some((i, l.as_ref()?))) {
-                if written.contains(&i) {
-                    self.changed(live);
-                    live.relit.note(live.edit.load(Ordering::Acquire), relit[i]);
-                } else if relit[i] != relight::NONE {
+                let written = written.contains(&i);
+                // (First: who sees that the chunk has changed finds what of its light did.)
+                if written || relit[i] != relight::NONE {
                     live.relit.note(edit, relit[i]);
+                }
+                if written {
+                    self.changed(live);
                 }
             }
             edges.iter().for_each(|e| self.owe_light(due, e));

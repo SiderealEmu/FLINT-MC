@@ -1752,6 +1752,7 @@ impl Control {
 /// What a plugin has the server list say (`words::listing` checks it); what is none or empty
 /// is as the owner set it.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Listing {
     pub motd: Option<Arc<str>>,
     pub online: Option<u32>,
@@ -1851,6 +1852,8 @@ pub struct GameHandle {
     pub control: Arc<Control>,
     /// Who is online, for the server list's player sample.
     pub listing: Arc<parking_lot::Mutex<Vec<Listed>>>,
+    /// The game is on another machine, and this is a door to it (`link::door`).
+    door: Option<Arc<crate::link::door::Desk>>,
 }
 
 /// An online player as the server list shows them.
@@ -1863,12 +1866,23 @@ pub struct Listed {
 }
 
 impl GameHandle {
+    /// For the connections of a door: what they say goes into `tx`.
+    pub fn at_door(tx: post::Tx<ToGame>, worlds: Arc<crate::world::Worlds>, desk: Arc<crate::link::door::Desk>) -> GameHandle {
+        GameHandle { tx, world: worlds.overworld.clone(), worlds, online: Default::default(), control: Default::default(), listing: Default::default(), door: Some(desk) }
+    }
+
+    /// At a door: what it has beside.
+    pub fn desk(&self) -> Option<&Arc<crate::link::door::Desk>> {
+        self.door.as_ref()
+    }
+
     #[inline]
     pub fn send(&self, m: ToGame) {
         if let ToGame::Leave { id } = &m {
             self.listing.lock().retain(|l| l.id != *id);
         }
-        let waits = m.waits();
+        // (From a door it has some way to go.)
+        let waits = m.waits() && self.door.is_none();
         let _ = self.tx.send(m);
         if !waits {
             self.tx.ring();
@@ -1876,6 +1890,9 @@ impl GameHandle {
     }
     /// A player's "Allow Server Listings" option changed.
     pub fn set_listing(&self, id: i32, allows: bool) {
+        if let Some(d) = &self.door {
+            d.listed(id, allows);
+        }
         if let Some(l) = self.listing.lock().iter_mut().find(|l| l.id == id) {
             l.allows = allows;
         }
@@ -1918,11 +1935,14 @@ impl GameHandle {
         crate::memory::enough();
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
-        let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
+        // (A door leaves that to the machine.)
+        let saved = if self.door.is_some() { None } else { tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten() };
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, skin, ip, saved, resume, tx, reply });
         let joined = rx.await.map_err(|_| Text::key("multiplayer.disconnect.server_shutdown"))?;
-        if let Ok(info) = &joined {
+        if let Ok(info) = &joined
+            && self.door.is_none()
+        {
             // Java clients tell their listing option during configuration (the front end sets it
             // after joining); Bedrock has none.
             self.listing.lock().push(Listed { id: info.id, uuid, name, allows: edition == Edition::Bedrock });
@@ -1997,7 +2017,7 @@ pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandl
     let control = Arc::new(Control::default());
     // (Before anybody can join.)
     control.links.load(&sim::admin_dir(&world.dir), settings.cmd.cross_save);
-    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), control: control.clone(), listing: Default::default() };
+    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), control: control.clone(), listing: Default::default(), door: None };
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();
