@@ -336,7 +336,8 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
   again to change what shows; only what changed is sent.
 - The sidebar has a title and up to 15 lines, top down. It takes the place of the
   scoreboard's sidebar for that player until it is cleared, and then the scoreboard's
-  comes back. Bedrock shows a number next to each line; Java shows the lines alone.
+  comes back. Where several plugins have one, the one that came last is seen; the others can go on changing
+  theirs, and the one before it is back when it goes. Bedrock shows a number next to each line; Java shows the lines alone.
 - Bedrock shows one boss bar at a time (the newest) and has no notches; Java shows
   them all.
 - The text around the player list is Java's alone: Bedrock has no such place, and the

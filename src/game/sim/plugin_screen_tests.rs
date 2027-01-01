@@ -203,6 +203,25 @@ fn boss_bars_and_the_sidebar_send_only_what_changed() {
     assert!(hud(&drain(&mut rx)).is_empty());
     s.clear_sidebar("menus", id);
     assert_eq!(hud(&drain(&mut rx)), ["objective flint.sidebar 1 "]);
+    // Two plugins with one each: the later one is over the other, which goes on below it and comes back.
+    s.set_sidebar("menus", id, "Flint", &lines(&["one", "2"]));
+    s.set_sidebar("other", id, "Theirs", &lines(&["a", "2"]));
+    drain(&mut rx);
+    s.set_sidebar("menus", id, "Flint", &lines(&["1", "2", "3"]));
+    assert!(hud(&drain(&mut rx)).is_empty());
+    s.set_sidebar("other", id, "Theirs", &lines(&["b", "2"]));
+    assert_eq!(hud(&drain(&mut rx)), ["score flint.line.00 2 b", "display 1 flint.sidebar"]);
+    s.clear_sidebar("other", id);
+    assert_eq!(
+        hud(&drain(&mut rx)),
+        ["objective flint.sidebar 2 Flint blank", "score flint.line.00 3 1", "score flint.line.01 2 2", "score flint.line.02 1 3", "display 1 flint.sidebar"]
+    );
+    // One that goes while it is below is not seen again.
+    s.set_sidebar("other", id, "Theirs", &lines(&["a"]));
+    s.clear_sidebar("menus", id);
+    drain(&mut rx);
+    s.clear_sidebar("other", id);
+    assert_eq!(hud(&drain(&mut rx)), ["objective flint.sidebar 1 "]);
     // With a sidebar of the scoreboard's own, that one is back afterwards.
     s.console_command("scoreboard objectives add kills dummy", false);
     s.console_command("scoreboard objectives setdisplay sidebar kills", false);

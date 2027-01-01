@@ -1350,6 +1350,7 @@ impl Sim {
             sc.no_pages(id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
+            sc.sidebars_below.remove(&id);
             sc.pictures.remove(&id);
             sc.items.remove(&id);
             sc.marks.remove(&id);
@@ -5467,6 +5468,12 @@ impl pl::Host for Sim {
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {
         let Some(p) = self.players.get(&id) else { return };
         let lines = &lines[..lines.len().min(15)];
+        // One has room at a time. Another plugin's that came later stays, and is over this one until it goes.
+        let below = self.plugins.screens.sidebars_below.get_mut(&id);
+        if let Some(mine) = below.and_then(|b| b.iter_mut().find(|s| s.plugin == plugin)) {
+            (mine.title, mine.lines) = (title.to_string(), lines.to_vec());
+            return;
+        }
         let send = |ev: CmdEvent| p.send(Event::Cmd(Arc::new(ev)));
         let objective = |method: u8| CmdEvent::Objective {
             name: SIDEBAR.into(),
@@ -5499,13 +5506,27 @@ impl pl::Host for Sim {
         }
         // Said every time: a `/scoreboard` change in between took the slot back.
         send(CmdEvent::DisplayObjective { slot: 1, name: SIDEBAR.into() });
-        self.plugins.screens.sidebars.insert(id, pl::Sidebar { plugin: plugin.to_string(), title: title.to_string(), lines: lines.to_vec() });
+        let was = self.plugins.screens.sidebars.insert(id, pl::Sidebar { plugin: plugin.to_string(), title: title.to_string(), lines: lines.to_vec() });
+        if let Some(was) = was.filter(|w| w.plugin != plugin) {
+            self.plugins.screens.sidebars_below.entry(id).or_default().push(was);
+        }
     }
 
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {
         if self.plugins.screens.sidebars.get(&id).is_some_and(|s| s.plugin == plugin) {
-            self.plugins.screens.sidebars.remove(&id);
-            self.sidebar_gone(id);
+            match self.plugins.screens.sidebars_below.get_mut(&id).and_then(Vec::pop) {
+                // (As a change of the one that is there, so that nothing flickers.)
+                Some(next) => {
+                    self.set_sidebar(&next.plugin, id, &next.title, &next.lines);
+                    self.plugins.screens.sidebars_below.entry(id).or_default().retain(|s| s.plugin != plugin);
+                }
+                None => {
+                    self.plugins.screens.sidebars.remove(&id);
+                    self.sidebar_gone(id);
+                }
+            }
+        } else if let Some(below) = self.plugins.screens.sidebars_below.get_mut(&id) {
+            below.retain(|s| s.plugin != plugin);
         }
     }
 
