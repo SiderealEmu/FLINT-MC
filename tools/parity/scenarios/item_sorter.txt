@@ -1,0 +1,26 @@
+# An item sorter: a hopper lets only cobblestone in, a comparator counts it, and once there is
+# enough of it a torch lets go of the hopper below, which puts the surplus into a chest.
+origin 2048 0 0
+area -1 -60 -1 4 -56 4
+set 0 -60 0 chest[facing=north]
+set 0 -59 1 stone
+set 0 -59 2 stone
+set 0 -59 3 stone
+set 1 -59 3 stone
+set 2 -59 1 stone
+set 2 -60 0 stone
+set 1 -60 0 stone
+set 2 -58 3 stone
+set 2 -58 2 redstone_wall_torch[facing=north]
+set 2 -58 1 redstone_wire
+set 2 -59 0 redstone_wire
+set 1 -59 0 redstone_wire
+set 0 -58 2 redstone_wire
+set 0 -58 3 redstone_wire
+set 1 -58 3 repeater[facing=west]
+set 0 -58 1 comparator[facing=north]
+set 0 -59 0 hopper[facing=down]
+set 0 -58 0 hopper[facing=west]{Items:[{Slot:0b,id:"minecraft:cobblestone",count:18},{Slot:1b,id:"minecraft:stick",count:1},{Slot:2b,id:"minecraft:stick",count:1},{Slot:3b,id:"minecraft:stick",count:1},{Slot:4b,id:"minecraft:stick",count:1}]}
+step 10
+set 0 -57 0 hopper[facing=down]{Items:[{Slot:0b,id:"minecraft:dirt",count:5},{Slot:1b,id:"minecraft:cobblestone",count:12},{Slot:2b,id:"minecraft:sand",count:3}]}
+step 150

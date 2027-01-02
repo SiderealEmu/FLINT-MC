@@ -373,7 +373,7 @@ Consoles run 2–4 split-screen players over a single Bedrock connection (`src/b
 
 ## Verification & Parity Testing <a id="how-it-was-checked"></a>
 
-Flint relies heavily on differential testing against Mojang's official servers rather than unit tests alone:
+Flint relies heavily on differential testing against Mojang's official servers rather than unit tests alone. What came out, in numbers, is on the [vanilla parity](vanilla-parity.md) page. The tools:
 
 - **Java protocol & chunk parity:** Unit tests compare flat chunks byte-for-byte against vanilla 26.4.1 (`src/test_data`). [`tools/validator`](../tools/validator) decodes recorded Flint packet streams using vanilla 26.4.1's own codecs with zero leftover bytes, and [`tools/chunk_compare.py`](../tools/chunk_compare.py) diffs chunk packets field-by-field against vanilla (0 mismatches across 4.8M block states, biomes, heightmaps, lighting, and block entities).
 - **World round-trips & datafix:** Automated tests open Flint-edited worlds in vanilla 26.4.1 (and Paper) and back again with zero chunk errors, and verify 1.18+ world upgrades across 20,000+ records and nine historical server versions (`tools/parity/old_worlds.py`).
