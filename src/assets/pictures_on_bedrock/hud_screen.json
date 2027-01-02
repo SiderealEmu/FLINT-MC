@@ -78,54 +78,18 @@
     ]
   },
 
-  // The last picture of its corner, for while another title has the screen: a real one, or
-  // another corner's picture.
-  "flint_picture_kept@hud.flint_picture_text": {
-    "controls": [
-      {
-        "kept": {
-          "type": "panel",
-          "size": [0, 0],
-          "property_bag": { "#kept": "" },
-          "bindings": [
-            { "binding_name": "#hud_title_text_string" },
-            {
-              // Taken over in the moment this panel shows or hides, which is when the
-              // condition below changes: a new title with the mark.
-              "binding_name": "#hud_title_text_string",
-              "binding_name_override": "#kept",
-              "binding_condition": "visibility_changed"
-            },
-            {
-              "binding_type": "view",
-              "source_property_name": "(not (#hud_title_text_string = #kept) and not ((#hud_title_text_string - $mark) = #hud_title_text_string))",
-              "target_property_name": "#visible"
-            }
-          ]
-        }
-      }
-    ],
-    "bindings": [
-      {
-        "binding_type": "view",
-        "source_control_name": "kept",
-        "source_property_name": "(#kept - $mark)",
-        "target_property_name": "#text"
-      }
-    ]
-  },
+  // Nothing here keeps a title for later (with a property bag, say). A screen that opens while a
+  // picture is the title, as after some joins, puts it into every such place, whichever corner it
+  // is for: there were four maps then, three of them still. And on real devices what was kept did
+  // not show while another title had the screen.
 
   // Characters stand one unit apart. The same text a quarter of a pixel to the right, below
-  // the other, fills the gaps. The kept picture lies under the one of now, so the map is
-  // there even if the game keeps nothing.
+  // the other, fills the gaps.
   "flint_picture_l": {
     "type": "panel",
     "size": ["100%cm", "100%cm"],
     "layer": 20,
-    "$mark": "flint_pic_l_",
     "controls": [
-      { "kept_below@hud.flint_picture_kept": { "offset": [0.25, 0], "layer": 1 } },
-      { "kept_above@hud.flint_picture_kept": { "layer": 2 } },
       {
         "now": {
           "type": "panel",
@@ -153,10 +117,7 @@
     "type": "panel",
     "size": ["100%cm", "100%cm"],
     "layer": 20,
-    "$mark": "flint_pic_m_",
     "controls": [
-      { "kept_below@hud.flint_picture_kept": { "offset": [0.25, 0], "layer": 1 } },
-      { "kept_above@hud.flint_picture_kept": { "layer": 2 } },
       {
         "now": {
           "type": "panel",
@@ -184,10 +145,7 @@
     "type": "panel",
     "size": ["100%cm", "100%cm"],
     "layer": 20,
-    "$mark": "flint_pic_r_",
     "controls": [
-      { "kept_below@hud.flint_picture_kept": { "offset": [0.25, 0], "layer": 1 } },
-      { "kept_above@hud.flint_picture_kept": { "layer": 2 } },
       {
         "now": {
           "type": "panel",
@@ -322,27 +280,7 @@
     "type": "panel",
     "size": ["100%", "100%"],
     "layer": 40,
-    "$mark": "flint_pic_f_",
     "controls": [
-      {
-        "kept_room": {
-          "type": "panel",
-          "size": [1000, 600],
-          "layer": 2,
-          "controls": [
-            {
-              "kept_middle": {
-                "type": "panel",
-                "size": ["100%cm", "100%cm"],
-                "controls": [
-                  { "kept_below@hud.flint_picture_kept": { "font_scale_factor": 0.2, "offset": [0.5, 0], "layer": 1 } },
-                  { "kept_above@hud.flint_picture_kept": { "font_scale_factor": 0.2, "layer": 2 } }
-                ]
-              }
-            }
-          ]
-        }
-      },
       {
         "now": {
           "type": "panel",
