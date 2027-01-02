@@ -302,6 +302,9 @@ const LATE: f32 = 150.0;
 const NOTHING: usize = 1024;
 /// and a line that always has more waiting for so long does not carry what it is given.
 const STUCK: Duration = Duration::from_millis(400);
+/// A line that never had less than this waiting from one look to the next is given more than it carries:
+/// what the client is told comes later and later, and so do its answers, from which that would be seen.
+const CHOKED: usize = 4096;
 /// How often the room for chunks on their way may be halved (`Tuner::chunk_bytes`).
 const MAX_PACE: u32 = 4;
 /// A view longer than this needs no more chunks a second than this one to keep up.
@@ -343,6 +346,8 @@ pub struct Tuner {
     line_floor: f32,
     behind: Option<Instant>,
     stuck: Duration,
+    /// The fewest bytes that waited since the last epoch.
+    least: Option<usize>,
     /// For how many epochs the line has been good without a break, and how many it takes for more.
     fine: u32,
     enough: u32,
@@ -372,7 +377,7 @@ pub struct Tuner {
 impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
-        Self { limits, device, class, local, requested: 0, client_max: 0, own: None, pressure: 0, only_late: false, only_game: false, line: None, line_floor: f32::INFINITY, behind: None, stuck: Duration::ZERO, fine: 0, enough: GOOD_EPOCHS, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+        Self { limits, device, class, local, requested: 0, client_max: 0, own: None, pressure: 0, only_late: false, only_game: false, line: None, line_floor: f32::INFINITY, behind: None, stuck: Duration::ZERO, least: None, fine: 0, enough: GOOD_EPOCHS, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
     /// Where the player is turned out to be another place than it seemed.
@@ -443,6 +448,7 @@ impl Tuner {
 
     /// So many bytes wait for the line now.
     pub fn waiting(&mut self, bytes: usize, now: Instant) {
+        self.least = Some(self.least.map_or(bytes, |l| l.min(bytes)));
         if bytes <= NOTHING {
             self.behind = None;
         } else {
@@ -549,7 +555,7 @@ impl Tuner {
     /// Goes by the latency another one measured, for a player who shares their connection.
     pub fn share_latency(&mut self, of: &Tuner) {
         (self.rtt, self.rtt_floor, self.last) = (of.rtt, of.rtt_floor, of.last);
-        (self.line, self.line_floor, self.behind, self.stuck) = (of.line, of.line_floor, of.behind, self.stuck.max(of.stuck));
+        (self.line, self.line_floor, self.behind, self.stuck, self.least) = (of.line, of.line_floor, of.behind, self.stuck.max(of.stuck), self.least.max(of.least));
     }
 
     /// The client took in `chunks` in `elapsed` while more were waiting for it.
@@ -657,7 +663,10 @@ impl Tuner {
         // Chunks on their way are the first suspect, and slowing them costs no detail.
         let filling = std::mem::take(&mut self.filling);
         let slower = filling && self.pace < MAX_PACE && self.lagging(0.0);
-        let trouble = !slower && self.in_trouble(waiting);
+        // (Chunks wait for the line on purpose.)
+        let choked = !filling && !waiting && self.stuck >= EPOCH && self.least.take().is_some_and(|l| l >= CHOKED);
+        self.least = None;
+        let trouble = !slower && (choked || self.in_trouble(waiting));
         if slower {
             self.pace += 1;
         } else if !self.lagging(0.0) {
@@ -1224,6 +1233,29 @@ mod tests {
             // The line has got over it, and the game has not.
             epochs(&mut t, SURE_EPOCHS, 900, Some(12), 0);
             assert_eq!(t.profile().entity_every, 1);
+        }
+    }
+
+    /// A line too thin for what it is given is told less, also when no answer comes back over it any more.
+    #[test]
+    fn a_choked_line_is_told_less() {
+        for (waits, to) in [(CHOKED, 3), (CHOKED - 1, 0)] {
+            let mut t = Tuner::new(limits(), bedrock(os::XBOX, 4, 0), false);
+            t.request(16, 0);
+            let mut now = Instant::now();
+            let mut epochs = |t: &mut Tuner, n: u32, waits: &[usize], waiting: bool| {
+                for _ in 0..n {
+                    (0..40).for_each(|k| t.waiting(waits[k % waits.len()], now + k as u32 * Duration::from_millis(50)));
+                    now += EPOCH;
+                    t.epoch(now, waiting);
+                }
+            };
+            // Chunks are made to wait, and what gets through from time to time is no trouble.
+            epochs(&mut t, 20, &[90_000], true);
+            epochs(&mut t, 20, &[90_000, 90_000, 100], false);
+            assert_eq!(t.pressure(), 0);
+            epochs(&mut t, 10, &[waits, 90_000], false);
+            assert_eq!(t.pressure(), to);
         }
     }
 

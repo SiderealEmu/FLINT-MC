@@ -339,7 +339,7 @@ Results are cached in `cache/machine.toml` and automatically re-measured if CPU/
 Flint tailors view distance, chunk pacing, far-mob update frequency, particle density, and compression per connection (`src/net/tune.rs`). Simulation rules and tick behavior never change — only outbound network detail.
 
 1. **Device classification:** Bedrock clients report OS, model, and memory tier at login (`low`: <2 GB RAM / Fire / Gear VR; `mid`: <4 GB / phones & Switch without tier info; `high`: ≥4 GB / PC / Xbox / PlayStation; all Java clients count as `high`). By default every client gets its own requested render distance up to `view_distance`, unless you set `low_view_distance` or `mid_view_distance`.
-2. **Adaptive throttling:** Every 2 seconds, Flint checks RTT (Java keep-alive; Bedrock `NetworkStackLatency`) and chunk acknowledgement/drain rate. After 4 seconds of sustained congestion, detail steps down; after 30 stable seconds, it steps back up (with exponential backoff if the higher step fails):
+2. **Adaptive throttling:** Every 2 seconds, Flint checks RTT (Java keep-alive; Bedrock `NetworkStackLatency`) and chunk acknowledgement/drain rate. It also watches how much data is stuck before the line, since answers over a line that is full come too late to go by. After 4 seconds of sustained congestion, detail steps down; after 30 stable seconds, it steps back up (with exponential backoff if the higher step fails):
 
 | Step | View distance | Distant mob updates | Particles |
 | --- | --- | --- | --- |

@@ -191,10 +191,14 @@ r = slow.radius[-1] if slow.radius else SERVER_VIEW
 check(len(slow.chunks) >= square(r), f'slow client: has its {square(r)} chunks at view distance {r} ({len(slow.chunks)})')
 
 # 6. The slow client's detail is turned down. Its line is as good as the others', only its game takes long,
-# so it hears of a far-away mob as often as a client at full detail. Over a line that is slow itself
-# (LINE=slow: run both ends where `tc qdisc add dev lo root tbf rate 3mbit burst 16kb latency 300ms` holds, on
-# Linux) in fewer packets. Either way it ends in exactly the same place.
-WEAK = os.environ.get('LINE') == 'slow'
+# so it hears of a far-away mob as often as a client at full detail. Once its line is slow as well, it
+# hears of it in fewer packets (LINE: a command that makes the line slow, such as, as root on Linux,
+# LINE='tc qdisc add dev lo root tbf rate 64kbit burst 2kb latency 3000ms'). Either way it ends in
+# exactly the same place.
+WEAK = os.environ.get('LINE')
+if WEAK:
+    os.system(WEAK)
+    pump_all([slow, mute], 3.0)
 x, y, z = [int(v) for v in slow.pos]
 before = set(mute.mob_pos)
 rcon(f'summon minecraft:pig {x + 40} {y + 30} {z}')
