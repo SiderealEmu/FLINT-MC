@@ -122,6 +122,7 @@ pub(crate) fn charges(item: &ItemStack) -> bool {
 
 /// What a player's spear is doing.
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct SpearState {
     jab: Option<Jab>,
     /// What the running charge touched, and when (`recentKineticEnemies`).
@@ -129,6 +130,7 @@ pub(crate) struct SpearState {
 }
 
 /// A jab, kept for the tick after it: Bedrock's client tells of one in several packets.
+#[cfg_attr(test, derive(Debug))]
 struct Jab {
     tick: u64,
     scale: f32,

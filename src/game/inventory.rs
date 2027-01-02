@@ -31,6 +31,7 @@ pub mod mode {
 }
 
 #[derive(Clone)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Inventory {
     pub slots: Vec<ItemStack>,
     /// What horses wear: body armour and saddle. Players have these places too, but no screen

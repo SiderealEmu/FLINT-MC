@@ -12,11 +12,19 @@ type P = [i32; 3];
 
 /// What a player's boots last did.
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct Boots {
     /// The block they were last looked at in (`lastPos`).
     at: Option<P>,
     /// Soul Speed runs at this level (0: it does not).
     pub soul_speed: u8,
+}
+
+impl Boots {
+    /// Whether there is anything to them.
+    pub fn runs(&self) -> bool {
+        self.at.is_some() || self.soul_speed > 0
+    }
 }
 
 fn block_of(pos: [f64; 3]) -> P {

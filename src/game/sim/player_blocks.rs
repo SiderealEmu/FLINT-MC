@@ -31,6 +31,11 @@ pub(super) struct Contact {
     pub push: [f64; 3],
 }
 
+/// Whether a block may do anything when a player stands on it (`Block.stepOn`).
+pub(super) fn minds_steps(s: u16) -> bool {
+    matches!(special(s), Special::Magma | Special::TurtleEgg | Special::Sculk | Special::BrittleIce | Special::Slime) || super::redstone_ore::is_redstone_ore(s)
+}
+
 impl Player {
     /// `ServerPlayer.resetFallDistance`.
     pub(super) fn end_fall(&mut self) {
@@ -71,6 +76,11 @@ impl Player {
             self.env.moves.clear();
         }
         way::record(&mut self.env.moves, m);
+    }
+
+    /// The moves since the last tick, as far as they still count.
+    pub(super) fn moves_now(&self) -> &[Move] {
+        if self.env.moves_since == self.placed.load(std::sync::atomic::Ordering::Relaxed) { &self.env.moves } else { &[] }
     }
 
     /// The moves since the last tick.
@@ -360,17 +370,13 @@ impl Sim {
         let (half, y) = (width / 2.0, (pos[1] - 0.2_f32 as f64).floor() as i32);
         let (x0, x1) = ((pos[0] - half).floor() as i32, (pos[0] + half).floor() as i32);
         let (z0, z1) = ((pos[2] - half).floor() as i32, (pos[2] + half).floor() as i32);
-        let acts = |s: u16| {
-            matches!(special(s), Special::Magma | Special::TurtleEgg | Special::Sculk | Special::BrittleIce | Special::Slime)
-                || super::redstone_ore::is_redstone_ore(s)
-        };
         let Some(p) = self.players.get(&id) else { return };
         // Who lies in a bed is still held by what they stood on before, since no move of theirs
         // counts until they get up (`mainSupportingBlockPos`): in that column it looks beside the bed.
         let (footing, width) = match p.sleep.bed {
             // (One who joined in bed has stood on nothing yet.)
             Some(_) if p.melee.footing != Default::default() => (Some(p.melee.footing), p.scaled(crate::game::stance::width(crate::game::stance::pose::STANDING))),
-            _ if (x0..=x1).any(|x| (z0..=z1).any(|z| acts(self.bs([x, y, z])))) => (p.footing(), width),
+            _ if (x0..=x1).any(|x| (z0..=z1).any(|z| minds_steps(self.bs([x, y, z])))) => (p.footing(), width),
             _ => return,
         };
         let (at, state) = self.player_on_pos(pos, width, footing);
