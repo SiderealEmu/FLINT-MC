@@ -226,7 +226,8 @@ pub struct LiveChunk {
     touched: [AtomicU32; 2],
 }
 
-/// Chunks whose blocks or biomes have changed since somebody began to listen, each named once.
+/// Chunks whose blocks or biomes have changed since somebody began to listen, each named once, and
+/// those that have come or gone.
 #[derive(Default)]
 struct Listener {
     /// The number of the round it listens in; 0 as long as nobody does.
@@ -1692,6 +1693,8 @@ impl World {
             tracks.due.came(pos);
         }
         w.insert(pos, live.clone());
+        // (Once it can be looked up: who begins to listen later sees it.)
+        tracks.touch(pos, &live);
         self.travel.fetch_add(1, Ordering::Release);
         if generated || dirty {
             self.changes.mark(pos);
@@ -2734,8 +2737,8 @@ impl World {
         l.round.store(round, Ordering::Release);
     }
 
-    /// The chunks that have changed since `listen`, but for the first `known` of them (which counts
-    /// on).
+    /// The chunks that have changed, come or gone since `listen`, but for the first `known` of them
+    /// (which counts on).
     pub fn heard(&self, ear: Ear, known: &mut usize) -> Vec<ChunkPos> {
         let l = &self.here.listeners[ear as usize];
         if l.many.load(Ordering::Acquire) == *known {
@@ -3244,12 +3247,13 @@ impl World {
 
     /// A chunk goes out of memory.
     fn drop_chunk(&self, mut w: parking_lot::RwLockWriteGuard<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>, p: ChunkPos) {
-        w.remove(&p);
+        let gone = w.remove(&p);
         crate::memory::slim(&mut *w);
         self.travel.fetch_add(1, Ordering::Release);
         self.next_edit();
         let _still = self.stays_split();
         let tracks = self.at(p);
+        gone.iter().for_each(|l| tracks.touch(p, l));
         tracks.ticks.lock().unload_chunk(p);
         if tracks.tickers.lock().remove(&p).is_some() {
             tracks.tickers_version.fetch_add(1, Ordering::Relaxed);
