@@ -105,6 +105,7 @@ impl Sim {
                 vehicle = self.riders(vehicle).first().copied().unwrap_or(vehicle);
             }
         }
+        [passenger, vehicle].into_iter().for_each(|id| self.stand_for_itself(id));
         let is_player = self.players.contains_key(&passenger);
         let light = self.entities.contains_key(&passenger);
         if !is_player && !light && !self.mobs.list.get(&passenger).is_some_and(|m| !m.removed) {

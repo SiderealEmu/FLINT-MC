@@ -137,6 +137,7 @@ impl Grip {
             baby: false,
             spawn_data: 0,
             leash: None,
+            instead: None,
         }
     }
 

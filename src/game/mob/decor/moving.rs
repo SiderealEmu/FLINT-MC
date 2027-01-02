@@ -804,6 +804,7 @@ pub fn show_some(m: &Mob, which: &[usize], out: &mut Vec<MobSpawn>) {
             baby: false,
             spawn_data: 0,
             leash: None,
+            instead: None,
         });
     }
 }

@@ -66,7 +66,7 @@ impl Play {
 
     /// All entities the client has, by the numbers it knows them by.
     pub(super) fn known_entities(&self) -> Vec<i32> {
-        let mut all: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).chain(self.drawings.ids()).collect();
+        let mut all: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().map(|&id| self.bodies.of(id))).chain(self.bodies.waiting()).chain(self.apart.ids()).chain(self.sparks.ids()).chain(self.drawings.ids()).collect();
         all.sort_unstable();
         all.dedup();
         all

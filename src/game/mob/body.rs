@@ -948,6 +948,7 @@ pub fn show(m: &Mob, at: [f64; 3], out: &mut Vec<MobSpawn>) {
             baby: false,
             spawn_data: 0,
             leash: None,
+            instead: None,
         });
     }
 }

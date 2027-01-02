@@ -3061,6 +3061,7 @@ fn spawned(id: i32, data: std::sync::Arc<Synced>, pos: [f64; 3], [yaw, pitch]: [
         baby: false,
         spawn_data: 0,
         leash: None,
+        instead: None,
     }
 }
 
@@ -3917,6 +3918,7 @@ mod tests {
             baby: false,
             spawn_data: 0,
             leash: None,
+            instead: None,
         }
     }
 
