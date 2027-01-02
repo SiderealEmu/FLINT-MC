@@ -2,6 +2,9 @@
 //! is one entity for each plate, which goes with the plate's first block (`moving::Joined`). The blocks have
 //! no actor of their own, but for those near the player: to be stood on and to be hit, these have
 //! the fox that would hold them, unseen and with nothing in its mouth.
+//!
+//! So it goes for the blocks nobody sees, too (`Joined::Unseen`), for every client: the thousand
+//! barriers that are the decks and walls of a ship would be as many creatures.
 
 use super::*;
 use crate::bedrock::hull;
@@ -15,24 +18,30 @@ pub(super) struct Under {
     plate: Option<Box<hull::Told>>,
 }
 
-/// So near a block has to be to be there for the player, and so far it goes again. (Nobody
-/// reaches farther than the first.)
-const NEAR: f64 = 6.0;
-const FAR: f64 = 7.5;
+/// So near the middle of a block has to be to the player's feet to be there for them, and so far it goes again.
+/// (Their box ends two blocks above these. What they click on is there by itself: `sim::structure_clicks`.)
+const NEAR: f64 = 4.5;
+const FAR: f64 = 6.0;
 
 /// The actor of the plate whose first block this entity is. (No entity has both of these bits.)
 fn plate_actor(id: i32) -> i32 {
     tag_actor(id) ^ SECOND
 }
 
-fn joined(d: &Synced) -> Joined {
+/// What a block is to this client.
+fn joined(d: &Synced, shown: &Shown) -> Joined {
     match d.piece {
-        Some(Piece::Block { joined, .. }) => joined,
+        Some(Piece::Block { joined, .. }) if shown.own_hull || joined == Joined::Unseen => joined,
         _ => Joined::Not,
     }
 }
 
 impl Shown {
+    /// Whether it is only there for a player who is near (`comes_near`).
+    pub fn is_under(&self) -> bool {
+        self.under.is_some()
+    }
+
     /// The actor beside its own that a client has for a plate.
     pub fn plate(&self, id: i32) -> Option<i32> {
         self.under.as_ref()?.plate.as_ref().map(|_| plate_actor(id))
@@ -46,14 +55,21 @@ impl Shown {
         let [x, mut y, z] = [0, 1, 2].map(|i| self.pos[i] + if i == 1 { 0.5 } else { 0.0 } - eye[i]);
         y = if y < 0.0 { (y + fall).min(0.0) } else { y };
         let far = (x * x + y * y + z * z).sqrt();
-        (there != (far < if there { FAR } else { NEAR })).then_some(!there)
+        let near = far < if there { FAR } else { NEAR } && self.display.as_ref().is_some_and(|d| tall(d) > 0.0);
+        (there != near).then_some(!there)
     }
+}
+
+/// One that nobody sees is never there from the start, however its structure stands.
+pub(super) fn come_unseen(id: i32, shown: &mut Shown) -> Option<Vec<(u32, Vec<u8>)>> {
+    let data = shown.display.clone().filter(|d| joined(d, shown) == Joined::Unseen)?;
+    come(id, super::super::display::quat(&data, m::DISPLAY_LEFT_ROTATION), shown)
 }
 
 /// A block that comes into view while its structure stands askew: under a plate from the start, if
 /// it is a part of one.
 pub(super) fn come(id: i32, turn: [f32; 4], shown: &mut Shown) -> Option<Vec<(u32, Vec<u8>)>> {
-    let data = shown.display.clone().filter(|d| shown.own_hull && joined(d) != Joined::Not)?;
+    let data = shown.display.clone().filter(|d| joined(d, shown) != Joined::Not)?;
     let mut out = Vec::new();
     shown.turn = turn;
     enter(id, &data, shown, &mut out);
@@ -77,12 +93,9 @@ pub fn set_near(id: i32, shown: &mut Shown, near: bool) -> Vec<(u32, Vec<u8>)> {
 /// Take in what happens to a block of a structure, if it is to be a part of a plate or was one. False:
 /// it is not, and goes the usual way.
 pub(super) fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) -> bool {
-    if !shown.own_hull {
-        return false;
-    }
     let id = u.id();
     match u {
-        MobUpdate::Data { data, .. } if data.piece.is_some() => match (joined(data), shown.under.is_some()) {
+        MobUpdate::Data { data, .. } if data.piece.is_some() => match (joined(data, shown), shown.under.is_some()) {
             (Joined::Not, false) => false,
             (Joined::Not, true) => {
                 leave(id, shown, out);
@@ -92,7 +105,7 @@ pub(super) fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u
                 true
             }
             // (Until it moves it is a block like any other.)
-            (_, false) if shown.form != Form::Held => false,
+            (joined, false) if shown.form != Form::Held && joined != Joined::Unseen => false,
             (_, false) => {
                 enter(id, data, shown, out);
                 true
@@ -110,7 +123,7 @@ pub(super) fn update(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u
         },
         MobUpdate::Piece { pos, turn, .. } => {
             if shown.under.is_none() {
-                let Some(data) = shown.display.clone().filter(|d| joined(d) != Joined::Not) else { return false };
+                let Some(data) = shown.display.clone().filter(|d| joined(d, shown) != Joined::Not) else { return false };
                 (shown.pos, shown.turn) = (*pos, *turn);
                 enter(id, &data, shown, out);
             } else if !shown.is_about_at(*pos, *turn) {
@@ -138,7 +151,7 @@ fn enter(id: i32, data: &std::sync::Arc<Synced>, shown: &mut Shown, out: &mut Ve
     }
     (shown.form, shown.held, shown.hand, shown.still, shown.shift) = (Form::Hidden, None, None, None, [0.0; 3]);
     shown.display = Some(std::sync::Arc::new(in_hands(data)));
-    shown.under = Some(Under { joined: joined(data), plate: None });
+    shown.under = Some(Under { joined: joined(data, shown), plate: None });
     tell(id, shown, out);
 }
 
@@ -276,7 +289,7 @@ mod tests {
         assert_eq!(out.iter().map(said).collect::<Vec<_>>(), [(ADD_ACTOR, own, "minecraft:fox".into())]);
         assert_eq!(told(&mut s, go(4.0, 3.0)).iter().map(|p| (p.0, p.1)).collect::<Vec<_>>(), [(MOVE_ACTOR_ABSOLUTE, plate), (MOVE_ACTOR_ABSOLUTE, own)]);
         assert_eq!(told(&mut s, change(Joined::First([3, 1, 2]), 0.0)), [(SET_ACTOR_DATA, own, String::new())]);
-        assert_eq!((s.comes_near([4.0, 65.0, 7.4], 0.0), s.comes_near([4.0, 65.0, 9.0], 0.0)), (None, Some(false)));
+        assert_eq!((s.comes_near([4.0, 65.0, 4.0], 0.0), s.comes_near([4.0, 65.0, 5.0], 0.0)), (Some(false), Some(false)), "nothing to stand on any more");
         assert_eq!(gone(9, &s).iter().map(|p| said(p).1).collect::<Vec<_>>(), [plate, own]);
         assert_eq!(set_near(9, &mut s, false).iter().map(said).collect::<Vec<_>>(), [(REMOVE_ACTOR, own, String::new())]);
         // The plate gets smaller, and then another block is its first.
@@ -287,6 +300,28 @@ mod tests {
         let out = told(&mut s, change(Joined::Not, 0.0));
         assert_eq!((out[0].0, out[0].2.as_str(), s.form), (ADD_ACTOR, "minecraft:fox", Form::Held));
         assert_eq!(told(&mut s, change(Joined::First([1; 3]), 0.0)), [(ADD_ACTOR, plate, hull::ACTOR.into())]);
+    }
+
+    /// A barrier is there for nobody but who is near, in any client and however its structure stands, and glides then.
+    #[test]
+    fn what_nobody_sees_is_there_for_who_is_near() {
+        for own_hull in [true, false] {
+            let mut s = shown(&data(Joined::Unseen, 1.0));
+            s.own_hull = own_hull;
+            assert!(come_held(9, &mut s).unwrap().is_empty() && s.form == Form::Hidden && s.is_under());
+            assert!(told(&mut s, go(2.6, 30.0)).is_empty() && lags(&s).is_none() && gone(9, &s).is_empty());
+            assert_eq!((s.comes_near([2.6, 65.0, 5.5], 0.0), s.comes_near([2.6, 65.0, 4.5], 0.0)), (None, Some(true)));
+            assert_eq!(set_near(9, &mut s, true).iter().map(said).collect::<Vec<_>>(), [(ADD_ACTOR, 9, "minecraft:fox".into())]);
+            assert_eq!(s.comes_near([2.6, 65.0, 6.0], 0.0), None, "it stays a bit longer");
+            assert_eq!(told(&mut s, go(2.8, 31.0)), [(MOVE_ACTOR_ABSOLUTE, 9, String::new())]);
+            assert!(lags(&s).is_none(), "no steps");
+            assert_eq!(s.comes_near([2.8, 65.0, 7.0], 0.0), Some(false));
+            assert_eq!(set_near(9, &mut s, false).iter().map(said).collect::<Vec<_>>(), [(REMOVE_ACTOR, 9, String::new())]);
+            // One that does not stop anybody is never there.
+            let mut s = shown(&data(Joined::Unseen, 0.0));
+            s.own_hull = own_hull;
+            assert!(come_held(9, &mut s).unwrap().is_empty() && s.comes_near([0.5, 64.5, 0.5], 0.0).is_none());
+        }
     }
 
     /// One that comes into view on a structure that stands askew is under its plate at once, and
