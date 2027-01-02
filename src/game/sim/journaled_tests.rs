@@ -78,6 +78,14 @@ fn twice(name: &str, opts: &GenOptions, settings: impl Fn() -> Settings, bots: u
                 looked_after.open().iter().for_each(|w| _ = w.unload_idle(1));
             }
         });
+        // (Connections ask for light at any time, and then it is worked out at once.)
+        let (lit, over) = (worlds.clone(), bye.clone());
+        std::thread::spawn(move || {
+            while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(2));
+                lit.open().iter().for_each(|w| w.light_up_aside());
+            }
+        });
         let all: Vec<_> = (0..bots).map(|n| tokio::spawn(bot(game.clone(), n, bye.clone()))).collect();
         for c in commands {
             let said = game.server_command(c.to_string(), false).await;

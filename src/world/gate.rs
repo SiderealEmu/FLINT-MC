@@ -411,6 +411,8 @@ impl World {
 impl World {
     /// Every chunk in memory with a number for all it holds.
     pub fn told(&self) -> Vec<String> {
+        // (Light that is due is lit whenever anybody asks for it, connections too: when that was, no journal knows.)
+        self.light_up();
         let mut all: Vec<_> = self.shards.iter().flat_map(|s| s.read().iter().map(|(p, l)| (*p, l.clone())).collect::<Vec<_>>()).collect();
         all.sort_by_key(|(p, _)| (p.x, p.z));
         let number = |(pos, l): (ChunkPos, Arc<LiveChunk>)| {
