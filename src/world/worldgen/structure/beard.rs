@@ -68,6 +68,24 @@ fn thin() -> &'static [f32] {
     })
 }
 
+/// What a piece adds to a column of blocks that is so far from it along X and along Z, by how many
+/// blocks are above or below it: nothing at the last place, `RADIUS` away.
+type Away = [[[f32; RADIUS as usize + 1]; RADIUS as usize]; RADIUS as usize];
+
+/// `Away` of `Adapt::Encapsulate` and of `Adapt::Bury`.
+fn buried() -> &'static [Away; 2] {
+    static T: OnceLock<Box<[Away; 2]>> = OnceLock::new();
+    T.get_or_init(|| {
+        let mut all = Box::new([[[[0.0; RADIUS as usize + 1]; RADIUS as usize]; RADIUS as usize]; 2]);
+        for (dx, dz, dy) in (0..RADIUS).flat_map(|x| (0..RADIUS).flat_map(move |z| (0..=RADIUS).map(move |y| (x, z, y)))) {
+            let at = [dx, dz, dy].map(|n| n as usize);
+            all[0][at[0]][at[1]][at[2]] = bury(dx as f32 / 2.0, dy as f32 / 2.0, dz as f32 / 2.0) * 0.8;
+            all[1][at[0]][at[1]][at[2]] = bury(dx as f32, dy as f32 / 2.0, dz as f32);
+        }
+        all
+    })
+}
+
 struct Rigid {
     bb: BoundingBox,
     adapt: Adapt,
@@ -209,6 +227,7 @@ impl Beardifier {
 
     /// Adds `strength` times what a level of ground does to the blocks of one column near it.
     /// `at` is the place of the column from the ground, `bottom` that of its lowest block.
+    #[inline]
     fn add_thin(out: &mut [f32], at: [i32; 2], bottom: i32, strength: f32) {
         let column = &thin()[((at[0] + RADIUS) * SIZE + at[1] + RADIUS) as usize * SIZE as usize..][..SIZE as usize];
         // The first of `column` that is in `out`, and where it is there.
@@ -218,6 +237,25 @@ impl Beardifier {
                 *o += v * strength;
             }
         }
+    }
+}
+
+/// Adds to the blocks of a column, the lowest of which is at `bottom`, what a piece between `low` and
+/// `high` does: the same to all beside it, and to those above and below it by how far they are (`Away`).
+fn add_buried(out: &mut [f32], bottom: i32, (low, high): (i32, i32), by: &[f32; RADIUS as usize + 1]) {
+    let at = |y: i32| (y - bottom).clamp(0, out.len() as i32) as usize;
+    let (from, to) = (at(low), at(high + 1));
+    let (below, rest) = out.split_at_mut(from);
+    let (beside, above) = rest.split_at_mut(to - from);
+    // (The last of them is `low - bottom - below.len() + 1` blocks below it.)
+    for (o, v) in below.iter_mut().rev().zip(&by[(low - bottom - from as i32 + 1).clamp(0, RADIUS) as usize..]) {
+        *o += v;
+    }
+    for o in beside {
+        *o += by[0];
+    }
+    for (o, v) in above.iter_mut().zip(&by[(bottom + to as i32 - high).clamp(0, RADIUS) as usize..]) {
+        *o += v;
     }
 }
 
@@ -262,10 +300,12 @@ impl FieldSampler for Beardifier {
                     }
                     let from = vol.index(x, low - vol.min_y, z);
                     let out = &mut out[from..=from + (high - low) as usize];
-                    if r.adapt == Adapt::BeardThin {
-                        Self::add_thin(out, away, low - r.ground(), 0.8);
-                    } else {
-                        out.iter_mut().zip(low..).for_each(|(o, y)| *o += r.value(away, y));
+                    let by = |which: usize| &buried()[which][away[0] as usize][away[1] as usize];
+                    match r.adapt {
+                        Adapt::BeardThin => Self::add_thin(out, away, low - r.ground(), 0.8),
+                        Adapt::Encapsulate => add_buried(out, low, (r.bb.min_y, r.bb.max_y), by(0)),
+                        Adapt::Bury => add_buried(out, low, (r.ground(), r.ground()), by(1)),
+                        _ => out.iter_mut().zip(low..).for_each(|(o, y)| *o += r.value(away, y)),
                     }
                 }
             }
@@ -292,6 +332,12 @@ impl FieldSampler for Beardifier {
 
     fn max_y(&self) -> i32 {
         self.affected.max_y
+    }
+
+    fn reach(&self) -> Option<(i32, i32)> {
+        let rigids = self.rigids.iter().map(Rigid::reach).filter(|(low, high)| low <= high);
+        let junctions = self.junctions.iter().map(|j| (j.source_ground_y - RADIUS, j.source_ground_y + RADIUS));
+        rigids.chain(junctions).reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
     }
 
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32 {
@@ -331,12 +377,14 @@ mod tests {
             let vol = Volume::stepped(1 + any(16), 1 + any(90), 1 + any(16), any(60) - 30, any(80) - 40, any(60) - 30, step, step, step);
             let mut out = vec![9f32; vol.size()];
             b.sample_volume(&mut out, &vol);
+            let reach = b.reach().unwrap_or((0, -1));
             for x in 0..vol.size_x {
                 for z in 0..vol.size_z {
                     for y in 0..vol.size_y {
                         let (v, [x, y, z]) = (out[vol.index(x, y, z)], [vol.block_x(x), vol.block_y(y), vol.block_z(z)]);
                         assert_eq!(v.to_bits(), b.sample_value(x, y, z).to_bits(), "round {round} at {x},{y},{z}");
                         touched += (v != 0.0) as usize;
+                        assert!(v == 0.0 || (reach.0..=reach.1).contains(&y), "round {round} at {x},{y},{z}: it reaches from {} to {}", reach.0, reach.1);
                     }
                 }
             }
