@@ -115,7 +115,12 @@ impl Machines {
         let seen = self.seen_from_here(at);
         let cfg = &means.cfg;
         let packs = Packs { compression_level: cfg.compression_level, java_threshold: cfg.java.compression_threshold };
-        let like = |h: &Home| if h.like(&means.home) { Ok(()) } else { Err(Error::new(ErrorKind::InvalidData, "its world is not made like this one")) };
+        let like = |h: &Home| match h.like(&means.home) {
+            // (It has taken over, and is no helper any more.)
+            _ if h.leads => Err(ErrorKind::WouldBlock.into()),
+            true => Ok(()),
+            false => Err(Error::new(ErrorKind::InvalidData, "its world is not made like this one")),
+        };
         let address = seen.to_string();
         while known() {
             let opening = async { Line::open(find(&address, &cfg.link.secret, Side::Door).await?, packs.clone(), self.clone(), like).await };
@@ -131,6 +136,10 @@ impl Machines {
             let mut line = tokio::select! {
                 l = opening => match l {
                     Ok(l) => l,
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                        continue;
+                    }
                     Err(e) => return log::error!("There is no way to machine {m} at {at}: {e}"),
                 },
                 _ = forgotten => return,
@@ -140,7 +149,13 @@ impl Machines {
             self.opened.notify_waiters();
             while let Some(s) = line.signs.recv().await {
                 if let Sign::Gone(players) = s {
-                    self.open.lock().remove(&m);
+                    {
+                        // (Another one may have its number by now.)
+                        let mut open = self.open.lock();
+                        if open.get(&m).is_some_and(|g| Arc::ptr_eq(&g.worlds, &line.game.worlds)) {
+                            open.remove(&m);
+                        }
+                    }
                     self.lost(m, players, means).await;
                     break;
                 }

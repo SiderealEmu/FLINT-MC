@@ -1,6 +1,6 @@
 # One World on Several Machines
 
-**Status: being built.** [A door](#trying-a-door) and [a second machine](#trying-a-second-machine) can be tried; taking over from a machine that fails, and a busy place on two machines, cannot yet. A server on one machine stays exactly as it is.
+**Status: being built.** [A door](#trying-a-door), [a second machine](#trying-a-second-machine) and [one that stands in](#standing-in) can be tried; a busy place on two machines cannot yet. A server on one machine stays exactly as it is.
 
 The goal: one world, without borders players can notice, on as many machines as it needs. Every machine ticks in step, so the whole world keeps one pace, and vanilla's rules hold everywhere. The machines stand in one data centre or one home network.
 
@@ -9,7 +9,7 @@ The goal: one world, without borders players can notice, on as many machines as 
 - **Doors** keep players' connections. They run no part of the world.
 - **Land** is owned by machines. Each piece has exactly one owner, and the same game code runs it as on a single server.
 - **The lead**, one of the machines, says when a tick begins and who owns what.
-- **Partners** hold a copy of another machine's land and its journal since then, and take over when it fails.
+- **The stand-in**, another one, keeps a copy of the world, and takes over when the lead fails.
 
 All of them can be one process on one machine, which is what a normal server is.
 
@@ -19,7 +19,7 @@ All of them can be one process on one machine, which is what a normal server is.
 2. [Record and replay](record-and-replay.md): done, apart from plugins.
 3. [Doors](#the-door): done, apart from what is listed there.
 4. Patches of land that do not touch, on machines of their own ([below](#patches)): can be tried, without plugins.
-5. Partners, and taking over from a machine that fails.
+5. Taking over from a machine that fails ([below](#when-a-machine-dies)): can be tried. The world goes back by about a second.
 6. Borders through a patch that is too big for one machine.
 7. Moving land by itself to where there is room.
 
@@ -47,7 +47,7 @@ The mirror is the same `World` type without generator, ticks or files. The machi
 - **What a player gets through a door is what they would get without one**, packet for packet. That is how it is tested.
 - **The door decides nothing about the game.** What it has is a cache, which can be thrown away and filled again.
 - **An entity keeps its number** when it changes machines, so no player sees it vanish and come back.
-- **A tick is shown once every machine in view has sent it**, and, from step 5, once its partner has the journal for it.
+- **A tick is shown once every machine in view has sent it.**
 - **Both ends of a link prove that they know the world's secret** before anything else is said. Links are for the machines' own network, never for the internet.
 - **Code of the door uses nothing of the game's inside**, and a test watches over that.
 
@@ -123,7 +123,7 @@ flint --join 10.0.0.11:25580
 It takes the world's settings from the first machine, and only the settings about itself from its own file (`link`, `log`, threads). Players join the first machine or a [door](#trying-a-door), as before; the second one has no address for them. `/tp` two players a few hundred blocks apart, and ten seconds later one of them is on the other machine.
 
 - The links are not encrypted: own network only, as for doors. Connections also go from the first machine and the doors to the helpers, at a port each helper picks (or its `[link] bind`).
-- Stopping a helper (`stop` at its console, or Ctrl+C) moves everybody on it to the first machine first. If it is killed, its players go on there with what was saved last.
+- Stopping a helper (`stop` at its console, or Ctrl+C) moves everybody on it to the first machine first. If it is killed, its players go on there, [about a second earlier](#when-a-machine-dies).
 - Live updates and taking the world back to a backup need the helpers stopped first. Backups themselves work: every machine saves before one is taken.
 
 What is missing or different for now:
@@ -134,6 +134,42 @@ What is missing or different for now:
 - **Split screen** works on the first machine. If the first player is on another one, the second one is asked to try again in a few seconds, while their land moves.
 - **Recordings** (`/replay`) hold what one machine saw, and lie in that machine's folder. There is no journal. Players on another machine than the first cannot use `/backup` and `/history`.
 - **One busy place stays on one machine.** That is the step after the next.
+
+## When a Machine Dies <a id="when-a-machine-dies"></a>
+
+Nothing that dies may take more than a moment with it, and nothing may be there twice or be lost: a chest, the player who emptied it and what lies on the ground go back together.
+
+- **Moments.** About once a second a helper hands over everything that has changed, as it is between two ticks: land, mobs, players. The lead keeps it beside until all of it has come, and only then saves it. So a helper that dies goes back to its last whole moment, one to two seconds ago.
+- The game stands still only to gather what is in memory; packing and sending is done beside it. If that takes long, moments get rarer (at most ten seconds apart), and not the game slower.
+- **Land that changes its machine** goes with a moment of its own, so nobody has any of it twice.
+- **Who is gone is known at once** when a program dies, and after two seconds of silence when a machine loses its power or its network.
+
+### Standing In <a id="standing-in"></a>
+
+The first machine has the world's disk, so its end would be everybody's. A helper can stand in for it, with this in its own `flint.toml`:
+
+```toml
+[link]
+secret = "a long random text"
+bind = "10.0.0.12:25580"   # optional: a fixed address for doors
+stands_in = true
+```
+
+It gets a copy of the whole world into its folder `stands-in`, and then everything that is saved, moment by moment. Both say so when it has all. If the first machine dies, it goes on as the first machine of its copy, and the doors and the other helpers go there by themselves.
+
+- **Players have to come through [doors](#trying-a-door)**, on other machines than the first. Whoever joined the first machine directly loses the connection with it.
+- It takes over only if no door hears of the first machine either. So a broken cable between the two does not make two worlds.
+- A first machine that was only cut off for a while asks the other one when it is back, and stops if the world went on there. It asks at its next start, too, and then says where the world is.
+- Everybody goes back to the last whole moment, one to two seconds ago. Maps, the time and game rules are at most ten seconds old.
+- `stop` at the first machine ends the world everywhere, as ever. Nobody takes over then.
+
+Afterwards the other machine has the world, in `stands-in/world`, also when it is started again with the same command. To have the old one help and stand in from now on: `flint --join <address of the other>` there, with `stands_in = true`. To go back to how it was: stop everything, copy `stands-in/world` and the files in `stands-in/server` to where they were on the first machine, delete `stand-in.json` in the world's folder there and the folder `stands-in` here, and start both as before.
+
+Settings with a password (`rcon`, `management-server`) are not handed over, so those stay off after a takeover.
+
+Measured with Java and Bedrock players behind a door, all on one machine with 4 cores: after the first machine was killed everybody went on 0.11 seconds later, or 2.1 when it only fell silent, and in real land 0.16. Players of a killed helper went on 0.01 seconds later. With 40 players and 240 mobs on two machines, handing everything over costs a helper about 12 ms of CPU a second, and standing in costs the first machine about 18 and the other one about 9.
+
+An exact takeover, which loses nothing, would need the [journal](record-and-replay.md) of each machine on another one before players see a tick. That is left out for now: it costs every tick, and a second is rarely worth it.
 
 ### Later: a Door for Separate Servers
 

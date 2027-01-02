@@ -24,7 +24,7 @@ use std::io::{Error, ErrorKind, Result};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak, mpsc as std_mpsc};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
+use std::sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
@@ -37,6 +37,8 @@ const FAREWELL: Duration = Duration::from_secs(30);
 const SETTLES: Duration = Duration::from_secs(3);
 /// How often a lead looks whether the one that stood in for it leads now.
 const ASKS: Duration = Duration::from_secs(2);
+/// It does so at least for as long as this.
+const WATCHES: Duration = Duration::from_secs(60);
 /// So long a helper may take for a tick before it is given up.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// Who wants land of somebody else is heard of first, and where they are right after that.
@@ -90,6 +92,8 @@ pub struct Lead {
     shelves: Mutex<BTreeMap<Machine, Arc<Shelf>>>,
     /// Who goes on with the world if this machine dies.
     twin: Mutex<Option<Arc<Twin>>>,
+    /// Who would do that as well.
+    other_twins: Mutex<Vec<Machine>>,
     /// Those helpers have asked for, by their folders.
     stores: Mutex<BTreeMap<String, Arc<Mutex<RegionStore>>>>,
     /// Somebody wants land of somebody else.
@@ -98,18 +102,18 @@ pub struct Lead {
     bell: Notify,
     /// The world goes on elsewhere.
     yields: Notify,
-    yielded: AtomicBool,
     /// The ways to the helpers, for the players who are connected to this machine.
     ways: OnceLock<Arc<Machines>>,
 }
 
-/// Looks whether the one that stood in has taken over, until there is another one or this world ends. Both would go
-/// on with it otherwise, each in its own way.
+/// Looks whether the one that stood in has taken over, until there has been another one for a while or this world
+/// ends. Both would go on with it otherwise, each in its own way.
 async fn watch(lead: Weak<Lead>, other: Successor) {
+    let began = Instant::now();
     loop {
         let secret = {
             let Some(l) = lead.upgrade() else { return };
-            if l.twin().is_some() {
+            if began.elapsed() > WATCHES && Successor::read(l.dir()).as_ref() != Some(&other) {
                 return;
             }
             l.basis.secret.clone()
@@ -117,7 +121,6 @@ async fn watch(lead: Weak<Lead>, other: Successor) {
         if crate::link::program::leads(&other.address, &secret).await == Some(true) {
             let Some(l) = lead.upgrade() else { return };
             log::error!("This machine was not heard for a while, and the world goes on at {0}. It stops here: what happened here since is not in that world. To help there: flint --join {0}", other.address);
-            l.yielded.store(true, Release);
             return l.yields.notify_one();
         }
         tokio::time::sleep(ASKS).await;
@@ -132,7 +135,7 @@ impl Lead {
         let notes = super::mailman(worlds.clone(), orders.clone());
         let mut owners = Owners::default();
         owners.join(LEAD);
-        let lead = Arc::new(Lead { owners: Mutex::new(owners), peers: Default::default(), next: Mutex::new(LEAD), went: AtomicU64::new(0), worlds, notes, orders, basis, shelves: Default::default(), twin: Mutex::new(None), stores: Default::default(), wishes: Notify::new(), bell: Notify::new(), yields: Notify::new(), yielded: AtomicBool::new(false), ways: OnceLock::new() });
+        let lead = Arc::new(Lead { owners: Mutex::new(owners), peers: Default::default(), next: Mutex::new(LEAD), went: AtomicU64::new(0), worlds, notes, orders, basis, shelves: Default::default(), twin: Mutex::new(None), other_twins: Mutex::new(Vec::new()), stores: Default::default(), wishes: Notify::new(), bell: Notify::new(), yields: Notify::new(), ways: OnceLock::new() });
         tokio::spawn(clerk(Arc::downgrade(&lead)));
         Arc::new(Seat::new(Side::Lead(lead), ordered))
     }
@@ -349,7 +352,8 @@ impl Lead {
     /// The world ends: the helpers save what they have, and go.
     pub async fn farewell(&self) {
         self.peers.lock().values().for_each(|p| _ = p.out.send(Down::Stop));
-        if !self.yielded.load(Acquire) {
+        // (Whoever stands in hears that this is the end, and does not go on.)
+        if self.twin().is_some() {
             Successor::forget(self.dir());
         }
         let since = Instant::now();
@@ -364,6 +368,7 @@ impl Lead {
         let rt = tokio::runtime::Handle::current();
         let (out, mut frames) = ends::<Down>(pipe);
         std::thread::Builder::new().name("flint-helper".into()).spawn(move || {
+            let _within = rt.enter();
             let me = match lead.welcome(out) {
                 Ok(m) => m,
                 Err(e) => return log::warn!("{name} could not join this world: {e}"),
@@ -384,7 +389,7 @@ impl Lead {
                 lead.give(all);
             }
             let _ = lead.orders.send(Order::Lost(m));
-            rt.block_on(async { lead.tell_doors() });
+            lead.tell_doors();
             lead.bell.notify_waiters();
             lead.bell.notify_one();
             lead.wishes.notify_one();
@@ -536,10 +541,15 @@ impl Lead {
 
     /// `asked`: it has said so itself, and does not go on with the world.
     fn no_twin(self: &Arc<Self>, m: Machine, asked: bool) {
+        self.other_twins.lock().retain(|o| *o != m);
         let Some(t) = self.twin.lock().take_if(|t| t.machine == m) else { return };
         t.gone.store(true, Release);
         t.came();
-        log::warn!("Nobody stands in for this machine any more");
+        let next = self.other_twins.lock().pop().and_then(|m| Some((m, self.peers.lock().get(&m)?.out.clone())));
+        match next {
+            Some((m, out)) => self.twin_comes(m, &out),
+            None => log::warn!("Nobody stands in for this machine any more"),
+        }
         if asked || !t.ready.load(Acquire) {
             return Successor::forget(self.dir());
         }
@@ -559,7 +569,8 @@ impl Lead {
         {
             let mut t = self.twin.lock();
             if let Some(t) = &*t {
-                return log::warn!("Machine {m} wants to stand in for this one, but machine {} does already", t.machine);
+                self.other_twins.lock().push(m);
+                return log::info!("Machine {m} stands in for this one if machine {}, which does so now, goes", t.machine);
             }
             let twin = Arc::new(Twin::new(m, out.clone()));
             *t = Some(twin);

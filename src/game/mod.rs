@@ -1123,6 +1123,8 @@ pub enum Refusal {
     Because(Text),
     /// The land they are in is on this machine.
     Elsewhere(crate::cluster::owners::Machine),
+    /// The game has ended before it said anything.
+    Gone,
 }
 
 impl Refusal {
@@ -1130,6 +1132,7 @@ impl Refusal {
         match self {
             Refusal::Because(t) => t,
             Refusal::Elsewhere(m) => format!("This place is on machine {m}").into(),
+            Refusal::Gone => Text::key("multiplayer.disconnect.server_shutdown"),
         }
     }
 }
@@ -1985,8 +1988,10 @@ impl GameHandle {
     #[allow(clippy::too_many_arguments)]
     pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
         let (mut at, mut resume) = (None::<GameHandle>, resume);
+        let till = std::time::Instant::now() + crate::link::program::HOLDS;
         // (Land may go on to yet another machine meanwhile.)
-        for _ in 0..8 {
+        let mut moves = 0;
+        while moves < 8 {
             let game = at.as_ref().unwrap_or(self);
             let joined = game.join_here(uuid, name.clone(), edition, properties.clone(), bedrock.clone(), skin.clone(), ip, resume.clone(), tx.clone()).await;
             match joined {
@@ -1997,7 +2002,16 @@ impl GameHandle {
                     return Ok(JoinInfo { game: at, ..info });
                 }
                 Err(Refusal::Because(why)) => return Err(why),
+                // That machine has died just now. Who is in the game waits until the world goes on somewhere.
+                Err(Refusal::Gone) => {
+                    if resume.is_none() || at.is_none() && self.door.is_none() || std::time::Instant::now() >= till {
+                        break;
+                    }
+                    at = None;
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
                 Err(Refusal::Elsewhere(m)) => {
+                    moves += 1;
                     let Some(next) = self.machines.game(m).await else { break };
                     at = Some(next);
                     // (What their client said before was for where they were.)
@@ -2020,7 +2034,7 @@ impl GameHandle {
         let saved = if self.door.is_some() { None } else { tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten() };
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, skin, ip, saved, resume, tx, reply });
-        let joined = rx.await.map_err(|_| Text::key("multiplayer.disconnect.server_shutdown"))?;
+        let joined = rx.await.map_err(|_| Refusal::Gone)?;
         if let Ok(info) = &joined
             && self.door.is_none()
         {

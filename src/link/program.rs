@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 
 /// For so long players wait for a server that is gone. (Games give up half a minute after they heard the last.)
-const HOLDS: Duration = Duration::from_secs(20);
+pub const HOLDS: Duration = Duration::from_secs(20);
 /// How often a door looks for it meanwhile, and later.
 const SOON: Duration = Duration::from_millis(50);
 const LATER: Duration = Duration::from_secs(1);

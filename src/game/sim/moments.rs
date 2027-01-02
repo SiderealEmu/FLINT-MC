@@ -194,6 +194,12 @@ impl Sim {
             self.adv_save_all();
             self.stats_save_all();
         }
+        if !for_good {
+            // (Not as seldom as the rest: what somebody has paid with is there, or both are not.)
+            self.cmd.scores.save();
+            self.cmd.storage.save();
+            self.cmd.bars.save();
+        }
         if files {
             self.save_maps();
             self.rules.save();

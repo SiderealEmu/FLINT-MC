@@ -338,7 +338,7 @@ pub fn at_start(cfg: &Config) -> std::result::Result<(), String> {
             Ok(())
         }
         None => {
-            log::warn!("A machine at {} stood in for this one, and does not answer now. If it went on with the world, the world is newer there (its folder stands-in), and that one is to be started instead", s.address);
+            log::warn!("A machine at {} stood in for this one, and does not answer now. If it went on with the world, the world is newer there (its folder stands-in), and that one is to be started instead. If it did not, delete {} in this world's folder, or let another machine stand in", s.address, SUCCESSOR);
             Ok(())
         }
     }

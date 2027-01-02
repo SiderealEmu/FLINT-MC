@@ -69,9 +69,19 @@ mod world;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-/// Who stops a helper, if nobody does here.
 /// What `run` returns when the program is to start once more (`Welcome::goes_on`).
 const AGAIN: i32 = i32::MIN;
+
+/// The program starts again, as the lead or as somebody else's helper (`Welcome::goes_on`).
+fn once_more() -> ! {
+    let code = upgrade::sockets::once_more(cluster::helper::JOINS.get().map(String::as_str)).unwrap_or_else(|e| {
+        eprintln!("cannot start again: {e}");
+        1
+    });
+    std::process::exit(code)
+}
+
+/// Who stops a helper, if nobody does here.
 const LEADS: &str = "the machine with the world";
 /// So long a helper waits until everybody has gone on there.
 const RETIRES: std::time::Duration = std::time::Duration::from_secs(60);
@@ -363,11 +373,7 @@ fn main() {
     logger::finish();
     if code == AGAIN {
         rt.shutdown_background();
-        let code = upgrade::sockets::once_more(cluster::helper::JOINS.get().map(String::as_str)).unwrap_or_else(|e| {
-            eprintln!("cannot start again: {e}");
-            1
-        });
-        std::process::exit(code);
+        once_more();
     }
     if code != 0 {
         std::process::exit(code);
@@ -891,6 +897,13 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         && let Some(w) = &helps
         && w.goes_on(&cfg).await
     {
+        // (Where a program can take the place of this one nothing has to end first. The game must not be left without
+        // its runtime: that is a panic.)
+        if cfg!(unix) {
+            logger::finish();
+            once_more();
+        }
+        game.stop().await;
         return AGAIN;
     }
     // (A stop in the middle of an update ends that first.)

@@ -65,6 +65,17 @@ impl Player {
     }
 }
 
+/// The next thing a door is told of its server as a whole. (Which machines there are it hears from every world that
+/// is tested at the same time.)
+async fn sign(line: &mut Line) -> Option<Sign> {
+    loop {
+        match line.signs.recv().await {
+            Some(Sign::Machines(_)) => {}
+            s => return s,
+        }
+    }
+}
+
 #[test]
 fn a_player_behind_a_door_is_in_the_same_game() {
     let dir = std::env::temp_dir().join(format!("flint-door-{}", std::process::id()));
@@ -147,8 +158,7 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         // The door closes: whoever came through it is gone.
         drop(far);
         line.shut();
-        assert!(matches!(line.signs.recv().await, Some(Sign::Machines(w)) if w == Default::default()));
-        assert!(matches!(line.signs.recv().await, Some(Sign::Gone(_))));
+        assert!(matches!(sign(&mut line).await, Some(Sign::Gone(_))));
         let till = Instant::now() + Duration::from_secs(10);
         while game.online() > 1 {
             assert!(Instant::now() < till, "they are still there");
@@ -167,20 +177,20 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         assert_eq!(later.info.world.get_block(3, -58, 3), crate::data::blocks::registry().state("stone", |_| None).unwrap());
         // The server is to be replaced, and then is not.
         let parks = async {
-            assert!(matches!(line.signs.recv().await, Some(Sign::Pause)));
+            assert!(matches!(sign(&mut line).await, Some(Sign::Pause)));
             line.parked();
         };
         tokio::join!(machine::pause(), parks);
         machine::frozen(&[(later.info.id, FrozenPlayer { sneaking: true, ..Default::default() })].into());
         machine::go_on();
-        assert!(matches!(line.signs.recv().await, Some(Sign::Frozen(all)) if all[&later.info.id].sneaking));
-        assert!(matches!(line.signs.recv().await, Some(Sign::GoOn)));
+        assert!(matches!(sign(&mut line).await, Some(Sign::Frozen(all)) if all[&later.info.id].sneaking));
+        assert!(matches!(sign(&mut line).await, Some(Sign::GoOn)));
         assert!(beyond.admit(Uuid::from_u128(8), "somebody".into(), [127, 0, 0, 1].into()).await.unwrap().is_none());
         // And then goes.
         let begun = Instant::now();
         machine::leave().await;
         assert!(begun.elapsed() < Duration::from_millis(900), "nobody hung up");
-        assert!(matches!(line.signs.recv().await, Some(Sign::Gone(_))));
+        assert!(matches!(sign(&mut line).await, Some(Sign::Gone(_))));
         game.stop().await;
     });
     let _ = std::fs::remove_dir_all(&dir);
