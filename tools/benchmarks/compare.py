@@ -33,7 +33,7 @@ Needs Linux on x86-64, a Java new enough for the vanilla server (Ubuntu: openjdk
 or one unpacked in the folder java of --work) and tools/bench built (cargo build --release
 --manifest-path tools/bench/Cargo.toml).
 """
-import datetime, glob, gzip, hashlib, json, os, platform, re, resource, shutil, socket, statistics, subprocess, sys, textwrap, time
+import datetime, glob, gzip, hashlib, json, os, platform, re, resource, shutil, socket, statistics, subprocess, sys, tempfile, textwrap, time
 import urllib.error, urllib.request, xml.etree.ElementTree, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -238,7 +238,14 @@ def fetch_server(work, s, mc, flint, vanilla, java, java_version):
         path = os.path.join(bin_dir, 'flint')
         if flint:
             shutil.copy(flint, path)
-            about = 'a local build'
+            # (A build of GitHub's names its commit. One from before `--version` would start a server.)
+            with tempfile.TemporaryDirectory() as d:
+                try:
+                    said = subprocess.run([path, '--version'], cwd=d, capture_output=True, text=True, timeout=10).stdout
+                except subprocess.TimeoutExpired:
+                    said = ''
+            commit = re.search(r'\(commit (\w+)', said)
+            about = f'development build of commit {commit.group(1)}' if commit else 'a local build'
         else:
             rel = fetch_json(DEV_BUILD)
             asset = next(a for a in rel['assets'] if a['name'] == 'flint-linux-x86_64')
