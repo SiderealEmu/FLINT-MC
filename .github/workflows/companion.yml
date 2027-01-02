@@ -3,7 +3,7 @@ name: companion
 # Builds the optional Java companion mod (companion/) whenever it changes, and keeps the
 # jar as an artifact. Linux only and about a minute: the build is plain javac against the
 # Minecraft client jar (see companion/Build.java). `neoforge` also lets NeoForge's installer make
-# its version of the game, and checks the mod's hooks against that.
+# its version of the game, and checks the mod's hooks against that; `shaders` compiles the server's look.
 on:
   push:
     paths:
@@ -28,9 +28,11 @@ jobs:
         with:
           distribution: corretto
           java-version: '25'
+      - name: Get the shader compiler
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools
       - name: Build the mod
         working-directory: companion
-        run: java Build.java neoforge
+        run: java Build.java neoforge shaders
       - uses: actions/upload-artifact@v4
         with:
           name: flint-companion
