@@ -5,6 +5,7 @@
 //! (`crate::vanilla::structures`).
 
 use super::bb::BoundingBox;
+use super::palette::{Palette, Run};
 use super::piece::{Mirror, PieceBase, Rotation, mirror_state, rotate_state};
 use crate::data::blocks::registry;
 use crate::memory::Cold;
@@ -27,85 +28,6 @@ pub struct BlockInfo {
     pub pos: P,
     pub state: u16,
     pub nbt: Option<Arc<Compound>>,
-}
-
-/// The blocks of a template with one of its palettes, in vanilla's order. World generation
-/// holds hundreds of templates, with thousands of blocks each, so a block takes 8 bytes here
-/// and not the 24 of a `BlockInfo`.
-#[derive(Debug, Default, PartialEq)]
-#[derive(serde::Deserialize)]
-#[serde(from = "Vec<BlockInfo>")]
-pub struct Palette {
-    rows: Rows,
-    /// The few with a block entity: which row, and what is in it.
-    nbt: Box<[(u32, Arc<Compound>)]>,
-}
-
-#[derive(Debug, PartialEq)]
-enum Rows {
-    Near(Box<[([i16; 3], u16)]>),
-    /// A data pack's template can have blocks anywhere.
-    Far(Box<[(P, u16)]>),
-}
-
-impl Default for Rows {
-    fn default() -> Rows {
-        Rows::Near(Box::default())
-    }
-}
-
-impl From<Vec<BlockInfo>> for Palette {
-    fn from(blocks: Vec<BlockInfo>) -> Palette {
-        let near = |p: P| Some([i16::try_from(p.x).ok()?, i16::try_from(p.y).ok()?, i16::try_from(p.z).ok()?]);
-        let rows = match blocks.iter().map(|b| Some((near(b.pos)?, b.state))).collect() {
-            Some(rows) => Rows::Near(rows),
-            None => Rows::Far(blocks.iter().map(|b| (b.pos, b.state)).collect()),
-        };
-        Palette { rows, nbt: blocks.into_iter().enumerate().filter_map(|(i, b)| Some((i as u32, b.nbt?))).collect() }
-    }
-}
-
-impl serde::Serialize for Palette {
-    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.iter())
-    }
-}
-
-impl Palette {
-    pub fn len(&self) -> usize {
-        match &self.rows {
-            Rows::Near(r) => r.len(),
-            Rows::Far(r) => r.len(),
-        }
-    }
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-    /// Position and state of a block.
-    #[inline]
-    fn row(&self, i: usize) -> (P, u16) {
-        match &self.rows {
-            Rows::Near(r) => {
-                let ([x, y, z], state) = r[i];
-                (P::new(x as i32, y as i32, z as i32), state)
-            }
-            Rows::Far(r) => r[i],
-        }
-    }
-    pub fn get(&self, i: usize) -> Option<BlockInfo> {
-        (i < self.len()).then(|| {
-            let (pos, state) = self.row(i);
-            let nbt = self.nbt.binary_search_by_key(&(i as u32), |n| n.0).ok().map(|n| self.nbt[n].1.clone());
-            BlockInfo { pos, state, nbt }
-        })
-    }
-    pub fn iter(&self) -> impl Iterator<Item = BlockInfo> + '_ {
-        let mut nbt = self.nbt.iter().peekable();
-        (0..self.len()).map(move |i| {
-            let (pos, state) = self.row(i);
-            BlockInfo { pos, state, nbt: nbt.next_if(|n| n.0 == i as u32).map(|n| n.1.clone()) }
-        })
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -563,7 +485,8 @@ impl Template {
             // main palette's id at the same index.
             let mut maps: Vec<(Vec<u16>, HashMap<u16, i32>)> = vec![Default::default(); self.palettes.len()];
             let mut list = Vec::new();
-            for (i, b) in self.palettes[0].iter().enumerate() {
+            let mut others: Vec<_> = self.palettes[1..].iter().map(|p| p.iter().fuse()).collect();
+            for b in self.palettes[0].iter() {
                 let id = {
                     let (states, ids) = &mut maps[0];
                     *ids.entry(b.state).or_insert_with(|| {
@@ -578,8 +501,8 @@ impl Template {
                     c.insert("nbt", Tag::Compound((**n).clone()));
                 }
                 list.push(Tag::Compound(c));
-                for (p, (states, ids)) in maps.iter_mut().enumerate().skip(1) {
-                    if let Some(other) = self.palettes[p].get(i) {
+                for ((states, ids), others) in maps[1..].iter_mut().zip(&mut others) {
+                    if let Some(other) = others.next() {
                         // `addMapping`: the state takes the main id.
                         if (id as usize) >= states.len() {
                             states.resize(id as usize + 1, blocks().s_air);
@@ -648,10 +571,8 @@ impl Template {
         }
         let pal = self.random_palette(s, pos, r);
         let mut out = Vec::new();
-        for b in self.palettes[pal].iter() {
-            if block_of(b.state) != block {
-                continue;
-            }
+        let pal = &self.palettes[pal];
+        for b in pal.runs().filter(|r| block_of(r.state) == block).flat_map(|r| pal.of(r)) {
             let p = transform(b.pos, s.mirror, s.rotation, s.pivot).add(pos);
             if s.bb.is_none_or(|bb| bb.is_inside(p)) {
                 out.push(BlockInfo { pos: p, state: rotate_state(b.state, s.rotation), nbt: b.nbt });
@@ -779,25 +700,21 @@ fn load_palette(palette: &[Tag], list: &[Saved]) -> Palette {
     let of = |state: u16| (state, !crate::data::behavior::dynamic_shape(block_of(state)) && crate::data::behavior::full_block_shape(state));
     let states: Vec<(u16, bool)> = palette.iter().map(|p| of(p.as_compound().map_or(blocks().s_air, read_state))).collect();
     let air = of(blocks().s_air);
-    let (mut full, mut entities, mut other) = (Vec::new(), Vec::new(), Vec::new());
-    for b in list {
-        let (state, is_full) = states.get(b.state as usize).copied().unwrap_or(air);
-        let info = BlockInfo { pos: b.pos, state, nbt: b.nbt.clone() };
-        if info.nbt.is_some() {
-            entities.push(info);
-        } else if is_full {
-            full.push(info);
-        } else {
-            other.push(info);
-        }
-    }
-    let key = |b: &BlockInfo| (b.pos.y, b.pos.x, b.pos.z);
-    full.sort_by_key(key);
-    other.sort_by_key(key);
-    entities.sort_by_key(key);
-    full.append(&mut other);
-    full.append(&mut entities);
-    full.into()
+    let state = |b: &Saved| states.get(b.state as usize).copied().unwrap_or(air);
+    // (The places in the file are put in order, and no block is moved: a large template has 100,000.)
+    let mut order: Vec<u32> = (0..list.len() as u32).collect();
+    order.sort_by_key(|&i| {
+        let b = &list[i as usize];
+        let kind = if b.nbt.is_some() { 2 } else { !state(b).1 as u8 };
+        (kind, b.pos.y, b.pos.x, b.pos.z)
+    });
+    order
+        .into_iter()
+        .map(|i| {
+            let b = &list[i as usize];
+            BlockInfo { pos: b.pos, state: state(b).0, nbt: b.nbt.clone() }
+        })
+        .collect()
 }
 
 /// How the blocks of a template are laid.
@@ -1090,17 +1007,20 @@ impl Settings {
     }
 }
 
+/// The blocks of a palette that come to lie in a box (None: all of them), and where.
+fn within<'a>(list: &'a Palette, pos: P, s: &'a Settings, bb: Option<BoundingBox>) -> impl Iterator<Item = (P, BlockInfo)> + 'a {
+    let to = move |p: P| relative_position(s, p).add(pos);
+    let near = move |r: &Run| bb.is_none_or(|bb| BoundingBox::from_corners(to(r.from), to(r.last())).intersects(&bb));
+    list.runs().filter(near).flat_map(|r| list.of(r)).map(move |b| (to(b.pos), b)).filter(move |b| bb.is_none_or(|bb| bb.is_inside(b.0)))
+}
+
 /// `processBlockInfos`.
 pub fn process_block_infos(l: &Region, pos: P, reference: P, s: &Settings, list: &Palette, r: &mut Random) -> Vec<BlockInfo> {
     // Where the processed ones were in the template.
     let mut original: Vec<P> = Vec::new();
     let mut processed: Vec<BlockInfo> = Vec::new();
     let only_in_chunk = !s.processors.iter().any(|p| p.evaluates_entire_piece());
-    for b in list.iter() {
-        let p = relative_position(s, b.pos).add(pos);
-        if only_in_chunk && !s.bb.is_none_or(|bb| bb.is_inside(p)) {
-            continue;
-        }
+    for (p, b) in within(list, pos, s, s.bb.filter(|_| only_in_chunk)) {
         let from = b.pos;
         let mut info = Some(BlockInfo { pos: p, ..b });
         for proc in &s.processors {
@@ -1626,6 +1546,18 @@ mod tests {
             };
             let (a, b) = (read(&raw).unwrap(), Template::from_nbt(&crate::nbt::read_root(&raw).unwrap()));
             assert_eq!(a.palettes, b.palettes, "{id}");
+            // And it is every block of the file, in vanilla's order.
+            let root = crate::nbt::read_root(&raw).unwrap();
+            let lists: Vec<&[Tag]> = root.list("palettes").map_or_else(|| vec![root.list("palette").unwrap()], |l| l.iter().map(|p| p.as_list().unwrap()).collect());
+            assert_eq!(lists.len(), a.palettes.len(), "{id}");
+            for (names, read) in lists.into_iter().zip(&a.palettes) {
+                let mut all: Vec<BlockInfo> = (root.list("blocks").unwrap().iter().map(|b| b.as_compound().unwrap()))
+                    .map(|b| BlockInfo { pos: ints(b.list("pos")), state: read_state(names[b.int("state").unwrap() as usize].as_compound().unwrap()), nbt: b.compound("nbt").map(|n| Arc::new(n.clone())) })
+                    .collect();
+                let whole = |s: u16| !crate::data::behavior::dynamic_shape(block_of(s)) && crate::data::behavior::full_block_shape(s);
+                all.sort_by_key(|b| (b.nbt.is_some(), b.nbt.is_none() && !whole(b.state), b.pos.y, b.pos.x, b.pos.z));
+                assert!(read.iter().eq(all), "{id}");
+            }
             assert_eq!((format!("{:?} {:?}", a.size, a.entities), a.author), (format!("{:?} {:?}", b.size, b.entities), b.author), "{id}");
             n += 1;
         }
@@ -1679,6 +1611,29 @@ mod tests {
             n += 1;
         }
         assert!(n > 1000);
+    }
+
+    /// Only what lies in a chunk's box is laid there, in vanilla's order.
+    #[test]
+    fn a_box_gets_its_blocks() {
+        let pos = P::new(-13, 60, 27);
+        for id in ["minecraft:end_city/ship", "minecraft:village/plains/houses/plains_temple_4", "minecraft:trial_chambers/corridor/end_1"] {
+            let t = find(id).unwrap();
+            for (rotation, mirror) in [Rotation::None, Rotation::Cw90, Rotation::Cw180, Rotation::Ccw90].into_iter().flat_map(|r| [Mirror::None, Mirror::LeftRight, Mirror::FrontBack].map(|m| (r, m))) {
+                let s = Settings { rotation, mirror, pivot: P::new(2, 0, 5), ..Default::default() };
+                let all: Vec<(P, BlockInfo)> = t.palettes[0].iter().map(|b| (relative_position(&s, b.pos).add(pos), b)).collect();
+                assert_eq!(within(&t.palettes[0], pos, &s, None).collect::<Vec<_>>(), all);
+                let whole = t.bounding_box_for(&s, pos);
+                let mut n = 0;
+                for (x, z) in (whole.min_x >> 4..=whole.max_x >> 4).flat_map(|x| (whole.min_z >> 4..=whole.max_z >> 4).map(move |z| (x * 16, z * 16))) {
+                    let bb = BoundingBox::new(x, 0, z, x + 15, 70, z + 15);
+                    let here: Vec<_> = within(&t.palettes[0], pos, &s, Some(bb)).collect();
+                    assert_eq!(here, all.iter().filter(|b| bb.is_inside(b.0)).cloned().collect::<Vec<_>>(), "{id}");
+                    n += here.len();
+                }
+                assert_eq!(n, all.iter().filter(|b| b.0.y <= 70).count());
+            }
+        }
     }
 
     #[test]
