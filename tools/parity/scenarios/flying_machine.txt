@@ -1,0 +1,20 @@
+# A flying machine: two halves of slime blocks, a piston that pushes the front one and a sticky
+# piston that pulls the other after it, each set off by the observer that moves along. It flies
+# east until an obsidian wall stops it.
+origin 2000 0 4
+area -3 -58 -1 24 -57 2
+set 22 -58 0 obsidian
+set 22 -58 1 obsidian
+set -1 -58 0 observer[facing=west]
+set 2 -58 1 observer[facing=east]
+step 6
+set 0 -58 0 piston[facing=east]
+set 1 -58 0 slime_block
+set 2 -58 0 slime_block
+set -1 -58 1 slime_block
+set 0 -58 1 slime_block
+set 1 -58 1 sticky_piston[facing=west]
+step 6
+set -2 -58 0 stone
+set -2 -58 0 air
+step 150
