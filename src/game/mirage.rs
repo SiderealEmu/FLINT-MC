@@ -168,16 +168,23 @@ fn light_block(level: u8, wet: bool) -> u16 {
 /// so that everything else that is to be sent comes in between.
 #[derive(Default)]
 pub struct Late {
+    /// Those for which a plugin asked for speed (`show-blocks-now`): they wait for nothing, and go before all others.
+    hurried: Places,
+    /// All others, each place in one of the two.
+    places: Places,
+    /// Not before then, for each.
+    next_hurried: Option<Instant>,
+    next: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Places {
     /// By chunk, and whether it is told of Bedrock's second layer there (`Event::BlockChanged::layer`).
     chunks: BTreeMap<(i32, i32), BTreeMap<[i32; 3], bool>>,
     /// How many places that are.
     count: usize,
-    /// Not before then.
-    next: Option<Instant>,
     /// Where the next share goes on.
     from: (i32, i32),
-    /// A plugin asked for speed (`show-blocks-now`): nothing waits until all of these are told of.
-    hurry: bool,
 }
 
 /// How many places make a share, about: 25 kB for a Java client.
@@ -191,16 +198,8 @@ const TICK: Duration = Duration::from_millis(50);
 /// Ticks do not come to the millisecond.
 const SLACK: Duration = Duration::from_millis(20);
 
-impl Late {
-    pub fn is_empty(&self) -> bool {
-        self.count == 0
-    }
-
-    fn has(&self, chunk: ChunkPos) -> bool {
-        self.chunks.contains_key(&(chunk.x, chunk.z))
-    }
-
-    pub fn add(&mut self, pos: [i32; 3], layer: bool) {
+impl Places {
+    fn add(&mut self, pos: [i32; 3], layer: bool) {
         let place = self.chunks.entry((pos[0] >> 4, pos[2] >> 4)).or_default().entry(pos);
         if let Entry::Vacant(_) = place {
             self.count += 1;
@@ -208,46 +207,20 @@ impl Late {
         *place.or_default() |= layer;
     }
 
-    /// All that waits goes out as fast as the line takes it, for whoever can't keep up too.
-    pub fn hurry(&mut self) {
-        if !self.is_empty() {
-            (self.hurry, self.next) = (true, None);
-        }
-    }
-
-    pub fn hurries(&self) -> bool {
-        self.hurry
-    }
-
-    /// The client is about to be told of the real block there. Whether it was to be told of the
-    /// second layer.
-    pub fn drop(&mut self, pos: [i32; 3]) -> bool {
+    fn drop(&mut self, pos: [i32; 3]) -> Option<bool> {
         let at = (pos[0] >> 4, pos[2] >> 4);
-        let Some(chunk) = self.chunks.get_mut(&at) else { return false };
+        let chunk = self.chunks.get_mut(&at)?;
         let was = chunk.remove(&pos);
         if chunk.is_empty() {
             self.chunks.remove(&at);
         }
         self.count -= was.is_some() as usize;
-        was.unwrap_or_default()
+        was
     }
 
-    /// The places to tell of now, which happens once in `every` ticks, and only if there is `room`
-    /// on the line. When they are too many for once, those `near` the player come first.
-    pub fn take(&mut self, now: Instant, every: u8, room: bool, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
-        if self.is_empty() || self.next.is_some_and(|t| now < t) {
-            return BTreeMap::new();
-        }
-        let (every, room) = if self.hurry { (1, true) } else { (every, room) };
-        if !room {
-            self.next = Some(now + TICK);
-            return BTreeMap::new();
-        }
-        let told = if self.count > SHARE { self.share(near) } else { self.all() };
-        let wait = if every > 1 { TICK * every as u32 - SLACK } else { PAUSE };
-        self.next = (every > 1 || !self.is_empty()).then(|| now + wait);
-        self.hurry &= !self.is_empty();
-        told
+    /// As many as may go at once.
+    fn take(&mut self, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
+        if self.count > SHARE { self.share(near) } else { self.all() }
     }
 
     fn share(&mut self, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
@@ -269,15 +242,84 @@ impl Late {
         out
     }
 
+    fn all(&mut self) -> BTreeMap<[i32; 3], bool> {
+        self.count = 0;
+        std::mem::take(&mut self.chunks).into_values().flatten().collect()
+    }
+}
+
+impl Late {
+    pub fn is_empty(&self) -> bool {
+        self.places.count + self.hurried.count == 0
+    }
+
+    fn has(&self, chunk: ChunkPos) -> bool {
+        [&self.hurried, &self.places].iter().any(|p| p.chunks.contains_key(&(chunk.x, chunk.z)))
+    }
+
+    pub fn add(&mut self, pos: [i32; 3], layer: bool) {
+        let hurried = self.hurried.count > 0 && self.hurried.chunks.get(&(pos[0] >> 4, pos[2] >> 4)).is_some_and(|c| c.contains_key(&pos));
+        if hurried { &mut self.hurried } else { &mut self.places }.add(pos, layer);
+    }
+
+    /// This one goes out as fast as the line takes it, also to whoever can't keep up. What waits besides it, such as
+    /// the waves of a sea, keeps its pace and does not hold it up.
+    pub fn add_hurried(&mut self, pos: [i32; 3], layer: bool) {
+        let layer = layer | self.places.drop(pos).unwrap_or_default();
+        self.hurried.add(pos, layer);
+    }
+
+    /// Whether `take` gives such ones next.
+    pub fn hurries(&self) -> bool {
+        self.hurried.count > 0
+    }
+
+    /// The client is about to be told of the real block there. Whether it was to be told of the
+    /// second layer.
+    pub fn drop(&mut self, pos: [i32; 3]) -> bool {
+        self.hurried.drop(pos).or_else(|| self.places.drop(pos)).unwrap_or_default()
+    }
+
+    /// The places to tell of now, which happens once in `every` ticks, and only if there is `room`
+    /// on the line. When they are too many for once, those `near` the player come first.
+    /// (Hurried ones go alone, whatever the two say.)
+    pub fn take(&mut self, now: Instant, every: u8, room: bool, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
+        if self.hurries() {
+            if self.next_hurried.is_some_and(|t| now < t) {
+                return BTreeMap::new();
+            }
+            let told = self.hurried.take(near);
+            self.next_hurried = self.hurries().then(|| now + PAUSE);
+            if !self.hurries() {
+                // (The others have their turn right after this.)
+                self.next = self.next.or(Some(now));
+            }
+            return told;
+        }
+        if self.is_empty() || self.next.is_some_and(|t| now < t) {
+            return BTreeMap::new();
+        }
+        if !room {
+            self.next = Some(now + TICK);
+            return BTreeMap::new();
+        }
+        let told = self.places.take(near);
+        let wait = if every > 1 { TICK * every as u32 - SLACK } else { PAUSE };
+        self.next = (every > 1 || !self.is_empty()).then(|| now + wait);
+        told
+    }
+
     /// All of them, whenever they were due.
     pub fn all(&mut self) -> BTreeMap<[i32; 3], bool> {
-        (self.next, self.count, self.hurry) = (None, 0, false);
-        std::mem::take(&mut self.chunks).into_values().flatten().collect()
+        (self.next, self.next_hurried) = (None, None);
+        let mut all = self.places.all();
+        all.append(&mut self.hurried.all());
+        all
     }
 
     /// When to ask again, if some wait.
     pub fn next_due(&self) -> Option<Instant> {
-        self.next.filter(|_| !self.is_empty())
+        if self.hurries() { self.next_hurried } else { self.next.filter(|_| !self.is_empty()) }
     }
 }
 
@@ -326,7 +368,7 @@ impl Mirages {
     /// The cubes of 16 blocks that a Bedrock client is asked to draw at once when it is told of these
     /// places: those of a shown sea, the nearest to the player first, and at `most` so many. Drawn one
     /// after the other there are holes between them for a moment, and who flies sees them however far
-    /// away they are. `hurry`: all others too (`Late::hurry`). (Asked before `told`.)
+    /// away they are. `hurry`: all others too (`Late::add_hurried`). (Asked before `told`.)
     pub fn prompt(&self, late: &BTreeMap<[i32; 3], bool>, most: usize, near: ChunkPos, hurry: bool) -> HashSet<[i32; 3]> {
         if most == 0 || !hurry && self.seas.is_empty() && self.gone.is_empty() {
             return HashSet::new();
@@ -655,31 +697,49 @@ mod tests {
         assert!(late.drop([2, 0, 0]) && !late.drop([2, 0, 0]) && late.is_empty());
     }
 
-    /// What a plugin wants to be seen at once (`show-blocks-now`) waits for nothing, and takes along what waited.
+    /// What a plugin wants to be seen at once (`show-blocks-now`) waits for nothing. All else keeps its pace.
     #[test]
     fn who_hurries_does_not_wait() {
         let (mut late, start, near) = (Late::default(), Instant::now(), ChunkPos { x: 0, z: 0 });
-        let add = |late: &mut Late, n: i32| (0..n).for_each(|i| late.add([i % 64, 60 + i / 4096, i / 64 % 64], false));
+        let places = |n: i32| (0..n).map(|i| [i % 64, 60 + i / 4096, i / 64 % 64]);
+        let add = |late: &mut Late, n| places(n).for_each(|p| late.add(p, p[0] == 1));
+        let hurry = |late: &mut Late, n| places(n).for_each(|p| late.add_hurried(p, false));
         add(&mut late, 3);
         assert_eq!(late.take(start, 6, true, near).len(), 3);
         add(&mut late, 5);
         assert!(late.take(start, 6, true, near).is_empty() && late.take(start + TICK * 7, 6, false, near).is_empty());
-        late.hurry();
-        assert_eq!((late.take(start, 6, false, near).len(), late.hurries(), late.next_due()), (5, false, None));
-        // More than a share of them: one right after the other.
+        // Two of these are in a hurry now, and a new one. What was known of them still counts.
+        hurry(&mut late, 2);
+        late.add_hurried([-1, 0, 0], false);
+        late.add([-1, 0, 0], true);
+        assert!(late.hurries() && !late.is_empty());
+        assert_eq!(late.take(start + TICK * 7, 6, false, near), BTreeMap::from([([-1, 0, 0], true), ([0, 60, 0], false), ([1, 60, 0], true)]));
+        // The others are as they were: a tick later they may ask for room again.
+        assert_eq!((late.hurries(), late.next_due()), (false, Some(start + TICK * 8)));
+        assert_eq!(late.take(start + TICK * 8, 6, true, near).len(), 3);
+        // A whole sea that waits does not hold them up, nor is it hurried along.
         add(&mut late, 20000);
-        late.hurry();
+        late.add_hurried([500, 70, 500], false);
+        let now = start + TICK * 9;
+        assert_eq!(late.take(now, 12, false, near), BTreeMap::from([([500, 70, 500], false)]));
+        assert!(!late.hurries() && late.take(now, 12, false, near).is_empty() && !late.is_empty());
+        assert_eq!(late.all().len(), 20000);
+        // For who copes they come right after.
+        add(&mut late, 2);
+        late.add_hurried([500, 70, 500], false);
+        assert_eq!((late.take(now, 1, true, near).len(), late.next_due()), (1, Some(now)));
+        assert_eq!((late.take(now, 1, true, near).len(), late.next_due(), late.is_empty()), (2, None, true));
+        // More than a share of them: one right after the other.
+        hurry(&mut late, 20000);
         let (mut now, mut told) = (start, vec![]);
         while !late.is_empty() {
             told.push(late.take(now, 12, false, near).len());
             now = late.next_due().unwrap_or(now);
         }
         assert_eq!((told.iter().sum::<usize>(), told.len(), now), (20000, 3, start + PAUSE * 2), "{told:?}");
-        // Then all is as ever.
-        late.hurry();
-        assert!(!late.hurries());
-        late.add([1, 1, 1], false);
-        assert!(late.take(now, 6, false, near).is_empty());
+        // The real block is there again.
+        late.add_hurried([2, 0, 0], true);
+        assert!(late.drop([2, 0, 0]) && !late.drop([2, 0, 0]) && late.is_empty());
     }
 
     /// A sea that changes everywhere all the time: whoever sees it is told of a share at a time, first of what
@@ -697,7 +757,7 @@ mod tests {
             let chunks: BTreeSet<_> = share.keys().map(|p| (p[0] >> 4, p[2] >> 4)).collect();
             assert!(chunks.contains(&(3, -4)) && chunks.contains(&(4, -3)) && chunks.len() == share.len() / 256);
             chunks.into_iter().for_each(|c| *told.entry(c).or_default() += 1);
-            assert_eq!((late.count, late.next_due()), (256 * 400 - share.len(), Some(now + PAUSE)));
+            assert_eq!((late.places.count, late.next_due()), (256 * 400 - share.len(), Some(now + PAUSE)));
             now += PAUSE;
         }
         assert_eq!((told.len(), told[&(3, -4)]), (400, 30));
@@ -706,7 +766,7 @@ mod tests {
             assert!(!late.take(now, 1, true, near).is_empty());
             now += PAUSE;
         }
-        assert_eq!((late.next_due(), late.chunks.len()), (None, 0));
+        assert_eq!((late.next_due(), late.places.chunks.len()), (None, 0));
     }
 
     /// A Bedrock client draws waves near its player at once, but never many cubes in one go, and nothing

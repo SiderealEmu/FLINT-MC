@@ -4163,13 +4163,12 @@ impl Conn {
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
                     // (As above, but that the real ones are told of in the same way.)
                     if self.mirages.at(pos).is_some() || self.world.is_loaded(chunk) {
-                        self.mirages.late.add(pos, layer);
+                        self.mirages.late.add_hurried(pos, layer);
                     } else {
                         self.mirages.late.drop(pos);
                         again |= self.chunk_again(&chunk);
                     }
                 }
-                self.mirages.late.hurry();
                 if again {
                     self.center = None;
                     self.update_chunks();

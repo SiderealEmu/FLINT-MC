@@ -374,7 +374,7 @@ impl Conn {
         self.tell_places(late, false);
     }
 
-    /// `hurry`: with the nearest of them to be drawn at once (`Late::hurry`).
+    /// `hurry`: with the nearest of them to be drawn at once (`Late::add_hurried`).
     fn tell_places(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>, hurry: bool) {
         let most = self.tune.at_once(Instant::now(), hurry);
         let prompt = self.center.map(|c| self.mirages.prompt(&late, most, c, hurry)).unwrap_or_default();
