@@ -60,9 +60,6 @@ pub(super) struct Mobs {
     /// Every cart has a turn of its own, as they all did once.
     #[cfg(test)]
     pub carts_apart: bool,
-    /// Each light entity throws its own dice in its turn, whoever had one before it (to compare in tests).
-    #[cfg(test)]
-    pub dice_by_turn: bool,
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,

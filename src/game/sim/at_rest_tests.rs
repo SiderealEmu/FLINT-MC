@@ -222,7 +222,7 @@ fn items(seed: u64, never: bool) -> (Vec<String>, usize) {
     let s = &mut *t;
     s.rules.set("spawn_mobs", 0);
     s.entities.rest.never = never;
-    (s.mobs.list.rest.never, s.mobs.dice_by_turn) = (true, true);
+    s.mobs.list.rest.never = true;
     fastrand::seed(seed);
     let mut rng = fastrand::Rng::with_seed(seed);
     let r = &mut rng;
@@ -381,14 +381,14 @@ fn items(seed: u64, never: bool) -> (Vec<String>, usize) {
     (lines, left_out)
 }
 
-/// Whoever is left out misses nothing, and nobody can tell. (`REST=<seed>`: 60 courses from there on.)
+/// Whoever is left out misses nothing, and nobody can tell. (`REST=<seed>`: 60 courses from there on, or `MANY=<n>`.)
 fn miss_nothing(stands: bool, least: usize) {
     compare(|seed, never| course(seed, never, stands), least);
 }
 
 fn compare(course: impl Fn(u64, bool) -> (Vec<String>, usize), least: usize) {
     let mut left_out = 0;
-    for seed in std::env::var("REST").map_or(1..7, |s| s.parse::<u64>().map_or(1..7, |n| n..n + 60)) {
+    for seed in std::env::var("REST").map_or(1..7, |s| s.parse::<u64>().map_or(1..7, |n| n..n + std::env::var("MANY").map_or(60, |m| m.parse().unwrap()))) {
         let (a, b) = (course(seed, true), course(seed, std::env::var("AGAIN").is_ok()));
         if let Some(i) = a.0.iter().zip(&b.0).position(|(a, b)| a != b) {
             let tick = a.0[..=i].iter().rposition(|l| l.starts_with("tick")).unwrap();
@@ -401,7 +401,7 @@ fn compare(course: impl Fn(u64, bool) -> (Vec<String>, usize), least: usize) {
         left_out += b.1;
     }
     println!("{left_out} turns left out");
-    assert!(left_out > least, "hardly any rested: {left_out}");
+    assert!(left_out > least || std::env::var("MANY").is_ok(), "hardly any rested: {left_out}");
 }
 
 #[test]

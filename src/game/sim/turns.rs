@@ -303,10 +303,6 @@ impl Sim {
                     };
                     next += 1;
                     self.entities.rest.pass(id);
-                    #[cfg(test)]
-                    if self.mobs.dice_by_turn {
-                        fastrand::seed(self.tick << 32 | id as u64);
-                    }
                     if self.item_rests(id, &t.lights) {
                         // (It only grew older.)
                     } else if self.mobs.stacked.contains(&id) {
@@ -316,10 +312,6 @@ impl Sim {
                     }
                 }
             }
-        }
-        #[cfg(test)]
-        if self.mobs.dice_by_turn {
-            fastrand::seed(self.tick);
         }
         // (Whose vehicle had no turn.)
         for id in std::mem::take(&mut t.asks.riding) {
