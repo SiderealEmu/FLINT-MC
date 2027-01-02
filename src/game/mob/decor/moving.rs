@@ -654,6 +654,18 @@ pub fn seen_on_grid(m: &Mob) -> Vec<([i32; 3], u16)> {
     s.drawn.iter().map(|&i| place(&s.parts[i as usize])).collect()
 }
 
+/// Whether the blocks of a structure are where `seen_on_grid` has them.
+pub fn stands_on_grid(m: &Mob) -> bool {
+    let Some(s) = of(m) else { return false };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-3;
+    let q = Quarter::nearest(s.turn);
+    let straight = [[1, 0, 0], [0, 1, 0]].into_iter().all(|way: [i32; 3]| {
+        let (is, would_be) = (turn::turned(s.turn, way.map(f64::from)), q.apply(way));
+        (0..3).all(|i| close(is[i], would_be[i] as f64))
+    });
+    straight && m.pos.iter().all(|c| close(c - c.floor(), 0.5))
+}
+
 /// Where a structure is going to be next tick, for the caller to see whether it can.
 pub fn next_pos(m: &Mob) -> [f64; 3] {
     of(m).map_or(m.pos, |s| s.ahead(m.pos, 1).0)

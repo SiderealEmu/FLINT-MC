@@ -24,6 +24,14 @@ const BIG: usize = 500;
 /// none that is further away), and lose them this much further out.
 const BEDROCK_NEAR: f64 = 80.0;
 const BEDROCK_SLACK: f64 = 16.0;
+/// The same while it moves. It is not shown as blocks as well then, so it has to be near enough for
+/// the client to draw the entities. This is from its middle, which the structures of one ship
+/// share: else one half of her would glide while the other comes after it in jumps.
+const BEDROCK_NEAR_MOVING: f64 = 64.0;
+/// Or so near to any part of it: who stands at the end of a very long one is to see it glide.
+const BEDROCK_BESIDE: f64 = 32.0;
+/// What has not moved for so many ticks is at rest.
+const AT_REST: u64 = 20;
 /// A structure that is not in its chunk when that has been in the world for so many ticks is gone.
 const LOST: u32 = 200;
 const FILE: &str = "flint_structures";
@@ -33,8 +41,8 @@ pub(super) struct Shades {
     /// (An area knows what its level knew as the tick began.)
     known: Arc<BTreeMap<Uuid, Known>>,
     /// What each player was told: how each structure looks (`Known::stamp`), and whether they
-    /// have its entities.
-    told: FxHashMap<i32, BTreeMap<Uuid, (u64, bool)>>,
+    /// have its entities, and those move.
+    told: FxHashMap<i32, BTreeMap<Uuid, (u64, bool, bool)>>,
     stamps: u64,
     /// The file was read.
     read: bool,
@@ -87,6 +95,15 @@ struct Known {
     /// What it was like when it was looked at (`Moving::version`), and when.
     version: u64,
     looked: u64,
+    /// Where its middle is (x and z), as of this tick.
+    at: [f64; 2],
+    /// Its version in the last tick, when that was another one, and whether its blocks stood on the
+    /// grid then.
+    last: u64,
+    moved: u64,
+    on_grid: bool,
+    /// It rests, with its blocks where `cells` has them.
+    rests: bool,
     /// Ticks it was missed in its chunk.
     missed: u32,
     only: Option<Arc<[Uuid]>>,
@@ -131,7 +148,12 @@ impl Shades {
             let [x0, z0, x1, z1] = k.room.map(f64::from);
             let (dx, dz) = (w.pos[0] - w.pos[0].clamp(x0, x1 + 1.0), w.pos[2] - w.pos[2].clamp(z0, z1 + 1.0));
             let slack = if seen.binary_search(&id).is_ok() { BEDROCK_SLACK } else { 0.0 };
-            (dx.hypot(dz) > BEDROCK_NEAR + slack).then_some(id)
+            let edge = dx.hypot(dz);
+            let far = match k.rests {
+                true => edge > BEDROCK_NEAR + slack,
+                false => (w.pos[0] - k.at[0]).hypot(w.pos[2] - k.at[1]) > BEDROCK_NEAR_MOVING + slack && edge > BEDROCK_BESIDE + slack,
+            };
+            far.then_some(id)
         })
     }
 
@@ -181,6 +203,11 @@ impl Shades {
                 id: None,
                 version: 0,
                 looked: 0,
+                at: [0.0; 2],
+                last: 0,
+                moved: 0,
+                on_grid: true,
+                rests: true,
                 missed: 0,
                 only: mob::save::read_seen_by(c),
                 unsaved: false,
@@ -246,11 +273,25 @@ impl Sim {
                 (k.chunk, k.only, k.unsaved) = (chunk, m.seen_by.clone(), m.unsaved);
                 shades.dirty = true;
             }
+            let (moved, on_grid) = match structures.get_mut(&m.uuid).filter(|k| k.id == Some(*id)) {
+                Some(k) => {
+                    k.at = [m.pos[0], m.pos[2]];
+                    if k.last != s.version {
+                        (k.last, k.moved, k.on_grid) = (s.version, now, moving::stands_on_grid(m));
+                    }
+                    (k.moved, k.on_grid)
+                }
+                // (A new one, as a rule in place of blocks that stood there.)
+                None => (now.wrapping_sub(AT_REST), moving::stands_on_grid(m)),
+            };
+            let rests = on_grid && s.motion == moving::Motion::Still && now.wrapping_sub(moved) >= AT_REST;
             let was = structures.get(&m.uuid);
             // Its place, its turn and its blocks all count in `version`.
             let same = was.is_some_and(|k| k.id == Some(*id) && k.version == s.version);
             let soon = was.is_some_and(|k| k.id == Some(*id) && now.wrapping_sub(k.looked) < if k.cells.len() > BIG { EVERY_BIG } else { EVERY });
-            if same || soon {
+            // (Whoever sees its entities is not to see its blocks stay behind for a moment.)
+            let goes_on = was.is_some_and(|k| k.rests == rests);
+            if goes_on && (same || soon) {
                 continue;
             }
             let mut cells = moving::seen_on_grid(m);
@@ -265,7 +306,23 @@ impl Sim {
                 }
             };
             let (version, only, unsaved) = (s.version, m.seen_by.clone(), m.unsaved);
-            let k = Known { room: room(&cells), cells, stamp, chunk, id: Some(*id), version, looked: now, missed: 0, only, unsaved };
+            let k = Known {
+                room: room(&cells),
+                cells,
+                stamp,
+                chunk,
+                id: Some(*id),
+                version,
+                looked: now,
+                at: [m.pos[0], m.pos[2]],
+                last: version,
+                moved,
+                on_grid,
+                rests,
+                missed: 0,
+                only,
+                unsaved,
+            };
             structures.insert(m.uuid, k);
         }
         // Those that are not in the world: put away with their chunk, or lost.
@@ -292,15 +349,16 @@ impl Sim {
             told.retain(|id, _| {
                 let stays = shades.known.get(id).is_some_and(shown);
                 if !stays {
-                    p.send(Event::Shade(Shade { id: *id, cells: None, near: false }));
+                    p.send(Event::Shade(Shade { id: *id, cells: None, near: false, moves: false }));
                 }
                 stays
             });
             for (id, k) in shades.known.iter().filter(|(_, k)| shown(k)) {
                 let near = k.id.is_some_and(|id| seen.is_some_and(|s| s.binary_search(&id).is_ok()));
-                if told.get(id) != Some(&(k.stamp, near)) {
-                    told.insert(*id, (k.stamp, near));
-                    p.send(Event::Shade(Shade { id: *id, cells: Some(k.cells.clone()), near }));
+                let moves = near && !k.rests;
+                if told.get(id) != Some(&(k.stamp, near, moves)) {
+                    told.insert(*id, (k.stamp, near, moves));
+                    p.send(Event::Shade(Shade { id: *id, cells: Some(k.cells.clone()), near, moves }));
                 }
             }
         }

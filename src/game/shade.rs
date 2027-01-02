@@ -10,9 +10,14 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 use uuid::Uuid;
 
-/// Bedrock draws entities about this many chunks far at most; past it, blocks take over even
-/// from a structure whose entities the client has.
+/// Bedrock draws entities about this many chunks far, somewhat less on one device and more on
+/// another; past it, blocks take over even from a structure whose entities the client has. Where
+/// it draws both they are in the same place.
 const BEDROCK_ENTITIES: i32 = 4;
+/// The blocks of a structure that moves are behind its entities, so the two would be seen as two
+/// structures, one of which stands still most of the time. Past this many chunks no device draws
+/// the entities.
+const BEDROCK_MOVING: i32 = 6;
 
 /// Where a structure's blocks can be seen, in the order of `order`.
 pub type Cells = Arc<[Cell]>;
@@ -26,6 +31,8 @@ pub struct Shade {
     pub cells: Option<Cells>,
     /// The player's client has the structure's entities.
     pub near: bool,
+    /// It moves, or does not stand the way blocks stand.
+    pub moves: bool,
 }
 
 /// By chunk, then from one block to the next.
@@ -38,6 +45,7 @@ struct One {
     id: Uuid,
     cells: Cells,
     near: bool,
+    moves: bool,
     /// Those of the cells the client is shown.
     drawn: Vec<Cell>,
     /// The chunks those lie in: the lowest and the highest x and z.
@@ -77,11 +85,11 @@ impl Shades {
         match (&s.cells, at) {
             (Some(cells), at) => {
                 let i = at.unwrap_or_else(|| {
-                    self.list.push(One { id: s.id, cells: cells.clone(), near: s.near, drawn: Vec::new(), chunks: [0; 4] });
+                    self.list.push(One { id: s.id, cells: cells.clone(), near: s.near, moves: s.moves, drawn: Vec::new(), chunks: [0; 4] });
                     self.list.len() - 1
                 });
                 let o = &mut self.list[i];
-                (o.cells, o.near) = (cells.clone(), s.near);
+                (o.cells, o.near, o.moves) = (cells.clone(), s.near, s.moves);
                 o.draw(self.around, &mut changes);
             }
             (None, Some(i)) => {
@@ -133,11 +141,12 @@ impl One {
 
     /// Work out what the client is shown now, and what of that is new to it.
     fn draw(&mut self, around: Option<ChunkPos>, changes: &mut Changes) {
+        let far = if self.moves { BEDROCK_MOVING } else { BEDROCK_ENTITIES };
         let shown = |p: &[i32; 3]| {
             !self.near
                 || around.is_some_and(|a| {
                     let (dx, dz) = ((p[0] >> 4) - a.x, (p[2] >> 4) - a.z);
-                    dx * dx + dz * dz > BEDROCK_ENTITIES * BEDROCK_ENTITIES
+                    dx * dx + dz * dz > far * far
                 })
         };
         let now: Vec<Cell> = self.cells.iter().filter(|(p, _)| shown(p)).copied().collect();
@@ -187,10 +196,10 @@ mod tests {
         let (one, two) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let mut s = Shades::default();
         let a = [([0, 70, 0], 5), ([-1, 70, 0], 6), ([40, 70, 9], 7)];
-        assert_eq!(s.set(&Shade { id: one, cells: cells(&a), near: false }).len(), 3);
+        assert_eq!(s.set(&Shade { id: one, cells: cells(&a), near: false, moves: false }).len(), 3);
         // One block on: what stays is not sent again.
         let b = [([1, 70, 0], 5), ([0, 70, 0], 6), ([40, 70, 9], 7)];
-        let c = s.set(&Shade { id: one, cells: cells(&b), near: false });
+        let c = s.set(&Shade { id: one, cells: cells(&b), near: false, moves: false });
         assert_eq!(sorted(c), [([-1, 70, 0], None), ([0, 70, 0], Some(6)), ([1, 70, 0], Some(5))]);
         assert_eq!((s.at([0, 70, 0]), s.at([-1, 70, 0]), s.at([40, 70, 9])), (Some(6), None, Some(7)));
         let mut there = Vec::new();
@@ -198,10 +207,10 @@ mod tests {
         s.of_chunk(ChunkPos { x: 1, z: 0 }, &mut there);
         assert_eq!(there, [([0, 70, 0], 6), ([1, 70, 0], 5)]);
         // Another one in the same place shows when the first goes.
-        assert_eq!(s.set(&Shade { id: two, cells: cells(&[([0, 70, 0], 9)]), near: false }).len(), 1);
-        let c = s.set(&Shade { id: one, cells: None, near: false });
+        assert_eq!(s.set(&Shade { id: two, cells: cells(&[([0, 70, 0], 9)]), near: false, moves: false }).len(), 1);
+        let c = s.set(&Shade { id: one, cells: None, near: false, moves: false });
         assert_eq!(sorted(c), [([0, 70, 0], Some(9)), ([1, 70, 0], None), ([40, 70, 9], None)]);
-        s.set(&Shade { id: two, cells: None, near: false });
+        s.set(&Shade { id: two, cells: None, near: false, moves: false });
         assert!(s.is_empty());
     }
 
@@ -211,13 +220,36 @@ mod tests {
         let long: Vec<Cell> = (0..200).map(|x| ([x, 70, 0], 1)).collect();
         let mut s = Shades::default();
         // Java: all of it or nothing.
-        assert_eq!(s.set(&Shade { id, cells: cells(&long), near: false }).len(), 200);
-        assert_eq!(s.set(&Shade { id, cells: cells(&long), near: true }).iter().filter(|c| c.1.is_none()).count(), 200);
+        assert_eq!(s.set(&Shade { id, cells: cells(&long), near: false, moves: false }).len(), 200);
+        assert_eq!(s.set(&Shade { id, cells: cells(&long), near: true, moves: false }).iter().filter(|c| c.1.is_none()).count(), 200);
         // Bedrock: what is past the chunks entities are drawn in stays blocks.
         assert_eq!(s.look_from(ChunkPos { x: 0, z: 0 }).len(), 200 - 5 * 16);
         assert!(s.at([79, 70, 0]).is_none() && s.at([80, 70, 0]).is_some());
         // A chunk on: one more is made of entities.
         assert_eq!(s.look_from(ChunkPos { x: 1, z: 0 }), (80..96).map(|x| ([x, 70, 0], None)).collect::<Vec<_>>());
         assert!(s.look_from(ChunkPos { x: 1, z: 0 }).is_empty());
+    }
+
+    /// A moving ship was seen twice from some way off: as entities, and as blocks that came after
+    /// them every two seconds.
+    #[test]
+    fn what_moves_is_shown_one_way_only() {
+        let id = Uuid::from_u128(1);
+        let ship: Vec<Cell> = (70..90).map(|x| ([x, 70, 0], 1)).collect();
+        let mut s = Shades::default();
+        s.look_from(ChunkPos { x: 0, z: 0 });
+        let shade = |cells: &[Cell], near, moves| Shade { id, cells: self::cells(cells), near, moves };
+        // At rest: blocks where not every device draws the entities.
+        assert_eq!(s.set(&shade(&ship, true, false)).len(), 10);
+        // She sails: those go, and none come where she goes.
+        assert_eq!(s.set(&shade(&ship, true, true)), (80..90).map(|x| ([x, 70, 0], None)).collect::<Vec<_>>());
+        let on: Vec<Cell> = ship.iter().map(|(p, b)| ([p[0] + 5, p[1], p[2]], *b)).collect();
+        assert!(s.set(&shade(&on, true, true)).is_empty());
+        // Without the entities she is blocks, moving or not.
+        assert_eq!(s.set(&shade(&on, false, true)).len(), 20);
+        // The far end of a very long one is out of sight as entities anyway.
+        let long: Vec<Cell> = (0..200).map(|x| ([x, 70, 0], 1)).collect();
+        s.set(&shade(&long, true, true));
+        assert!(s.at([111, 70, 0]).is_none() && s.at([112, 70, 0]).is_some());
     }
 }
