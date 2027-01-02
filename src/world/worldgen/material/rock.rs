@@ -45,6 +45,19 @@ impl Cond {
 }
 
 impl Rule {
+    /// What is left of it for ground that is open to the sky or to a cave above (`State::rule_at`).
+    fn open(&self) -> Option<Rule> {
+        fn known(c: &Cond) -> Option<bool> {
+            match c {
+                Cond::VGrad { .. } | Cond::StoneDepth { ceiling: true, .. } => Some(false),
+                Cond::AbovePrelim | Cond::Water { .. } => Some(true),
+                Cond::Not(c) => known(c).map(|yes| !yes),
+                _ => None,
+            }
+        }
+        self.left(&known, true)
+    }
+
     /// Whether a block needs nothing but its place to be told what it gives.
     fn is_dice(&self) -> bool {
         match self {
@@ -170,6 +183,7 @@ struct Reach(i32, i32);
 const NOTHING: i32 = i32::MIN / 2;
 
 impl Reach {
+    #[inline]
     fn of(&self, surface_depth: i32) -> i32 {
         self.0.max(self.1.saturating_add(surface_depth))
     }
@@ -181,16 +195,23 @@ pub(super) struct Rock {
     within: Arc<Layers>,
     floor: Reach,
     ceiling: Reach,
+    /// `Rule::open`, and the height from which it holds: no gradient goes up that far.
+    open: (i32, Option<Rule>),
 }
 
 impl Rock {
     /// `before`: the layers of other biomes, which mostly have the same ones.
     pub(super) fn new(rule: Option<&Rule>, heights: std::ops::Range<i32>, secondary: super::super::interval::Interval, before: &Mutex<Vec<Arc<Layers>>>) -> Rock {
         let (mut veins, mut floor, mut ceiling) = (Vec::new(), Reach(NOTHING, NOTHING), Reach(NOTHING, NOTHING));
+        let mut from = i32::MIN;
         if let Some(rule) = rule {
             let mut depth = |mut c: &Cond| {
                 while let Cond::Not(of) = c {
                     c = of;
+                }
+                if let Cond::VGrad { true_at, false_at, .. } = c {
+                    // (The lower end has the first word if a pack has them the wrong way round.)
+                    from = from.max(*false_at).max(true_at.saturating_add(1));
                 }
                 let Cond::StoneDepth { offset, add_surface, secondary: range, ceiling: is_ceiling } = c else { return };
                 // (As in `State::stone_depth`, at both ends of what the noise can give.)
@@ -242,12 +263,13 @@ impl Rock {
                 }
             }
         };
-        Rock { below: layers(Place::Below), within: layers(Place::Within), floor, ceiling }
+        Rock { below: layers(Place::Below), within: layers(Place::Within), floor, ceiling, open: (from, rule.and_then(Rule::open)) }
     }
 }
 
 impl Layers {
     /// Where a height is in the lists.
+    #[inline]
     fn at(&self, y: i32) -> Option<usize> {
         usize::try_from(y - self.from).ok().filter(|&i| i < self.all.len())
     }
@@ -324,6 +346,23 @@ impl<'r> State<'r> {
             }
         }
         top
+    }
+
+    /// The rules for a solid block in a biome, and how far down they hold in its column. Near the surface most
+    /// blocks are the same few cases: no water above, no cave right below, and none of the rules for the depths.
+    #[inline]
+    pub(super) fn rule_at(&mut self, ctx: &mut Ctx, biome: BiomeId, y: i32, stone_below: i32, water_height: i32) -> (Option<&'r Rule>, i32) {
+        let rules = self.rules;
+        let rock = rules.rock(biome);
+        if water_height == i32::MIN && y >= rock.open.0 {
+            let ceiling = rock.ceiling.of(self.surface_depth);
+            let surface = if rules.has_surface { self.min_surface_level(ctx) } else { i32::MIN };
+            if y >= surface && stone_below > ceiling {
+                // (Less and less stone below.)
+                return (rock.open.1.as_ref(), rock.open.0.max(surface).max(y - (stone_below - ceiling) + 1));
+            }
+        }
+        (rules.in_biome(biome), i32::MIN)
     }
 
     /// What the rules give for the rock from `s.high` down, and how far down that goes (to `s.low` at most).

@@ -12,6 +12,7 @@
 
 use super::aquifer::{AIR, Aquifer, SOLID};
 use super::biome;
+use super::column::Column;
 use super::material::State;
 use super::router;
 use super::layers::Layers;
@@ -221,17 +222,16 @@ impl Generator {
             let eroded = registry().biome("eroded_badlands");
             let frozen = registry().biome("frozen_ocean");
             let deep_frozen = registry().biome("deep_frozen_ocean");
-            let mut column = vec![AIR; s.height as usize];
-            let no_updates = vec![false; s.height as usize];
+            let mut column = Column::default();
+            let mut plain = vec![AIR; s.height as usize];
             // What a section deep in the ground is made of: what is in the middle of it. A player
             // who comes near is told of each block that is another one in the real chunk
             // (`reveal`), and with stone alone that would be all of them where deepslate is.
             let deep = {
                 let (x, z) = (8, 8);
                 let to = (tops[(x + z * 16) as usize] - RULE_DEPTH).max(0);
-                column.fill(AIR);
-                column[..to as usize].fill(SOLID);
-                self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, to - 1, x, z, 0, 0, None, None, 0, Laid::NOTHING);
+                column.up_to(to, SOLID, false);
+                self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, to - 1, x, z, 0, 0, None, None, 0, Laid::NOTHING);
                 // (The rules take its top for the ground's own.)
                 (0..(to - RULE_DEPTH + 7) / 16).map(|si| p.get(x, s.min_y + si * 16 + 8, z)).collect::<Vec<u16>>()
             };
@@ -244,11 +244,12 @@ impl Generator {
                     // neighbour leaves showing on its side; the rest is stone.
                     let lowest_side = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().map(|&(dx, dz)| tops[((x + dx).clamp(0, 15) + (z + dz).clamp(0, 15) * 16) as usize]).min().unwrap();
                     let bottom = (top.min(lowest_side) - RULE_DEPTH).max(0);
-                    column.fill(AIR);
-                    column[..bottom.max(lo) as usize].fill(SOLID);
+                    column.clear();
+                    column.up_to(bottom.max(lo), SOLID, false);
                     let from = band.vol.index(x, 0, z);
                     for y in bottom.max(lo)..=non_air(x, z) {
-                        column[y as usize] = aquifer.compute(&mut ctx, bx, s.min_y + y, bz, band.density[from + (y - lo) as usize] as f64);
+                        let b = aquifer.compute(&mut ctx, bx, s.min_y + y, bz, band.density[from + (y - lo) as usize] as f64);
+                        column.up_to(y + 1, b, false);
                     }
                     let mut top_index = non_air(x, z);
                     if top_index < 0 {
@@ -259,13 +260,13 @@ impl Generator {
                     let initial_height = s.min_y + top_index + 1;
                     let surface_biome = p.biome(x, initial_height, z);
                     if Some(surface_biome) == eroded {
-                        self.rules.ext.eroded_badlands(&mut column, &mut top_index, s.min_y, bx, bz);
+                        column.change(&mut plain, |column| self.rules.ext.eroded_badlands(column, &mut top_index, s.min_y, bx, bz));
                     }
                     for y in 0..bottom {
                         let i = p.idx(x, s.min_y + y, z);
                         p.blocks.set(i, deep.get(y as usize / 16).copied().unwrap_or(stone));
                     }
-                    self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, &no_updates, top_index, x, z, grad_x, grad_z, None, None, bottom, Laid::NOTHING);
+                    self.fill_column(&mut p, &mut st, &mut ctx, &mut aquifer, &column, top_index, x, z, grad_x, grad_z, None, None, bottom, Laid::NOTHING);
                     if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
                         let min_surface = st.min_surface_level(&mut ctx);
                         let (min_y, max_y) = (p.min_y, p.min_y + p.height - 1);

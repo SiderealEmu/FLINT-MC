@@ -452,6 +452,7 @@ impl Rules {
         self.in_biome[b as usize].get_or_init(|| self.root.only_in(b)).as_ref()
     }
 
+    #[inline]
     fn rock(&self, b: BiomeId) -> &rock::Rock {
         let heights = self.anchors.min_y..self.anchors.min_y + self.anchors.height;
         self.rocks[b as usize].get_or_init(|| rock::Rock::new(self.in_biome(b), heights, self.surface_secondary.bound(), &self.rock_layers))
@@ -666,18 +667,21 @@ impl<'r> State<'r> {
         self.dug = y;
     }
 
+    #[inline]
     pub fn min_surface_level(&mut self, ctx: &mut Ctx) -> i32 {
-        if self.open {
-            return i32::MIN;
-        }
         if self.min_surface.0 != self.update_xz {
-            let level = match self.vol2d.index_of_block(self.block_x, 0, self.block_z) {
-                Some(i) => self.levels(ctx)[i],
-                None => self.prelim.sample_value(ctx, self.block_x, 0, self.block_z),
-            };
-            self.min_surface = (self.update_xz, ((level as f64).floor() as i32 + self.surface_depth - 8).min(self.dug));
+            let level = if self.open { i32::MIN } else { self.surface_from(ctx) };
+            self.min_surface = (self.update_xz, level);
         }
         self.min_surface.1
+    }
+
+    fn surface_from(&mut self, ctx: &mut Ctx) -> i32 {
+        let level = match self.vol2d.index_of_block(self.block_x, 0, self.block_z) {
+            Some(i) => self.levels(ctx)[i],
+            None => self.prelim.sample_value(ctx, self.block_x, 0, self.block_z),
+        };
+        ((level as f64).floor() as i32 + self.surface_depth - 8).min(self.dug)
     }
 
     /// The surface that the noise knows of, in each column of the chunk.
@@ -783,7 +787,7 @@ impl<'r> State<'r> {
             [only] => *self.biome.insert(only),
             _ => self.biome(biomes),
         };
-        let rule = self.rules.in_biome(b)?;
+        let rule = self.rule_at(ctx, b, self.block_y, self.stone_below, self.water_height).0?;
         self.eval(ctx, rule, biomes)
     }
 
@@ -806,10 +810,16 @@ impl<'r> State<'r> {
     /// The biome of this column's block at `y`, and how far down, to `low` at most, the blocks
     /// below have the same one.
     /// (`all`: those of the chunk's blocks, from `min_y` up; beyond them it is as at their end.)
+    #[inline]
     pub fn biome_run(&mut self, y: i32, low: i32, all: &super::zoom::Biomes, min_y: i32) -> (BiomeId, i32) {
         if let [only] = self.biomes[..] {
             return (only, low);
         }
+        self.run_of_many(y, low, all, min_y)
+    }
+
+    /// `biome_run` in a chunk of several biomes.
+    fn run_of_many(&mut self, y: i32, low: i32, all: &super::zoom::Biomes, min_y: i32) -> (BiomeId, i32) {
         let (column, from, to, biome) = self.run;
         // (What is known of a run holds for each part of it.)
         let known = column == self.update_xz && (from..=to).contains(&y);
@@ -835,8 +845,9 @@ impl<'r> State<'r> {
         }
         self.asked.clear();
         self.cases.clear();
-        let rules = self.rules;
-        if let Some(rule) = rules.in_biome(s.biome) {
+        let (rule, low) = self.rule_at(ctx, s.biome, s.high, s.stone_below, s.water_height);
+        s.low = s.low.max(low);
+        if let Some(rule) = rule {
             self.collect(ctx, rule, s, 0..0)?;
         }
         match self.cases[..] {

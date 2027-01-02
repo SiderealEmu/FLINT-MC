@@ -108,6 +108,27 @@ impl Mask {
         }
     }
 
+    /// How far down from `high`, to `low` at most, a column is carved all the way: the last of these blocks, and the one
+    /// above `high` if that isn't carved.
+    #[inline]
+    pub fn carved_down(&self, x: i32, low: i32, high: i32, z: i32) -> i32 {
+        if !self.is_carved(x, high, z) {
+            return high + 1;
+        }
+        let low = low.max(self.min_y);
+        let column = (z + (x << 4)) * self.height - self.min_y;
+        let (first, mut last) = ((column + low) as usize, (column + high) as usize);
+        loop {
+            // The bits of the last word up to `last`, moved to its top.
+            let here = (last & 63) as u32 + 1;
+            let same = (self.bits[last >> 6] << (64 - here)).leading_ones();
+            if same < here || last & !63 <= first {
+                return (last as i32 + 1 - same as i32 - column).max(low);
+            }
+            last = (last & !63) - 1;
+        }
+    }
+
     /// Leaves only the carved blocks `keep` is true for (`CarvingMask.applyFilter`).
     pub fn retain(&mut self, keep: impl Fn(i32, i32, i32) -> bool) {
         self.any = false;
@@ -590,6 +611,25 @@ mod tests {
             let (low, high) = (a.min(b), a.max(b));
             assert_eq!(m.highest_carved(x, low, high, z), (low..=high).rev().find(|&y| m.is_carved(x, y, z)), "{x} {low} {high} {z}");
         }
+    }
+
+    #[test]
+    fn carved_down_is_where_a_walk_down_ends() {
+        let mut m = Mask::new(-63, 312);
+        let mut r = fastrand::Rng::with_seed(8);
+        for _ in 0..1_500 {
+            let low = r.i32(-63..=312);
+            m.carve_run(r.i32(0..16), low, (low + r.i32(0..150)).min(312), r.i32(0..16));
+        }
+        let mut far = 0;
+        for _ in 0..40_000 {
+            let (x, z, a, b) = (r.i32(0..16), r.i32(0..16), r.i32(-70..320), r.i32(-70..320));
+            let (low, high) = (a.min(b), a.max(b));
+            let down = (low..=high).rev().take_while(|&y| m.is_carved(x, y, z)).last().unwrap_or(high + 1);
+            far += (high - down > 128) as u32;
+            assert_eq!(m.carved_down(x, low, high, z), down, "{x} {low} {high} {z}");
+        }
+        assert!(far > 50, "{far}");
     }
 
     /// `WorldCarver.carveEllipsoid` of a cave as vanilla has it, block by block.

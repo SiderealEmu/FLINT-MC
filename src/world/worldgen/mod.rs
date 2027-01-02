@@ -8,6 +8,7 @@ pub mod blend;
 mod bound;
 pub mod carver;
 mod cells;
+mod column;
 pub mod df;
 pub mod edges;
 pub mod far;
