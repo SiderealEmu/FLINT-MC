@@ -451,6 +451,8 @@ pub struct Shown {
     model: Option<crate::plugin::models::Told>,
     /// Somebody rides it: an item display without an item is there for them, if nobody sees it.
     carries: bool,
+    /// A display that is led to where it is to be, two ticks at a time (`conn::glides`).
+    pub led: bool,
     health: [f32; 2],
 }
 
@@ -603,6 +605,7 @@ impl Shown {
             },
             model: super::display::model_told(&s.data, s.yaw, crate::plugin::models::wall_ticks()),
             carries: !s.passengers.is_empty(),
+            led: false,
             health: [s.health, s.max_health],
         };
         shown.stand_still(s.id, s.vehicle.filter(|_| s.data.piece.is_some()).unwrap_or(0));
@@ -3248,7 +3251,10 @@ fn change_time(data: &Synced, dirty: u64) -> (f64, f64) {
 }
 
 /// How long a display takes to turn, in seconds.
-fn turn_time(data: &Synced) -> f64 {
+fn turn_time(data: &Synced, led: bool) -> f64 {
+    if led {
+        return 0.1;
+    }
     data.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() as f64 / 20.0
 }
 
@@ -3260,7 +3266,7 @@ fn pose_in_hand(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut
     let Some(new) = hand::Told::new(data, shown.yaw, shown.pitch, shown.shift) else { return false };
     let Some(told) = shown.hand.as_mut() else { return false };
     let change = if data_came { change_time(data, dirty) } else { (0.0, 0.0) };
-    tell_hand(id, new.after(told, change, turn_time(data)), told, out);
+    tell_hand(id, new.after(told, change, turn_time(data, shown.led)), told, out);
     far
 }
 
@@ -3289,7 +3295,7 @@ fn pose_held(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Sh
         told.item = drawn.item.clone();
         out.push(hold(id, &told.item));
     }
-    let (wait, time) = if data_came { change_time(data, dirty) } else { (0.0, turn_time(data)) };
+    let (wait, time) = if data_came { change_time(data, dirty) } else { (0.0, turn_time(data, shown.led)) };
     let differs = told.differs(&drawn.pose(data, shown.yaw, shown.pitch, shown.shift, Some(&told.pose)));
     if differs && super::display::billboard(data) == 0 && !super::held::glides(wait, time) && told.is_led() {
         // What it holds is where the fox is, so one expression does for every turn.
@@ -3348,6 +3354,9 @@ pub fn askew(id: i32, shown: &Shown) -> Option<MobUpdate> {
 /// Such a block comes into view held already: the packets for it. `None` if nothing can hold it.
 /// (Else each block of a ship under way would come twice, first as a falling block.)
 pub fn come_held(id: i32, shown: &mut Shown) -> Option<Vec<(u32, Vec<u8>)>> {
+    if let Some(out) = under::come_unseen(id, shown) {
+        return Some(out);
+    }
     let Some(MobUpdate::Piece { turn, .. }) = askew(id, shown) else { return None };
     if let Some(out) = under::come(id, turn, shown) {
         return Some(out);

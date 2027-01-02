@@ -95,9 +95,15 @@ pub fn form(d: &Synced, yaw: f32, pitch: f32) -> Form {
         ty::ITEM_DISPLAY if crate::plugin::item_looks::on_display(stack(d).unwrap_or(&ItemStack::EMPTY)).is_some_and(|l| l.thing.is_some()) => Form::Thing,
         ty::ITEM_DISPLAY if held::drawn(d).is_some() => Form::Held,
         ty::ITEM_DISPLAY => Form::Hidden,
-        ty::BLOCK_DISPLAY if d.piece.is_none() && !(block_size(d, pitch).is_some() && level(yaw)) && held::drawn(d).is_some() => Form::Held,
+        // (A falling block never glides. One that is to take its time when it moves is held from the start.)
+        ty::BLOCK_DISPLAY if d.piece.is_none() && !(block_size(d, pitch).is_some() && level(yaw) && stays(d)) && held::drawn(d).is_some() => Form::Held,
         _ => Form::Own,
     }
+}
+
+/// Whether a display is not made to glide.
+fn stays(d: &Synced) -> bool {
+    d.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() == 0
 }
 
 /// The plugin model an item display shows, and how it stands and spins.
@@ -590,6 +596,20 @@ mod tests {
         assert_eq!((form(&d, 90.0, 0.0), look(&d, 90.0, 0.0).unwrap().scale), (Form::Own, 1.0));
         near(shift(&d, 90.0, 0.0), [-0.5, 0.0, 0.5]);
         assert_eq!(look(&d, 0.0, 30.0).unwrap().scale, 0.0);
+    }
+
+    /// A block that is to take its time when it is moved (the helm of an airship) is held by what glides, also while it
+    /// stands straight: a falling block would jump along.
+    #[test]
+    fn a_block_that_is_made_to_glide_is_held() {
+        let mut d = Synced::new(ty::BLOCK_DISPLAY);
+        d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(crate::data::blocks::registry().block("stone").unwrap().default);
+        for (key, v) in [(m::DISPLAY_SCALE, Value::Vec3([1.0; 3])), (m::DISPLAY_LEFT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0])), (m::DISPLAY_RIGHT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0]))] {
+            d.vals[key as usize] = v;
+        }
+        assert_eq!((form(&d, 0.0, 0.0), form(&d, 30.0, 0.0)), (Form::Own, Form::Held));
+        d.vals[m::DISPLAY_POS_ROT_INTERPOLATION_DURATION as usize] = Value::Int(4);
+        assert_eq!((form(&d, 0.0, 0.0), form(&d, 30.0, 0.0)), (Form::Held, Form::Held));
     }
 
     #[test]

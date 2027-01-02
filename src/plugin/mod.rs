@@ -111,6 +111,7 @@ mod runtime;
 pub mod samples;
 mod scripts;
 pub mod server_menu;
+pub mod poses;
 pub mod shapes;
 pub mod shields;
 mod short_names;

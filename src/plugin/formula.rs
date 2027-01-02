@@ -363,6 +363,13 @@ impl Formula {
         });
         asks
     }
+
+    /// Whether it asks how long the mob has been there.
+    pub fn asks_age(&self) -> bool {
+        let mut asks = false;
+        self.0.each(&mut |n| asks |= matches!(n, Node::Asks(q) if QUERIES[*q].0 == "life_time"));
+        asks
+    }
 }
 
 /// As Bedrock's pack is to have it.
