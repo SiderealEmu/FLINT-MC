@@ -853,8 +853,9 @@ fn blocks_that_mobs_need_not_mind_do_nothing_to_them() {
 }
 
 /// A yard full of rails, carts of all kinds, mobs and things in the way, by chance; what is there
-/// after each tick, to the last bit.
-fn yard(seed: u64, apart: bool) -> (Vec<String>, u32) {
+/// after each tick, to the last bit. Also how often somebody rode, and how often carts pushed each
+/// other in the mobs' loop.
+fn yard(seed: u64, apart: bool) -> (Vec<String>, u32, u32) {
     use crate::game::mob::Rng;
     let mut s = world(if apart { "yard-apart" } else { "yard" });
     s.rules.set("spawn_mobs", 0);
@@ -867,6 +868,7 @@ fn yard(seed: u64, apart: bool) -> (Vec<String>, u32) {
     let line = |s: &mut Sim, rng: &mut Rng| {
         // A line of rails, now and then with a bend, a slope or something in it.
         let (x, z, y, along) = (rng.int(20), rng.int(20), -60 + rng.int(3), rng.int(2));
+        let train = rng.int(5) == 0;
         for i in 0..rng.int(14) {
             let (x, z) = if along == 0 { (x + i, z) } else { (x, z + i) };
             let kind = rail[rng.int(5) as usize];
@@ -881,6 +883,15 @@ fn yard(seed: u64, apart: bool) -> (Vec<String>, u32) {
             }
             s.set_block_flags([x, y - 1, z], st(if rng.int(9) == 0 { "soul_sand" } else { "stone" }, &[]), 2 | 16);
             s.set_block_flags([x, y, z], st(kind, &props), 2 | 16);
+            // A train on some of them.
+            if train && rng.int(4) > 0 {
+                let kind = ["minecart", "chest_minecart", "furnace_minecart"][rng.int(6).min(2) as usize];
+                let near = rng.double() * 0.4 - 0.2;
+                let at = [x as f64 + 0.5 + near * (1 - along) as f64, y as f64, z as f64 + 0.5 + near * along as f64];
+                let v = rng.double() * 1.2 - 0.6;
+                let more = if kind == "furnace_minecart" { ",Fuel:200s,PushX:0.1d,PushZ:0.3d" } else { "" };
+                s.summon_nbt(kind, at, &nbt(&format!("{{Motion:[{:?}d,0.0d,{:?}d]{more}}}", v * (1 - along) as f64, v * along as f64))).unwrap();
+            }
         }
     };
     for _ in 0..24 {
@@ -936,14 +947,14 @@ fn yard(seed: u64, apart: bool) -> (Vec<String>, u32) {
             }
         }
     }
-    (lines, rode)
+    (lines, rode, s.mobs.shoves.pushed)
 }
 
-/// Carts that roll in the mobs' loop until they touch somebody (`mob_turns`) come to the same as
-/// ones that have a turn of their own each.
+/// Carts that roll and push each other in the mobs' loop until they touch somebody else
+/// (`mob_turns`) come to the same as ones that have a turn of their own each.
 #[test]
 fn carts_roll_among_mobs_as_by_themselves() {
-    let mut rode = 0;
+    let (mut rode, mut pushed) = (0, 0);
     for seed in std::env::var("CARTS").map_or(1..7, |s| s.parse::<u64>().map_or(1..7, |n| n..n + 60)) {
         let apart = std::env::var("AGAIN").is_ok();
         let (a, b) = (yard(seed, true), yard(seed, apart));
@@ -953,6 +964,8 @@ fn carts_roll_among_mobs_as_by_themselves() {
         }
         assert_eq!(a.0.len(), b.0.len(), "seed {seed}");
         rode += a.1;
+        pushed += b.2;
     }
     assert!(rode > 0, "nobody was taken in");
+    assert!(pushed > 100, "{pushed}: carts hardly met");
 }

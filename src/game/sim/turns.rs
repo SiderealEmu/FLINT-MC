@@ -13,7 +13,8 @@
 //! all the others that is put right after each. All else goes one by one through `turn_of`.
 //! With more than one core, what these mobs do is thought ahead (`ahead.rs`), and the loop only
 //! has to take it over where nothing has come between.
-//! Carts nobody rides roll in that loop, too, until they touch somebody (`cart_met`).
+//! Carts nobody rides roll in that loop, too, and push each other there, until they touch
+//! somebody else (`cart_met`).
 //! What a turn only tells clients (sounds, particles, animations) is sent later, in order.
 
 use super::ahead::{Ahead, Look, Taken};
@@ -69,7 +70,7 @@ enum Stop {
     Turn,
     /// It had its turn: there is something to do now, or it carries somebody.
     After { act: bool },
-    /// A cart that has rolled and now touches somebody. What it did begins at `start`.
+    /// A cart that has rolled and now touches somebody who is no cart. What it did begins at `start`.
     Met { start: usize },
     /// A cart that is done but for what it carries. What it did begins at `start`.
     Cart { start: usize },
@@ -413,7 +414,21 @@ impl Sim {
                                 break;
                             }
                             self.mobs.shoves.give(m);
-                            met = cart::rolls(m, &mut t.env.cx(&t.region, scene, &mut t.out));
+                            if cart::rolls(m, &mut t.env.cx(&t.region, scene, &mut t.out)) {
+                                // In a train everyone shoves everyone, which changes only how fast they go.
+                                match cart::bumps(m, scene, |id| self.mobs.shoves.nudges_wait_for(id)) {
+                                    Some(others) => {
+                                        for (id, other) in others {
+                                            self.mobs.shoves.goes_on(id, other.vel, other.force);
+                                            scene.shoved(id, other.vel);
+                                        }
+                                        if !m.removed {
+                                            cart::tick_end(m, &mut t.env.cx(&t.region, scene, &mut t.out));
+                                        }
+                                    }
+                                    None => met = true,
+                                }
+                            }
                         } else {
                             self.mobs.shoves.give(m);
                             let mut cx = t.env.cx_at(&t.region, scene, &mut t.out, [m.pos[0], m.pos[2]]);
@@ -582,7 +597,12 @@ impl Sim {
 
     /// Whoever was shoved moves on with it from here.
     pub(super) fn settle_shoves(&mut self) {
+        // (A picture that is up to date was told already how fast carts go that were pushed.)
+        let told = self.mobs.shoves.all_told() && self.mobs.kept.is_some() && self.nobody_touched();
         self.mobs.shoves.rest(&mut self.mobs.list);
+        if told {
+            self.picture_has_read();
+        }
     }
 
     /// The turns of those who ride `vehicle`, which just had its own, and of theirs
