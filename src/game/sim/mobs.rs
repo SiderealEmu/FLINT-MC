@@ -2932,18 +2932,14 @@ impl Sim {
         for w in &players {
             let seen = self.mobs.seen.entry(w.id).or_default();
             let (mut new, mut lost) = (Vec::new(), Vec::new());
-            let mut kept: Vec<i32> = private.iter().filter(|(_, by)| !by.contains(&w.uuid)).map(|(id, _)| *id).collect();
-            if !unheard.is_empty() {
-                kept.extend(&unheard);
-                kept.sort_unstable();
-            }
+            let mut kept = unheard.clone();
             if !w.java && !(self.mobs.moving.is_empty() && far_out.is_empty()) {
                 kept.extend(self.mobs.shades.beyond(w, seen));
                 kept.extend(&far_out);
                 kept.sort_unstable();
                 kept.dedup();
             }
-            if rows.look(&marks, w, &mut ranges, seen, &kept, &mut now) {
+            if rows.look(&marks, &private, w, &mut ranges, seen, &kept, &mut now) {
                 continue;
             }
             who_changed(seen, &now, &mut new, &mut lost);
@@ -3316,7 +3312,13 @@ struct Row {
     x: [f64; 8],
     z: [f64; 8],
     sqr: [f64; 8],
+    /// Which of them are shown to some players only, and where in the list of those the first one is.
+    private: u8,
+    first: u32,
 }
+
+/// Those shown to some players only, and to whom, lowest id first.
+type Private = [(i32, Arc<[Uuid]>)];
 
 impl Row {
     /// Which of them a player sees who is at `pos` and has the chunks between `lo` and `hi` (in blocks): a bit each.
@@ -3333,48 +3335,70 @@ impl Row {
 }
 
 impl Rows {
-    /// Which of `marks` (always the same ones) `w` sees but for those in `kept`: true if they are just those in
-    /// `seen`, or else they are put into `now`. (All lowest id first.)
-    fn look(&mut self, marks: &[Mark], w: &Watcher, ranges: &mut Ranges, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
+    /// Which of `marks` (always the same ones, and `private` too) `w` sees but for those in `kept`: true if they are
+    /// just those in `seen`, or else they are put into `now`. (All lowest id first.)
+    #[allow(clippy::too_many_arguments)]
+    fn look(&mut self, marks: &[Mark], private: &Private, w: &Watcher, ranges: &mut Ranges, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
         ranges.are_of(w);
         if self.of != ranges.of {
             self.of = ranges.of;
             self.rows.clear();
+            let mut next = 0;
             self.rows.extend(marks.chunks(8).map(|m| {
                 // (Nobody sees who is not there.)
                 let at = |i: usize| m.get(i);
+                let first = next;
+                let some_only = m.iter().enumerate().fold(0, |all, (i, m)| {
+                    let one = private.get(next).is_some_and(|p| p.0 == m.id);
+                    next += one as usize;
+                    all | (one as u8) << i
+                });
                 Row {
+                    private: some_only,
+                    first: first as u32,
                     ids: std::array::from_fn(|i| at(i).map_or(0, |m| m.id)),
                     x: std::array::from_fn(|i| at(i).map_or(0.0, |m| m.x)),
                     z: std::array::from_fn(|i| at(i).map_or(0.0, |m| m.z)),
                     sqr: std::array::from_fn(|i| at(i).map_or(-1.0, |m| ranges.sqr(w, m.tracking))),
                 }
             }));
+            debug_assert_eq!(next, private.len(), "somebody private has no mark");
         }
         #[cfg(target_arch = "x86_64")]
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("bmi1") && is_x86_feature_detected!("popcnt") {
             #[target_feature(enable = "avx2,bmi1,popcnt")]
-            fn wide(rows: &[Row], w: &Watcher, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
-                look_through(rows, w, seen, kept, now)
+            fn wide(rows: &[Row], private: &Private, w: &Watcher, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
+                look_through(rows, private, w, seen, kept, now)
             }
             // SAFETY: the processor can do it.
-            return unsafe { wide(&self.rows, w, seen, kept, now) };
+            return unsafe { wide(&self.rows, private, w, seen, kept, now) };
         }
-        look_through(&self.rows, w, seen, kept, now)
+        look_through(&self.rows, private, w, seen, kept, now)
     }
 }
 
 /// `Rows::look`.
 #[inline(always)]
-fn look_through(rows: &[Row], w: &Watcher, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
+fn look_through(rows: &[Row], private: &Private, w: &Watcher, seen: &[i32], kept: &[i32], now: &mut Vec<i32>) -> bool {
     let edge = |c: i32| (c as i64 * 16) as f64;
     let pos = [w.pos[0], w.pos[2]];
+    let own = w.uuid.as_u128();
     let (lo, hi) = ([edge(w.chunk.0 - w.view), edge(w.chunk.1 - w.view)], [edge(w.chunk.0 + w.view + 1), edge(w.chunk.1 + w.view + 1)]);
     // In most ticks nothing comes or goes: how many are the same as before, as long as all are.
     let (mut same, mut all_same) = (0, true);
     now.clear();
     for r in rows {
         let mut bits = r.in_sight(pos, lo, hi);
+        // (Only those near enough are asked about.)
+        let mut asked = bits & r.private;
+        while asked != 0 {
+            let one = asked & asked.wrapping_neg();
+            let (_, by) = &private[r.first as usize + (r.private & (one - 1)).count_ones() as usize];
+            if !by.iter().any(|u| u.as_u128() == own) {
+                bits &= !one;
+            }
+            asked &= asked - 1;
+        }
         if !kept.is_empty() {
             for (i, id) in r.ids.iter().enumerate() {
                 bits &= !((kept.binary_search(id).is_ok() as u8) << i);
@@ -3382,7 +3406,7 @@ fn look_through(rows: &[Row], w: &Watcher, seen: &[i32], kept: &[i32], now: &mut
         }
         if all_same {
             let before = same;
-            if bits == u8::MAX && seen[same..].starts_with(&r.ids) {
+            if bits == u8::MAX && seen[same..].first_chunk() == Some(&r.ids) {
                 same += 8;
                 continue;
             }
@@ -3443,16 +3467,21 @@ mod look_tests {
             let marks: Vec<Mark> = mobs.iter().map(|&(id, p, t)| Mark::new(id, p, t)).collect();
             let (mut now, mut new, mut lost) = (vec![9], Vec::new(), Vec::new());
             let kept: Vec<i32> = (0..60).filter(|_| r.u8(..8) == 0).collect();
+            // (Each shown to one or two, this player among them or not.)
+            let (own, other) = (Uuid::nil(), Uuid::from_u128(7));
+            let private: Vec<(i32, Arc<[Uuid]>)> =
+                mobs.iter().filter(|_| r.u8(..4) == 0).map(|m| (m.0, [vec![own], vec![other], vec![other, own]][m.0 as usize % 3].clone().into())).collect();
+            let hidden = |id: i32| private.iter().any(|(i, by)| *i == id && !by.contains(&own));
             let mut rows = Rows::default();
-            assert!(!rows.look(&marks, &w, &mut ranges, &seen, &kept, &mut now));
+            assert!(!rows.look(&marks, &private, &w, &mut ranges, &seen, &kept, &mut now));
             who_changed(&seen, &now, &mut new, &mut lost);
-            let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1) && !kept.contains(&m.0)).map(|m| m.0).collect();
+            let want: Vec<i32> = mobs.iter().filter(|m| w.sees(m.2, m.1) && !kept.contains(&m.0) && !hidden(m.0)).map(|m| m.0).collect();
             assert_eq!(now, want);
             // And the next look finds that they are the same, but for one that comes or goes.
-            assert!(rows.look(&marks, &w, &mut ranges, &want, &kept, &mut now));
+            assert!(rows.look(&marks, &private, &w, &mut ranges, &want, &kept, &mut now));
             let mut other = want.clone();
             if r.bool() && !other.is_empty() { drop(other.remove(r.usize(..other.len()))) } else { other.push(99) }
-            assert!(!rows.look(&marks, &w, &mut ranges, &other, &kept, &mut now));
+            assert!(!rows.look(&marks, &private, &w, &mut ranges, &other, &kept, &mut now));
             assert_eq!(now, want);
             assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());
             assert_eq!(lost, seen.iter().copied().filter(|i| !want.contains(i)).collect::<Vec<_>>());

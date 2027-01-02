@@ -33,7 +33,7 @@ use std::sync::Arc;
 /// The number of the first shape's Bedrock type, after those of the models.
 pub const FIRST_RID: i32 = super::models::FIRST_RID + super::models::MAX_MODELS as i32;
 const MAX_JSON: usize = 1024 * 1024;
-const MAX_BONES: usize = 64;
+pub(super) const MAX_BONES: usize = 64;
 const MAX_BOXES: usize = 512;
 const MAX_ANIMATIONS: usize = 64;
 /// Moments an animation says something about, all bones together.
@@ -184,6 +184,8 @@ pub struct Shape {
     raw: Vec<Json>,
     /// Some face shows its picture turned, which takes a newer format of the file.
     turned_uv: bool,
+    /// How it stands while it walks and stands about.
+    pub(super) kept: super::poses::Kept,
 }
 
 impl Shape {
@@ -601,6 +603,7 @@ pub fn read(id: &str, s: &MobShape, rid: i32) -> Result<Shape, String> {
         uv_size,
         translucent,
         raw,
+        kept: Default::default(),
     })
 }
 
@@ -613,6 +616,26 @@ pub struct Placed {
     pub at: [f32; 3],
     pub turn: [f32; 4],
     pub size: [f32; 3],
+}
+
+impl Placed {
+    /// What the first bones are on.
+    pub(super) const FEET: Placed = Placed { at: [0.0; 3], turn: [0.0, 0.0, 0.0, 1.0], size: [1.0; 3] };
+}
+
+/// What movements do to a bone: how far they turn it (degrees), where they put it and how large they make it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Move([f32; 3], [f32; 3], [f32; 3]);
+
+/// Nothing.
+pub(super) const NO_MOVE: Move = Move([0.0; 3], [0.0; 3], [1.0; 3]);
+
+impl Move {
+    /// The same of a head that also looks somewhere.
+    pub(super) fn looking(mut self, look: [f32; 2]) -> Move {
+        (self.0[0], self.0[1]) = (self.0[0] + look[0], self.0[1] + look[1]);
+        self
+    }
 }
 
 /// What a mob is doing: which animations it plays and for how many seconds, what their formulas
@@ -696,6 +719,12 @@ impl Animation {
         self.bones.iter().any(|(_, c)| c.each().any(|k| k.len() > 1 || k.iter().any(formula)))
     }
 
+    /// Whether it goes by more than how long it has played.
+    pub(super) fn asks_more(&self) -> bool {
+        let ages = |n: &Number| matches!(n, Number::Formula(f) if f.asks_age());
+        self.asks || self.clock.is_some() || self.bones.iter().flat_map(|(_, c)| c.each()).flatten().any(|k| k.before.iter().chain(&k.after).any(ages))
+    }
+
     /// What its time is a tick after it was `t`.
     pub fn next(&self, t: f32, facts: &Facts) -> f32 {
         self.clock.as_ref().map_or(t + STEP, |f| f.of(&Facts { anim_time: t, ..*facts }))
@@ -750,7 +779,24 @@ pub(super) fn stand<'a>(
     out: &mut Vec<Placed>,
 ) {
     out.clear();
-    let mut moves = [([0.0f32; 3], [0.0f32; 3], [1.0f32; 3]); MAX_BONES];
+    let mut moves = [NO_MOVE; MAX_BONES];
+    moved(plays, facts, &mut moves);
+    if let Some(h) = head {
+        moves[h as usize] = moves[h as usize].looking(facts.look);
+    }
+    // A dying one falls onto its side, round its feet.
+    let feet = Placed { turn: round(2, -fallen), ..Placed::FEET };
+    for (i, b) in bones.iter().enumerate() {
+        let (on, from) = match b.parent {
+            Some(p) => (out[p as usize], bones[p as usize].pivot),
+            None => (feet, [0.0; 3]),
+        };
+        out.push(put(b, from, &on, &moves[i]));
+    }
+}
+
+/// What all of these do to the bones together.
+pub(super) fn moved<'a>(plays: impl Iterator<Item = (&'a Animation, f32)>, facts: &Facts, moves: &mut [Move; MAX_BONES]) {
     for (a, t) in plays {
         let Some(anim_time) = a.moment(t) else { continue };
         let facts = Facts { anim_time, ..*facts };
@@ -767,26 +813,26 @@ pub(super) fn stand<'a>(
             }
         }
     }
-    if let Some(h) = head {
-        let m = &mut moves[h as usize];
-        (m.0[0], m.0[1]) = (m.0[0] + facts.look[0], m.0[1] + facts.look[1]);
+}
+
+/// How a bone stands on one that stands like `on` and turns round `from`.
+fn put(b: &Bone, from: [f32; 3], on: &Placed, &Move(turn, place, size): &Move) -> Placed {
+    let away = world_point([0, 1, 2].map(|i| b.pivot[i] - from[i] + place[i]));
+    let away = turned(on.turn, [0, 1, 2].map(|i| away[i] * on.size[i]));
+    Placed {
+        at: [0, 1, 2].map(|i| on.at[i] + away[i]),
+        turn: qmul(on.turn, world_turn([0, 1, 2].map(|i| b.turn[i] + turn[i]))),
+        size: [0, 1, 2].map(|i| on.size[i] * size[i]),
     }
-    // A dying one falls onto its side, round its feet.
-    let feet = Placed { at: [0.0; 3], turn: round(2, -fallen), size: [1.0; 3] };
-    for (i, b) in bones.iter().enumerate() {
-        let (turn, place, size) = moves[i];
-        let (on, from) = match b.parent {
-            Some(p) => (out[p as usize], bones[p as usize].pivot),
-            None => (feet, [0.0; 3]),
-        };
-        let away = world_point([0, 1, 2].map(|i| b.pivot[i] - from[i] + place[i]));
-        let away = turned(on.turn, [0, 1, 2].map(|i| away[i] * on.size[i]));
-        out.push(Placed {
-            at: [0, 1, 2].map(|i| on.at[i] + away[i]),
-            turn: qmul(on.turn, world_turn([0, 1, 2].map(|i| b.turn[i] + turn[i]))),
-            size: [0, 1, 2].map(|i| on.size[i] * size[i]),
-        });
-    }
+}
+
+/// How the display of what is held stands, whose bone stands like this. Bedrock's bodies have the bone at
+/// (-6, 15, 1), and Java's game holds things at (-6, 12, -2) of the same body, turned by a quarter so that
+/// they point ahead (`ItemInHandLayer`).
+fn in_hand(bone: &Placed) -> Placed {
+    let there = turned(bone.turn, [0.0, -3.0 * bone.size[1], 3.0 * bone.size[2]]);
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    Placed { at: [0, 1, 2].map(|i| bone.at[i] + there[i]), turn: qmul(bone.turn, [half, 0.0, 0.0, half]), size: bone.size }
 }
 
 /// Where a point of a bone is once they all stand like this, in sixteenths of a block from the feet of one who
@@ -822,6 +868,25 @@ impl Shape {
     /// How many entities Java clients have for it: one for each bone with boxes, then one for each hand.
     pub fn parts(&self) -> usize {
         self.drawn.len() + self.hands.len()
+    }
+
+    /// The bone of the `k`th of them.
+    pub fn bone_of(&self, k: usize) -> u16 {
+        self.drawn.get(k).copied().unwrap_or_else(|| self.hands[k - self.drawn.len()].0)
+    }
+
+    /// How that one stands whose bone stands like this.
+    pub fn display(&self, k: usize, bone: &Placed) -> Placed {
+        match self.drawn.get(k) {
+            Some(&b) => Placed { size: bone.size.map(|v| v * self.grow(b)), ..*bone },
+            None => in_hand(bone),
+        }
+    }
+
+    /// How a bone stands on the one it is on.
+    pub(super) fn put(&self, bone: u16, on: &Placed, m: &Move) -> Placed {
+        let b = &self.bones[bone as usize];
+        put(b, b.parent.map_or([0.0; 3], |p| self.bones[p as usize].pivot), on, m)
     }
 
     /// The farthest a box of a bone is from the point it turns round, along any axis.
