@@ -4,13 +4,14 @@
 use super::player_meets::ByX;
 use super::*;
 use crate::game::post::sent_here;
+use crate::world::EDITS_HERE;
 
 thread_local! {
     /// How many turns were foreseen.
     static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
-/// What a quiet turn would have left.
+/// What a quiet turn would have left, and what this thread had done until then. (Other areas have their turns meanwhile.)
 pub(super) struct Foreseen {
     left: String,
     sent: u64,
@@ -196,7 +197,7 @@ impl Sim {
         let left = all_of(p);
         (p.env, p.stats, p.melee, p.stance, p.tracker, p.portal, p.warden, p.emit) = was;
         (p.hurt_time, p.attack_ticker, p.spawn_protection, p.xp_delay, p.impulse_grace, p.fall_fly_ticks, p.food_timer) = counts;
-        Some(Foreseen { left, sent: sent_here(), edits: self.world.edits_begun(), mobs: self.mobs.list.touched.mark() })
+        Some(Foreseen { left, sent: sent_here(), edits: EDITS_HERE.get(), mobs: self.mobs.list.touched.mark() })
     }
 
     /// After it: nothing happened, and it left the same.
@@ -205,7 +206,7 @@ impl Sim {
         let came = all_of(&self.players[&id]);
         let other: Vec<_> = foreseen.left.lines().zip(came.lines()).filter(|(a, b)| a != b).collect();
         assert!(other.is_empty(), "foreseen and come of a quiet turn in tick {}: {other:#?}", self.tick);
-        let (sent, edits, mobs) = (sent_here() - foreseen.sent, self.world.edits_begun() - foreseen.edits, self.mobs.list.touched.since(foreseen.mobs));
+        let (sent, edits, mobs) = (sent_here() - foreseen.sent, EDITS_HERE.get() - foreseen.edits, self.mobs.list.touched.since(foreseen.mobs));
         assert!(sent == 0 && edits == 0 && mobs.is_some_and(<[i32]>::is_empty), "a quiet turn in tick {}: {sent} events, {edits} blocks, mobs {mobs:?}", self.tick);
     }
 }
@@ -326,5 +327,115 @@ mod tests {
             }
             assert!(SEEN.get() - before > 200, "hardly any quiet turn: {}", SEEN.get() - before);
         }
+    }
+
+    /// The same with what commands do to them: effects, weather, borders, mounts, gear, other levels, and many more blocks.
+    #[test]
+    fn what_is_foreseen_comes_true_whatever_commands_do() {
+        let blocks: Vec<u16> = "air air air air air air stone water lava fire soul_fire nether_portal end_gateway end_portal cactus redstone_ore turtle_egg sculk_sensor sculk_shrieker \
+            tripwire white_bed bubble_column honey_block powder_snow cobweb vine twisting_vines short_grass tall_grass snow light cave_air structure_void barrier campfire wither_rose \
+            bamboo big_dripleaf pointed_dripstone shulker_box oak_trapdoor iron_bars lily_pad seagrass kelp moving_piston frosted_ice ice slime_block soul_sand farmland oak_fence_gate \
+            chest scaffolding heavy_weighted_pressure_plate rail"
+            .split_whitespace()
+            .map(|b| st(b, &[]))
+            .collect();
+        let (first, seeds): (u64, u64) = (std::env::var("FIRST").map_or(100, |v| v.parse().unwrap()), std::env::var("SEEDS").map_or(5, |v| v.parse().unwrap()));
+        let before = SEEN.get();
+        for seed in first..first + seeds {
+            let mut r = fastrand::Rng::with_seed(seed);
+            let mut s = sim("quiet-commands");
+            floor(&mut s);
+            // (Mobs come between the players' numbers and after them.)
+            s.next_id = 100_000;
+            let all: Vec<_> = (0..r.usize(3..14)).map(|_| join(&mut s, [r.f64() * 30.0 - 15.0, G, r.f64() * 30.0 - 15.0])).collect();
+            for tick in 0..1200 {
+                let id = all[r.usize(..all.len())].0;
+                let who = format!("p{id}");
+                let (x, z) = (r.f64() * 30.0 - 15.0, r.f64() * 30.0 - 15.0);
+                let mut of = |list: &str| list.split('|').nth(r.usize(..list.split('|').count())).unwrap().to_string();
+                let kind = of("speed|levitation|slow_falling|jump_boost|poison|regeneration|absorption|invisibility|hunger|saturation|wither|health_boost|fire_resistance|darkness");
+                let (place, item) = (
+                    of("armor.feet|armor.chest|armor.head|weapon.offhand|weapon.mainhand|hotbar.3"),
+                    of("iron_boots[enchantments={frost_walker:2}]|iron_boots[enchantments={soul_speed:3}]|elytra|turtle_helmet|leather_boots|iron_chestplate[enchantments={thorns:3}]|shield|bow|compass|filled_map|carved_pumpkin|air|air|air"),
+                );
+                let mob = of("zombie|pig|slime|oak_boat|shulker|minecart|arrow|experience_orb|lightning_bolt|evoker_fangs|tnt|area_effect_cloud|happy_ghast|warden");
+                let (harm, mode) = (of("magic|fall|on_fire|freeze|player_attack|explosion"), of("survival|creative|adventure|spectator"));
+                let lines = match r.u32(0..90) {
+                    0 => format!("effect give {who} {kind} {} {}", r.u32(1..5), r.u32(0..3)),
+                    1 => format!("effect clear {who}"),
+                    2 => format!("weather {}", ["rain", "thunder", "clear"][r.usize(..3)]),
+                    3 => format!("worldborder set {}", r.u32(12..60)),
+                    4 => format!("worldborder set {} {}", r.u32(12..60), r.u32(1..8)),
+                    5 => format!("damage {who} {} {harm}", r.u32(1..6)),
+                    6 => format!("tp {who} {x:.3} {:.3} {z:.3}", G + r.f64() * 8.0 * r.u8(..2) as f64),
+                    7 => format!("item replace entity {who} {place} with {item}"),
+                    8 => format!("summon {mob} {x:.0} {G} {z:.0}"),
+                    9 => "kill @e[type=!player]".into(),
+                    10 => format!("gamemode {mode} {who}"),
+                    11 => format!("difficulty {}", ["peaceful", "easy", "normal", "hard"][r.usize(..4)]),
+                    12 => format!("attribute {who} {} base set {}", ["scale", "gravity", "max_health", "movement_speed"][r.usize(..4)], ["1", "1", "0.5", "2", "20"][r.usize(..5)]),
+                    13 => format!("ride {who} mount @e[type=!player,limit=1,sort=nearest]"),
+                    14 => format!("ride {who} dismount"),
+                    15 => format!("experience add {who} {}", r.u32(1..30)),
+                    16 => format!("scoreboard objectives {}", ["add j minecraft.custom:minecraft.play_time", "remove j", "remove j", "add h health"][r.usize(..4)]),
+                    17 => format!("execute in {} run tp {who} 0 -50 0", ["the_end", "overworld", "overworld", "overworld"][r.usize(..4)]),
+                    18 => format!("gamerule {} {}", ["natural_health_regeneration", "fall_damage"][r.usize(..2)], r.bool()),
+                    19 => format!("tick {}", ["freeze", "unfreeze", "unfreeze", "unfreeze"][r.usize(..4)]),
+                    // (Well again, or nothing would ever be quiet here.)
+                    20 | 21 => format!(
+                        "effect clear {who}\ngamemode {} {who}\nclear {who}\nattribute {who} scale base set 1\nattribute {who} gravity base set 0.08\nattribute {who} max_health base set 20\n\
+                         weather clear\nworldborder set 1000\nkill @e[type=!player]\nride {who} dismount\nscoreboard objectives remove j\ntick unfreeze\n\
+                         execute in overworld run tp {who} {x:.3} {G} {z:.3}",
+                        ["survival", "creative"][r.usize(..2)]
+                    ),
+                    _ => String::new(),
+                };
+                lines.lines().for_each(|l| _ = s.console_command(l, false));
+                // (Not who is in another level now.)
+                let tick_now = s.tick;
+                if let Some(p) = s.players.get_mut(&id) {
+                    match r.u32(0..50) {
+                        0 => p.env.sneaking = !p.env.sneaking,
+                        1 => p.sprinting = !p.sprinting,
+                        2 => p.env.fire = r.i32(-25..60),
+                        3 => p.flying = !p.flying,
+                        4 => p.env.air = r.i32(1..301),
+                        5 => p.melee.server_vel = std::array::from_fn(|_| (r.f64() - 0.5) * [0.001, 0.01, 1.0][r.usize(..3)]),
+                        6 => p.portal.cooldown = r.i32(0..30),
+                        7 => (p.exhaustion, p.saturation) = (r.f32() * 5.0, r.f32() * 20.0),
+                        8 => p.emit.move_dist = r.f32() * 10.0,
+                        9 => p.inv.selected = r.usize(0..9),
+                        10 => p.fall_distance = r.f64() * 6.0,
+                        11 => p.env.frozen = r.i32(0..200),
+                        12 => p.absorption = r.f32() * 4.0,
+                        13 => (p.health, p.food, p.exhaustion, p.env.fire, p.env.air, p.env.frozen, p.absorption) = (20.0, 20, 0.0, -20, 300, 0, 0.0),
+                        14 => p.env.stingers = r.i32(0..3),
+                        _ => {}
+                    }
+                    if r.u8(..4) == 0 {
+                        let (from, far) = (p.feet(), [0.05, 0.3, 2.0][r.usize(..3)]);
+                        p.snap.pos.x = (from[0] + (r.f64() * 2.0 - 1.0) * far).clamp(-20.0, 20.0);
+                        p.snap.pos.z = (from[2] + (r.f64() * 2.0 - 1.0) * far).clamp(-20.0, 20.0);
+                        p.snap.pos.y = [G, G, from[1], G + r.f64() * 12.0, if r.u8(..30) == 0 { G - 70.0 } else { G }][r.usize(..5)];
+                        p.melee.grounded = p.snap.pos.y == G || r.u8(..8) == 0;
+                        p.record_move(crate::game::mob::way::Move::straight(from, p.feet()));
+                        p.move_tick = tick_now;
+                    }
+                }
+                if r.u8(..10) == 0 {
+                    s.world.set_block(r.i32(-18..18), G as i32 + r.i32(-1..3), r.i32(-18..18), blocks[r.usize(..blocks.len())]);
+                }
+                if tick % 200 == 199 {
+                    // The dead come back, and the land is cleared.
+                    s.players.values_mut().filter(|p| p.dead || p.health <= 0.0).for_each(|p| (p.dead, p.health, p.death_ticks) = (false, 20.0, 0));
+                    for (x, z) in (-20..20).flat_map(|x| (-20..20).map(move |z| (x, z))) {
+                        (0..4).for_each(|y| _ = s.world.set_block(x, G as i32 + y, z, 0));
+                    }
+                    floor(&mut s);
+                }
+                s.run_tick();
+            }
+        }
+        assert!(SEEN.get() - before > 150 * seeds, "hardly any quiet turn: {}", SEEN.get() - before);
     }
 }

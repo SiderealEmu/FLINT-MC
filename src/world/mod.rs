@@ -320,6 +320,8 @@ impl LiveChunk {
 
     /// The packets made of the chunk so far say something else than they would now.
     fn forget_encoded(&self) {
+        #[cfg(test)]
+        EDITS_HERE.set(EDITS_HERE.get() + 1);
         self.edits.fetch_add(1, Ordering::AcqRel);
         *self.java.write() = None;
         *self.bedrock.write() = None;
@@ -2741,6 +2743,8 @@ impl World {
     }
 
     fn next_edit(&self) -> u64 {
+        #[cfg(test)]
+        EDITS_HERE.set(EDITS_HERE.get() + 1);
         self.edits.fetch_add(1, Ordering::AcqRel) + 1
     }
 
@@ -3663,6 +3667,12 @@ impl Worlds {
     pub fn open(&self) -> Vec<Arc<World>> {
         dim::Dim::all().filter_map(|d| self.opened(d)).collect()
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many changes to chunks this thread has made, without the light that was still due (`light_what_is_due`).
+    pub static EDITS_HERE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]

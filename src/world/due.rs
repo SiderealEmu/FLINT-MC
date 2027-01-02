@@ -340,6 +340,17 @@ impl World {
 
     #[cold]
     fn light_what_is_due(&self, due: &Due) {
+        // (It is owed by whoever changed a block before.)
+        #[cfg(test)]
+        let _here = {
+            struct Back(u64);
+            impl Drop for Back {
+                fn drop(&mut self) {
+                    super::EDITS_HERE.set(self.0);
+                }
+            }
+            Back(super::EDITS_HERE.get())
+        };
         let mut q = due.working.lock();
         loop {
             let came = {
