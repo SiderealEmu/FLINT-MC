@@ -246,8 +246,8 @@ downloads = "console"     # who can run /plugins get: console | operators | nobo
 # maps = "0.0.0.0:8123"
 
 [tuning]                  # device-aware & adaptive tuning
-enabled = true
-adaptive = true           # adjust detail dynamically based on latency & chunk drain rate
+enabled = true            # false: everybody is always sent everything
+adaptive = true           # adjust detail dynamically to each player's connection
 low_view_distance = 0     # optional cap for low-RAM devices (<2 GB); 0 = none
 mid_view_distance = 0     # optional cap for mid-range devices; 0 = none
 min_view_distance = 4     # floor for adaptive scaling
@@ -348,7 +348,12 @@ Flint tailors view distance, chunk pacing, far-mob update frequency, particle de
 | 2 | 60 % | >24 blocks: every 9 ticks | 25 % |
 | 3 | 45 % | >16 blocks: every 12 ticks | 10 % |
 
-Held-back mob movements are merged rather than dropped, so positions stay exact. Localhost/LAN connections drop to compression level 1 to save CPU, while congested remote links bump compression up by 2 levels.
+3. **Line or game:** A game that draws slowly (shaders, thousands of lit TNT) answers late as well, over the best of connections. Flint therefore also asks the transport itself (SCTP and RakNet acknowledgements, Linux's `TCP_INFO`) how long the line takes and whether data is stuck before it. If the line has been good for 12 seconds and only the game is slow, mobs, TNT and plugins' blocks keep their full rate; only particles and, from the second step on, view distance (80 %, then 60 %) go down.
+4. **More on good lines:** Bedrock players whose line has been quick and empty for 6 seconds are told of mobs within 22 blocks in every tick instead of every third, as Mojang's Bedrock server does. It goes only into room that nothing else needs: it pauses while data waits, and a line that falls behind has to be good for twice as long before it comes back. Java players get vanilla's rate.
+
+Held-back mob movements are merged rather than dropped, so positions stay exact, and the client is told how long to take for them, so mobs glide instead of stopping between updates. Localhost/LAN connections drop to compression level 1 to save CPU, while congested remote links bump compression up by 2 levels.
+
+**Switching it off:** with `enabled = false` under `[tuning]`, every player is always sent everything at the full rate, whatever their device and connection: full view distance, every mob movement, all particles, and the extra updates of point 4 from the start. On a line that can't carry it, updates pile up: that player sees everything later and later, and may be disconnected. With only `adaptive = false`, connections don't count either, but weak devices (`low`) still get less. Either way, land is still sent in pieces, so that it doesn't hold up everything else, and blocks plugins show that changed several times meanwhile are told once, as they look now. Changes take effect after a restart or a [live update](live-updates.md).
 
 ### Java Players on Bad Connections <a id="java-on-bad-connections"></a>
 

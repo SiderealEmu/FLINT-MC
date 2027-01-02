@@ -127,6 +127,7 @@ Stop the server, edit `flint.toml` in any text editor, save, and restart. Every 
 | `difficulty = "easy"` | `peaceful`, `easy`, `normal`, or `hard` |
 | `pvp = true` | Set `false` to disable PvP |
 | `view_distance = "auto"` | Max render distance in chunks (`"auto"` fits your hardware and shows [far terrain](technical.md#far-terrain) beyond the nearest 10 chunks; lower values like `10` save RAM/bandwidth) |
+| `enabled = true` under `[tuning]` | Fits what each player is sent to their connection and device: good connections get every update, weak ones fewer. Set `false` to always send everything to everyone; players on weak connections may then see the world late or be disconnected ([details](technical.md#device-aware-tuning)) |
 | `world = "world"` | Active world folder name |
 | `seed = ""` | World seed (new worlds only) |
 

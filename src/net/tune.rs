@@ -11,11 +11,19 @@
 //! - the compression level of the player's packets, and
 //! - how many chunks may be on their way at once.
 //!
+//! A line and a game are two things. A game that draws slowly (shaders, ten thousand lit TNT) answers
+//! late as well, over the best of lines, and sparing that line helps nobody: its player would only
+//! see the world move less often. So where the transport says that the line itself is quick and
+//! takes all it is given ([`Tuner::line`]), late answers cost particles and view, which are work to
+//! draw, and no news. And a line that has been good for some seconds gets more than the usual
+//! ([`Tuner::plenty`]).
+//!
 //! Nothing here touches the world: the simulation runs the same whoever is watching. The
 //! clocks used are connection clocks (latency, pacing), never game time.
 
 use crate::config::Config;
-use crate::game::mob::track::{MobUpdate, Stance};
+use crate::game::mob::track::{MobUpdate, Path, Stance};
+use crate::game::mob::{MobType, types};
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -273,6 +281,12 @@ const BAD_EPOCHS: u32 = 2;
 /// This many quiet epochs bring a step back (doubles each time the step did not hold).
 const RECOVER_EPOCHS: u32 = 15;
 const MAX_RECOVER_EPOCHS: u32 = 240;
+/// A line that was good for this many epochs gets more than the usual. Twice as many each time
+/// it turned out not to carry that, up to [`MAX_RECOVER_EPOCHS`].
+const GOOD_EPOCHS: u32 = 3;
+/// Late answers are the game's doing once the line has been good for this many epochs: two answers, which come
+/// every five seconds, and some more.
+const SURE_EPOCHS: u32 = 6;
 /// Chunks that may be on their way before any speed is known.
 pub const START_WINDOW: usize = 64;
 const MAX_WINDOW: usize = 4096;
@@ -282,6 +296,12 @@ const MIN_WINDOW: usize = 16;
 /// behind them for as long.
 const WINDOW_SECS: f32 = 0.25;
 const SPEEDS: usize = 8;
+/// So many milliseconds more than twice the best are late.
+const LATE: f32 = 150.0;
+/// No more bytes than this waiting are as good as none,
+const NOTHING: usize = 1024;
+/// and a line that always has more waiting for so long does not carry what it is given.
+const STUCK: Duration = Duration::from_millis(400);
 /// How often the room for chunks on their way may be halved (`Tuner::chunk_bytes`).
 const MAX_PACE: u32 = 4;
 /// A view longer than this needs no more chunks a second than this one to keep up.
@@ -314,6 +334,18 @@ pub struct Tuner {
     /// for the first step then: one that gets shorter and longer again shows, as land that goes
     /// and comes back.
     only_late: bool,
+    /// The line has long been good, and the game answers late all the same: `pressure` is its own doing.
+    only_game: bool,
+    /// The line's own round trip in milliseconds where the transport measures one, the lowest seen
+    /// (drifting up slowly), since when something has been waiting for it without a break, and the
+    /// longest that lasted since the last epoch.
+    line: Option<f32>,
+    line_floor: f32,
+    behind: Option<Instant>,
+    stuck: Duration,
+    /// For how many epochs the line has been good without a break, and how many it takes for more.
+    fine: u32,
+    enough: u32,
     /// Smoothed round trip in milliseconds, and the lowest seen (drifting up slowly).
     rtt: Option<f32>,
     rtt_floor: f32,
@@ -340,7 +372,7 @@ pub struct Tuner {
 impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
-        Self { limits, device, class, local, requested: 0, client_max: 0, own: None, pressure: 0, only_late: false, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+        Self { limits, device, class, local, requested: 0, client_max: 0, own: None, pressure: 0, only_late: false, only_game: false, line: None, line_floor: f32::INFINITY, behind: None, stuck: Duration::ZERO, fine: 0, enough: GOOD_EPOCHS, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
     /// Where the player is turned out to be another place than it seemed.
@@ -392,8 +424,52 @@ impl Tuner {
         if !self.limits.enabled {
             return 0;
         }
-        let base = if self.class == Class::Low { 1 } else { 0 };
-        (base + self.pressure as usize).min(LEVELS.len() - 1)
+        (self.class_level() + self.pressure as usize).min(LEVELS.len() - 1)
+    }
+
+    /// The step a device of this class begins at.
+    fn class_level(&self) -> usize {
+        (self.limits.enabled && self.class == Class::Low) as usize
+    }
+
+    /// What the transport says of the line itself: the time there and back without the game, which
+    /// answers when it has drawn its picture. `None`: it doesn't know.
+    pub fn line(&mut self, rtt: Option<Duration>) {
+        self.line = rtt.map(|r| r.as_secs_f32() * 1000.0);
+        if let Some(ms) = self.line {
+            self.line_floor = self.line_floor.min(ms);
+        }
+    }
+
+    /// So many bytes wait for the line now.
+    pub fn waiting(&mut self, bytes: usize, now: Instant) {
+        if bytes <= NOTHING {
+            self.behind = None;
+        } else {
+            self.stuck = self.stuck.max(now.saturating_duration_since(*self.behind.get_or_insert(now)));
+        }
+    }
+
+    /// Whether the line itself is known to be as quick as ever, with nothing stuck before it. (A game
+    /// that answers soon has a quick line, whether the transport says so or not.)
+    fn line_is_good(&self) -> bool {
+        let quick = match self.line {
+            Some(ms) => ms <= self.line_floor * 2.0 + LATE,
+            None => self.rtt.is_some() && !self.lagging(0.0),
+        };
+        quick && self.stuck < STUCK
+    }
+
+    /// Whether what this player is told goes by how their line and their game cope.
+    pub fn adaptive(&self) -> bool {
+        self.limits.adaptive
+    }
+
+    /// Whether this player may be told more than the usual: the line has been good for a while, and
+    /// the device is not a weak one. Where the owner has switched that off, everybody is told everything.
+    pub fn plenty(&self) -> bool {
+        let line = !self.limits.adaptive || self.fine >= self.enough && (self.pressure == 0 || self.only_game);
+        line && (self.class != Class::Low || !self.limits.enabled)
     }
 
     /// What the client asked for: its view distance and the most it can take (0: not said).
@@ -426,18 +502,22 @@ impl Tuner {
         if self.pressure == 0 || self.pressure == 1 && self.only_late || !self.limits.enabled {
             return base;
         }
-        let scaled = (base * LEVELS[self.pressure as usize].3 + 50) / 100;
+        // (Land that goes and comes back is work to draw, too: a slow game loses it a step later.)
+        let step = self.pressure as usize - self.only_game as usize;
+        let scaled = (base * LEVELS[step].3 + 50) / 100;
         scaled.max(self.limits.min_view).min(base)
     }
 
     pub fn profile(&self) -> Profile {
-        let (entity_near, entity_every, particles, _) = LEVELS[self.level()];
+        let particles = LEVELS[self.level()].2;
+        // (How often things move costs the line, not the game.)
+        let (entity_near, entity_every, ..) = LEVELS[if self.only_game { self.class_level() } else { self.level() }];
         let compression = if !self.limits.enabled {
             self.limits.level
         } else if self.local {
             // Same machine or network: spend the least CPU, bytes cost nothing.
             1
-        } else if self.pressure > 0 {
+        } else if self.pressure > 0 && !self.only_game {
             // A connection that can't keep up gets smaller packets.
             (self.limits.level + 2).min(9)
         } else {
@@ -469,6 +549,7 @@ impl Tuner {
     /// Goes by the latency another one measured, for a player who shares their connection.
     pub fn share_latency(&mut self, of: &Tuner) {
         (self.rtt, self.rtt_floor, self.last) = (of.rtt, of.rtt_floor, of.last);
+        (self.line, self.line_floor, self.behind, self.stuck) = (of.line, of.line_floor, of.behind, self.stuck.max(of.stuck));
     }
 
     /// The client took in `chunks` in `elapsed` while more were waiting for it.
@@ -537,7 +618,7 @@ impl Tuner {
     }
 
     fn late(&self, expected: f32) -> f32 {
-        self.rtt_floor * 2.0 + 150.0 + expected
+        self.rtt_floor * 2.0 + LATE + expected
     }
 
     fn slow_chunks(&self, waiting: bool) -> bool {
@@ -582,15 +663,31 @@ impl Tuner {
         } else if !self.lagging(0.0) {
             self.pace = self.pace.saturating_sub(1);
         }
+        let good_line = self.line_is_good();
+        self.stuck = Duration::ZERO;
+        if good_line {
+            self.fine = self.fine.saturating_add(1);
+        } else {
+            // (Land on its way fills any line.)
+            if self.plenty() && !filling {
+                self.enough = (self.enough * 2).min(MAX_RECOVER_EPOCHS);
+            }
+            (self.fine, self.only_game) = (0, false);
+        }
         // The best latency seen drifts up slowly, so a route change is not held against
         // the player for ever.
         if self.rtt_floor.is_finite() {
             self.rtt_floor = self.rtt_floor * 1.01 + 0.1;
         }
+        if self.line_floor.is_finite() {
+            self.line_floor = self.line_floor * 1.01 + 0.1;
+        }
         self.since_recovery = self.since_recovery.saturating_add(1);
         let from = self.pressure;
         if trouble {
             self.only_late = !self.slow_chunks(waiting) && (self.pressure == 0 || self.only_late);
+            // (What was late while the line had too much to carry is heard of a while after.)
+            self.only_game = self.fine >= SURE_EPOCHS;
             self.good = 0;
             self.bad += 1;
             if self.bad >= BAD_EPOCHS && (self.pressure as usize) < LEVELS.len() - 1 {
@@ -703,7 +800,7 @@ impl Throttle {
             if let Some(h) = self.held.remove(&id) {
                 if let Some(pend) = h.pending {
                     if !is_sync {
-                        emit(id, pend, flush);
+                        emit(id, pend, 0, flush);
                     } else if let Some((head_yaw, at)) = pend.head {
                         flush.push(MobUpdate::Head { id, head_yaw, at });
                     }
@@ -754,7 +851,7 @@ impl Throttle {
             }
             match h.pending.take() {
                 Some(p) => {
-                    emit(*id, p, out);
+                    emit(*id, p, h.every, out);
                     h.next = now + TICK * h.every as u32 - SLACK;
                     true
                 }
@@ -779,14 +876,18 @@ impl Throttle {
     }
 }
 
-fn emit(id: i32, p: Pending, out: &mut Vec<MobUpdate>) {
+/// `ticks`: until the next one comes, if that is known. The client takes as long to get it there, where it
+/// would stand still most of the time otherwise.
+fn emit(id: i32, p: Pending, ticks: u8, out: &mut Vec<MobUpdate>) {
     if p.mv.is_some() || p.rot {
         let (from, to) = p.mv.unwrap_or(([0.0; 3], [0.0; 3]));
         // Too far for one relative move: send the absolute position.
         let sync = p.mv.is_some() && (0..3).any(|k| (to[k] - from[k]).abs() > MAX_DELTA);
         let head_yaw = p.head.map_or(p.yaw, |h| h.0);
+        let glides = p.mv.is_some() && !sync && types::get(p.ty).has(MobType::LIVING);
+        let path = Path { ticks: if glides { ticks as u16 } else { 0 }, ..Path::default() };
         let Pending { ty, rot, yaw, pitch, on_ground, .. } = p;
-        out.push(MobUpdate::Move { id, ty, from, to, pos: p.mv.is_some(), rot, sync, near: false, yaw, pitch, head_yaw, on_ground, path: Default::default() });
+        out.push(MobUpdate::Move { id, ty, from, to, pos: p.mv.is_some(), rot, sync, near: false, yaw, pitch, head_yaw, on_ground, path });
     }
     if let Some((head_yaw, at)) = p.head {
         out.push(MobUpdate::Head { id, head_yaw, at });
@@ -1091,6 +1192,87 @@ mod tests {
         assert_eq!((t.pressure(), t.view()), (0, 12));
     }
 
+    /// A game that draws slowly answers late over a line that is as quick as ever: it gets less to draw,
+    /// and hears of everything as often as before. The same answers over a line that is slow itself, or has
+    /// more to carry than it can, cost news as well.
+    #[test]
+    fn a_slow_game_is_no_slow_line() {
+        let ms = Duration::from_millis;
+        let mut now = Instant::now();
+        // What the transport says, how much waits for the line, and how often what moves far away is told then.
+        for (line, waits, every) in [(Some(12), 0, 1), (Some(900), 0, 9), (None, 0, 9), (Some(12), 90_000, 9)] {
+            let mut t = Tuner::new(limits(), bedrock(os::WINDOWS, 4, 0), false);
+            t.request(16, 0);
+            let mut epochs = |t: &mut Tuner, n: u32, answer: u64, line: Option<u64>, waits: usize| {
+                run_with(t, &mut now.clone(), n, false, |t| {
+                    now += EPOCH;
+                    t.latency(ms(answer));
+                    t.line(line.map(ms));
+                    (0..40).for_each(|k| t.waiting(waits, now - EPOCH + k * ms(50)));
+                })
+            };
+            assert_eq!(epochs(&mut t, 10, 20, line.and(Some(10)), 0), []);
+            assert!(t.plenty(), "{line:?}");
+            let steps = epochs(&mut t, 6, 900, line, waits);
+            assert_eq!(steps.last().map(|s| s.to), Some(2), "{line:?} {waits}");
+            let p = t.profile();
+            assert_eq!((p.entity_every, p.particles, p.compression > 4), (every, 25, every > 1), "{line:?} {waits}");
+            assert_eq!((t.plenty(), t.view()), if every == 1 { (true, 13) } else { (false, 10) });
+            // One that gets slow as well is spared at once.
+            epochs(&mut t, 1, 900, line, 90_000);
+            assert!(t.profile().entity_every > 1);
+            // The line has got over it, and the game has not.
+            epochs(&mut t, SURE_EPOCHS, 900, Some(12), 0);
+            assert_eq!(t.profile().entity_every, 1);
+        }
+    }
+
+    /// More than the usual goes to lines that have been good for a while, and after each time that was too
+    /// much for one it has to be good for longer.
+    #[test]
+    fn good_lines_get_more() {
+        let mut t = Tuner::new(limits(), bedrock(os::XBOX, 4, 0), false);
+        let mut now = Instant::now();
+        let mut until = |t: &mut Tuner, more: bool, waits: usize| {
+            let mut n = 0;
+            while t.plenty() != more {
+                t.latency(Duration::from_millis(40));
+                (0..40).for_each(|k| t.waiting(waits, now + k * Duration::from_millis(50)));
+                now += EPOCH;
+                t.epoch(now, false);
+                n += 1;
+                assert!(n < 1000);
+            }
+            n
+        };
+        for good in [3, 6, 12, 24, 48, 96, 192, 240, 240] {
+            assert_eq!(until(&mut t, true, 0), good);
+            assert_eq!(until(&mut t, false, 50_000), 1);
+        }
+        // Weak devices have enough to do.
+        let mut t = Tuner::new(limits(), bedrock(os::ANDROID, 1, 0), false);
+        run_with(&mut t, &mut now.clone(), 50, false, |t| t.latency(Duration::from_millis(40)));
+        assert!(!t.plenty());
+    }
+
+    /// Switched off, the worst of lines is told everything; with `adaptive` alone off, only weak devices
+    /// are told less.
+    #[test]
+    fn switched_off_sends_everything_to_everyone() {
+        for (enabled, tier, all) in [(false, 1, true), (false, 4, true), (true, 1, false), (true, 4, true)] {
+            let mut t = Tuner::new(Limits { enabled, adaptive: false, ..limits() }, bedrock(os::ANDROID, tier, 0), false);
+            t.request(16, 0);
+            assert_eq!(t.plenty(), all, "from the start");
+            let mut now = Instant::now();
+            run_with(&mut t, &mut now, 20, true, |t| {
+                t.latency(Duration::from_secs(4));
+                t.line(Some(Duration::from_secs(3)));
+                t.chunk_speed(1, Duration::from_secs(1));
+            });
+            assert_eq!((t.plenty(), t.profile().entity_every == 1, t.profile().particles == 100, t.view()), (all, all, all, if all { 16 } else { 6 }));
+        }
+    }
+
     #[test]
     fn detail_comes_back_slowly_and_backs_off_when_it_does_not_hold() {
         let mut t = Tuner::new(limits(), Device::java(), false);
@@ -1156,6 +1338,19 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+        // One that is alive takes until the next word to get there, and does not stand still in between.
+        let cow = |from: f64, to: f64| match mv(8, from, to) {
+            MobUpdate::Move { id, from, to, pos, rot, sync, near, yaw, pitch, head_yaw, on_ground, path, .. } => {
+                MobUpdate::Move { id, ty: crate::game::mob::types_gen::id::COW, from, to, pos, rot, sync, near, yaw, pitch, head_yaw, on_ground, path }
+            }
+            other => other,
+        };
+        let mut all = Throttle::default();
+        assert_eq!(all.offer(&cow(0.0, 0.1), far, &p, t0, &mut flush), Pass::Send);
+        assert_eq!(all.offer(&cow(0.1, 0.2), far, &p, t0 + TICK, &mut flush), Pass::Hold);
+        let mut told = Vec::new();
+        all.due(t0 + TICK * 2, &mut told);
+        assert!(matches!(&told[..], [MobUpdate::Move { path, .. }] if path.ticks == p.entity_every as u16), "{told:?}");
         // The mob stops: nothing is left behind.
         out.clear();
         th.due(t0 + TICK * 4, &mut out);

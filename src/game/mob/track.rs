@@ -318,6 +318,14 @@ pub enum MobUpdate {
         news: u8,
         placed: bool,
     },
+    /// The same for Bedrock players near it whose line is good, in every tick (`near_by.rs`).
+    Near {
+        id: i32,
+        head_yaw: f32,
+        at: Stance,
+        news: u8,
+        placed: bool,
+    },
     /// Where a block of a moving structure is, by the middle of its bottom before it is turned,
     /// and how it is turned (Bedrock only: Java clients turn it by its data).
     Piece {
@@ -342,6 +350,7 @@ impl MobUpdate {
             MobUpdate::Move { id, .. }
             | MobUpdate::Exact { id, .. }
             | MobUpdate::Far { id, .. }
+            | MobUpdate::Near { id, .. }
             | MobUpdate::Head { id, .. }
             | MobUpdate::Motion { id, .. }
             | MobUpdate::Power { id, .. }
@@ -375,6 +384,7 @@ impl MobUpdate {
         match self {
             MobUpdate::Move { id, .. }
             | MobUpdate::Exact { id, .. }
+            | MobUpdate::Near { id, .. }
             | MobUpdate::Far { id, .. }
             | MobUpdate::Head { id, .. }
             | MobUpdate::Motion { id, .. }
@@ -509,13 +519,15 @@ pub struct Tracker {
     pub felt: super::felt::Felt,
     /// What Bedrock players far away were told.
     pub far: super::far::Told,
+    /// What those were told who are near and hear of it in each tick.
+    pub near: super::near_by::Told,
     /// Some Java clients may have the body of another one for it (`decor::stand_in`).
     pub stands_in: bool,
 }
 
 crate::clone_fields!(Tracker {
     base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, early,
-    equipment, worn, leash, steered, last, bounced, steps, owed, felt, far, stands_in,
+    equipment, worn, leash, steered, last, bounced, steps, owed, felt, far, near, stands_in,
 });
 
 /// The ticks at which clients hear where mobs and players are. Every kind has its rhythm (most mobs
@@ -577,6 +589,7 @@ impl Tracker {
             owed: Owed::default(),
             felt: Default::default(),
             far: Default::default(),
+            near: Default::default(),
             stands_in: false,
         }
     }

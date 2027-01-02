@@ -181,6 +181,7 @@ impl NetherNet {
             closed: false,
             last_recv: now,
             key,
+            now: line.clone(),
             line: Some(line),
             again: again::Again::new(self.lines.is_some()),
         };
@@ -317,6 +318,8 @@ pub struct Session {
     pub key: Option<PublicKey>,
     /// What is known of the line to the client, until SCTP has begun with it.
     line: Option<Arc<Known>>,
+    /// The same, for how long the line takes now.
+    now: Arc<Known>,
     /// What was said last, to say it again.
     again: again::Again,
 }
@@ -503,6 +506,11 @@ impl Session {
         self.timeout.into_iter().chain(self.again.due()).min()
     }
 
+    /// The shortest round trip of the last seconds, as SCTP's acknowledgements have it.
+    pub fn rtt(&self) -> Option<std::time::Duration> {
+        self.now.round_trip()
+    }
+
     /// Bytes not on the wire yet: batches waiting for room in the SCTP send buffer, and
     /// what that buffer holds.
     pub fn backlog(&mut self) -> usize {
@@ -558,7 +566,7 @@ mod tests {
         let (_, mut session) = nn.answer(&offer, &["10.0.0.1:19132".parse().unwrap()], true, false, client).ok().unwrap();
         session.line = None;
         let known = nn.lines.as_ref().unwrap().to(client.ip(), Instant::now());
-        assert_eq!(Arc::strong_count(&known), 3, "the map, this one and the association");
+        assert_eq!(Arc::strong_count(&known), 4, "the map, this one, the session and the association");
         drop(session);
         assert_eq!(Arc::strong_count(&known), 2);
         let _ = std::fs::remove_dir_all(&dir);

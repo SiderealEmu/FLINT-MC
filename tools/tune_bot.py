@@ -16,11 +16,12 @@
 # chunks go out in windows the client confirms (a client that confirms slowly is never
 # sent more than a window ahead, and its view distance shrinks while it can't keep up); a
 # client that confirms nothing still gets all chunks; a client set to minimal particles
-# gets only forced particles; a tuned-down client gets a far mob's movement in fewer
-# packets and still ends with it in the right place; dropped items are sent only within
-# their tracking range (6 chunks), and taken away again when the player walks off; a client that
-# has ended its configuration and has yet to say anything is asked for nothing it would answer
-# before it can (the real game throws itself out), and is asked as soon as it speaks.
+# gets only forced particles; a client on a slow line gets a far mob's movement in fewer
+# packets, one whose game is slow in as many as anybody, and either ends with it in the right
+# place; dropped items are sent only within their tracking range (6 chunks), and taken away
+# again when the player walks off; a client that has ended its configuration and has yet to say
+# anything is asked for nothing it would answer before it can (the real game throws itself out),
+# and is asked as soon as it speaks.
 import sys, os, struct, time, socket
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
@@ -189,8 +190,11 @@ pump_all([slow, mute], 20.0)
 r = slow.radius[-1] if slow.radius else SERVER_VIEW
 check(len(slow.chunks) >= square(r), f'slow client: has its {square(r)} chunks at view distance {r} ({len(slow.chunks)})')
 
-# 6. The slow client's detail is turned down: a far-away mob's movement reaches it in fewer
-# packets than it reaches a client at full detail, and ends in exactly the same place.
+# 6. The slow client's detail is turned down. Its line is as good as the others', only its game takes long,
+# so it hears of a far-away mob as often as a client at full detail. Over a line that is slow itself
+# (LINE=slow: run both ends where `tc qdisc add dev lo root tbf rate 3mbit burst 16kb latency 300ms` holds, on
+# Linux) in fewer packets. Either way it ends in exactly the same place.
+WEAK = os.environ.get('LINE') == 'slow'
 x, y, z = [int(v) for v in slow.pos]
 before = set(mute.mob_pos)
 rcon(f'summon minecraft:pig {x + 40} {y + 30} {z}')
@@ -200,7 +204,7 @@ check(len(pigs) == 1 and pigs[0] in slow.mob_pos, f'both clients see the falling
 if pigs and pigs[0] in slow.mob_pos:
     e = pigs[0]
     full, thin = mute.mob_moves[e], slow.mob_moves[e]
-    check(full >= 6 and thin * 2 <= full, f'far mob: {thin} movement packets to the tuned-down client, {full} at full detail')
+    check(full >= 6 and (thin * 2 <= full if WEAK else thin >= full - 1), f'far mob: {thin} movement packets to the slow client, {full} at full detail')
     a, b = mute.mob_pos[e], slow.mob_pos[e]
     check(max(abs(a[k] - b[k]) for k in range(3)) < 1e-3 and abs(a[1] - y) < 1.0, f'far mob: both clients have it at the same place ({[round(v, 3) for v in a]} / {[round(v, 3) for v in b]})')
 

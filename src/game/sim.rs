@@ -2774,6 +2774,11 @@ impl Sim {
                     p.chunk_radius = radius.clamp(2, 128);
                 }
             }
+            ToGame::Plenty { id, on } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.plenty = on;
+                }
+            }
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             // `hasClientLoaded`: the client's world is there, so it can be hurt.
             ToGame::Loaded { id } => {

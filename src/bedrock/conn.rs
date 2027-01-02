@@ -3102,6 +3102,8 @@ impl Conn {
         let first_player = self.split.sub == 0;
         let (mut picks, mut out, mut reseat, mut held) = (Vec::with_capacity(list.len().min(256)), Vec::new(), Vec::new(), Vec::new());
         let eye = [self.pos.x, self.pos.y, self.pos.z];
+        // (`near_by.rs`: and the mob that was last told of that way.)
+        let (close, mut heard) = (full && self.mobs_every_tick(), None);
         // The mob that was last told something in its own way: the rest follows after that.
         let mut own = None;
         let mut mirrored = Vec::new();
@@ -3117,15 +3119,24 @@ impl Conn {
             if list.far && matches!(u, MobUpdate::Air { due: false, .. }) {
                 continue;
             }
+            if let MobUpdate::Near { at, .. } = u {
+                if !close || !crate::game::mob::near_by::is_near(at.pos, eye) {
+                    continue;
+                }
+                heard = Some(id);
+            }
             let Some(mut shown) = self.mobs.next_mut(id, &mut at) else {
                 self.decor_update(u);
                 continue;
             };
-            if !self.mirrors.is_empty() && self.mirrors.contains_key(&id) {
+            if !self.mirrors.is_empty() && self.mirrors.contains_key(&id) && !matches!(u, MobUpdate::Near { .. }) {
                 mirrored.push(u);
             }
             // The boat this client moves itself: it knows better where it is.
-            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. }) {
+            if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Near { .. } | MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. }) {
+                continue;
+            }
+            if heard == Some(id) && shown.knows(u) {
                 continue;
             }
             // (A device that gets fewer updates has a way of its own to wait.)

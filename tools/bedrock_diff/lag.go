@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"strconv"
 	"time"
@@ -13,6 +14,18 @@ var lineLag = func() time.Duration {
 	ms, _ := strconv.Atoi(os.Getenv("LAG"))
 	return time.Duration(ms) * time.Millisecond
 }()
+
+// slowGame is how long the game takes to answer once it has the question, in a player's `after` first moments
+// and later: `SLOWGAME=700/12` is 700 milliseconds from the twelfth second on, as with many things to
+// draw, while the line stays as good as it is.
+func slowGame(after time.Duration) time.Duration {
+	var ms, from int
+	fmt.Sscanf(os.Getenv("SLOWGAME"), "%d/%d", &ms, &from)
+	if after < time.Duration(from)*time.Second {
+		return 0
+	}
+	return time.Duration(ms) * time.Millisecond
+}
 
 // late is a batch on its way.
 type late struct {

@@ -320,7 +320,8 @@ pub fn about(ev: &Event) -> About {
 
 /// The part of a list that is about those in `there`. None: nothing is left of it.
 pub fn only(ev: &Event, there: impl Fn(i32) -> bool) -> Option<Event> {
-    let updates = |l: &[MobUpdate]| -> Vec<MobUpdate> { l.iter().filter(|u| there(u.id())).cloned().collect() };
+    // (What is told in each tick is told again in every third one, which is enough to keep.)
+    let updates = |l: &[MobUpdate]| -> Vec<MobUpdate> { l.iter().filter(|u| there(u.id()) && !matches!(u, MobUpdate::Near { .. })).cloned().collect() };
     let ids = |l: &[i32]| -> Vec<i32> { l.iter().copied().filter(|&id| there(id)).collect() };
     let some = |n: usize, ev: Event| (n > 0).then_some(ev);
     match ev {
@@ -398,6 +399,7 @@ fn update(u: &mut MobUpdate) {
         MobUpdate::Move { id: n, .. }
         | MobUpdate::Exact { id: n, .. }
         | MobUpdate::Far { id: n, .. }
+        | MobUpdate::Near { id: n, .. }
         | MobUpdate::Head { id: n, .. }
         | MobUpdate::Motion { id: n, .. }
         | MobUpdate::Unfelt { id: n, .. }
@@ -550,7 +552,7 @@ pub fn sound(ev: &Event) -> bool {
     let kind = |ty: u16| (ty as usize) < LAYOUT.len();
     let update = |u: &MobUpdate| match u {
         MobUpdate::Move { ty, from, to, .. } => kind(*ty) && at(from) && at(to),
-        MobUpdate::Exact { at: s, .. } | MobUpdate::Head { at: s, .. } | MobUpdate::Far { at: s, .. } => kind(s.ty) && at(&s.pos),
+        MobUpdate::Exact { at: s, .. } | MobUpdate::Head { at: s, .. } | MobUpdate::Far { at: s, .. } | MobUpdate::Near { at: s, .. } => kind(s.ty) && at(&s.pos),
         MobUpdate::Data { data, .. } | MobUpdate::Air { data, .. } => fits(data),
         MobUpdate::Flight { pos, .. } => at(pos),
         MobUpdate::Piece { pos, turn, .. } => at(pos) && turn.iter().all(|c| c.is_finite()),
