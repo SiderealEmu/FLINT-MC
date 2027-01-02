@@ -38,6 +38,7 @@ pub(in crate::game::sim) struct LightPass {
     /// Some mobs are solid to others (boats and the like stop items and orbs).
     solids: bool,
     room: Vec<Aabb>,
+    currents: super::item_way::Currents,
     gone: Vec<i32>,
 }
 
@@ -138,6 +139,7 @@ impl Sim {
             near: if ticks { Near::by_cubes() } else { Near::default() },
             solids: ticks && self.mobs.list.busy().any(|(_, m)| m.solid),
             room: Vec::new(),
+            currents: Default::default(),
             gone: Vec::new(),
         }
     }
@@ -182,7 +184,7 @@ impl Sim {
             let area = super::around::around_move(&from, d);
             self.ships().iter().for_each(|s| s.boxes(&area, &mut solids));
         }
-        let mut room = Room { v: Live(&pass.world, &pass.near), solids: &solids, boxes: &mut pass.room, gone: &mut pass.gone };
+        let mut room = Room { v: Live(&pass.world, &pass.near), solids: &solids, boxes: &mut pass.room, currents: &mut pass.currents, gone: &mut pass.gone };
         f(self, &mut room);
     }
 
