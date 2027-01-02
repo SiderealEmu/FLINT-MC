@@ -879,6 +879,8 @@ impl Sim {
     pub(in crate::game::sim) fn waypoints_settle(&mut self) {
         let begun = if self.waypoints_by_helper() { self.cmd.waypoints.away.iter().find(|a| a.dim == self.dim()).map(|a| a.sides.clone()) } else { None };
         if begun.is_none_or(|b| !self.waypoint_sides_are(&b)) {
+            // (What was found out early goes out first: the second time it may be sent at once.)
+            self.waypoints_told();
             self.waypoints_begin();
         }
     }
@@ -1062,6 +1064,65 @@ mod tests {
     use super::*;
     use crate::game::sim::environment_tests::join;
     use crate::game::sim::redstone_tests::sim;
+
+    /// The bar is switched off, or nobody knows any more who is shown whose body, after the helper has begun:
+    /// what it says then goes out before what is newer.
+    #[test]
+    fn what_was_found_out_early_is_sent_before_what_is_newer() {
+        for off in [true, false] {
+            let mut t = sim("waypoint-late");
+            let mut clients = BTreeMap::new();
+            for i in 0..3 {
+                let (id, q) = join(&mut t, [i as f64 * 20.0, -60.0, 0.0]);
+                let p = t.players.get_mut(&id).unwrap();
+                (p.view, p.age) = (10, 1);
+                clients.insert(id, (q, HashMap::<Uuid, WaypointKind>::new()));
+            }
+            let first = *clients.keys().next().unwrap();
+            for tick in 0..20 {
+                t.players.values_mut().for_each(|p| p.snap.pos.x += 3.0);
+                t.track_players();
+                t.waypoints_soon();
+                assert!(!t.cmd.waypoints.away.is_empty(), "a helper has begun");
+                let late = tick % 5 == 4;
+                if late && off {
+                    t.console_command("gamerule locator_bar false", true);
+                } else if late {
+                    t.take_body(first);
+                    assert!(t.bodies().kept().is_none());
+                    t.players.get_mut(&first).unwrap().snap.pos.x += 7.0;
+                }
+                t.waypoints_settle();
+                t.waypoints_told();
+                for (&id, (q, shown)) in clients.iter_mut() {
+                    while let Ok(e) = q.try_recv() {
+                        let Event::Cmd(c) = &*e else { continue };
+                        let CmdEvent::Waypoints { batch, picks } = &**c else { continue };
+                        for m in picks.iter().map(|&i| &batch.msgs[i as usize]) {
+                            match (m.op, &m.body) {
+                                (0, Some((_, k))) => _ = shown.insert(m.uuid, *k),
+                                (1, None) => _ = shown.remove(&m.uuid).expect("it was shown"),
+                                (2, Some((_, k))) => *shown.get_mut(&m.uuid).expect("it is shown") = *k,
+                                _ => panic!("an operation nobody knows"),
+                            }
+                        }
+                    }
+                    if late && off {
+                        assert!(shown.is_empty(), "tick {tick}: dots stay without a bar: {shown:?}");
+                        continue;
+                    }
+                    for p in t.players.values().filter(|p| p.snap.id != id) {
+                        let b = block_of([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+                        let Some(WaypointKind::Block(s)) = shown.get(&p.snap.uuid) else { panic!("tick {tick}: {:?} for {b:?}", shown.get(&p.snap.uuid)) };
+                        assert!((0..3).map(|k| (s[k] - b[k]).abs()).sum::<i32>() <= 2, "tick {tick}: {s:?} for {b:?}");
+                    }
+                }
+                if late && off {
+                    t.console_command("gamerule locator_bar true", true);
+                }
+            }
+        }
+    }
 
     /// What a client shows after its updates: every other player where they are, as exactly
     /// as its view allows, in the colour they had when they were tracked. Where a client has
