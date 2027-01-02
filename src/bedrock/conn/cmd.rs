@@ -817,7 +817,7 @@ impl Conn {
             // Bedrock has no spectator camera: the player is moved along instead.
             CmdEvent::ViewPos(pos) => {
                 self.pos = *pos;
-                self.teleport(*pos);
+                self.put_again(*pos);
                 self.update_chunks();
             }
             CmdEvent::Particle { particle, force, pos, delta, speed, count } => {

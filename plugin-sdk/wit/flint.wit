@@ -56,7 +56,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.162.0;
+package flint:plugin@0.163.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -5927,6 +5927,15 @@ interface server {
     /// `on-shown-block-click`. (A place shown as air is not there to click on.) At most
     /// 65536 places for one player at a time.
     show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, error>;
+    /// The same for the rare case where being fast counts for more than being light: a view through
+    /// a portal that has to follow each step of who looks. `show-blocks` tells a weak device, and whoever
+    /// plays over a slow line, of fewer of the steps, and lets land that is on its way go first. This one
+    /// waits for nothing: the blocks go out in this tick, those near the player first where they are
+    /// more than some thousand, and a Bedrock game is asked to draw what is near at once in place of
+    /// when it comes to it. Both are work that the player's game does while it should draw pictures. So
+    /// take it for a few hundred blocks around a player that change as they move, give only
+    /// those that did change, and take `show-blocks` for all else.
+    show-blocks-now: func(player: s32, blocks: list<shown-block>) -> result<_, error>;
     /// Show a player the sea higher and lower than it is, for waves and tides: water over the still
     /// sea, air where it stands lower, and water that fills a part of its block for the eighths.
     /// Everything said of `show-blocks` holds here too, whose blocks go before these at the same
@@ -7012,7 +7021,7 @@ interface server {
     /// where the game rule `advance_time` is off, which a dimension can have for itself (`set-game-rule`).
     /// Without `ticks`, the dimension goes by the server's clock again. The world remembers it.
     set-time-of-day: func(ticks: option<u32>, dimension: option<dimension>) -> result<_, error>;
-    /// Ticks the world has been running.
+    /// Ticks the world has been running: those that the game really did (`current-tick` goes by the clock).
     game-time: func() -> u64;
     /// The looks there are for the biomes of this world, whoever brought them. A look is a file among
     /// `world-files` (or in a data pack), `<plugin>/worldgen/biome_look/<name>.json`:
@@ -7310,7 +7319,8 @@ interface server {
     /// gets it with `on-job-progress`. Waits while more than a few are still on their way. An
     /// error anywhere else.
     job-progress: func(data: list<u8>) -> result<_, error>;
-    /// Ticks since the server started.
+    /// Ticks since the server started, by the clock: one each 50 ms, as timers go, also where the game's own
+    /// take longer (`game-time` counts those).
     current-tick: func() -> u64;
 
     // ----- data that stays -----

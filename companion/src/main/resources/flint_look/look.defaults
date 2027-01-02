@@ -39,3 +39,5 @@ end.air = 0.075 0.055 0.105
 end.mist = 0.004
 lava.crust = 1.0
 lava.glow = 1.0
+# How many blocks away far land ends (Horizons says it, for the mod Distant Horizons); 0 is as far as that mod shows it.
+far.reach = 0

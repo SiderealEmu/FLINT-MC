@@ -46,6 +46,11 @@ void main() {
     // The game's own land goes over it, a little further than it has to.
     if (away < far * 0.75) discard;
     vec3 n = normalize(normal);
+    vec2 light = lit;
+    #ifdef HAS_SUN
+    // The ground below the topmost block is sent as dark, but where its side shows, daylight gets to it.
+    if (abs(n.y) < 0.5) light.y = max(light.y, 0.6);
+    #endif
     #ifdef CLEAR
     // (It is drawn after the game's own land, water and clouds.)
     if (texture(depthtex0, gl_FragCoord.xy / vec2(viewWidth, viewHeight)).r < 1.0) discard;
@@ -53,7 +58,7 @@ void main() {
         // From far away waves are only a little roughness.
         if (n.y > 0.5) n = normalize(mix(waterNormal(player.xz + cameraPosition.xz, frameTimeCounter, away), vec3(0, 1, 0), smoothstep(100.0, 700.0, away)));
         color = vec4(toLinear(tint.rgb), 0.004);
-        facing = vec4(packNormal(n), lit.y, lit.x);
+        facing = vec4(packNormal(n), light.y, light.x);
         material = vec4(tint.rgb, (float(KIND_WATER) + 0.5) / 16.0);
         return;
     }
@@ -65,24 +70,24 @@ void main() {
     #ifdef CLEAR
     // Glass and ice are lit as they are drawn, as close by (clear.glsl).
     Surface s = Surface(toLinear(c), n, 0.16, vec3(0.05), 0.0, 0.0, 0.5);
-    vec3 seen = s.albedo * (skyAmbient(n) * skyLight(lit.y) + LOOK_LAMP_COLOR * blockLight(lit.x) + LOOK_DARK);
+    vec3 seen = s.albedo * (skyAmbient(n) * skyLight(light.y) + LOOK_LAMP_COLOR * blockLight(light.x) + LOOK_DARK);
     #ifdef HAS_SUN
-    seen += directLight(s, -normalize(player), mat3(gbufferModelViewInverse) * normalize(shadowLightPosition)) * sunColor() * smoothstep(0.0, 0.2, lit.y);
+    seen += directLight(s, -normalize(player), mat3(gbufferModelViewInverse) * normalize(shadowLightPosition)) * sunColor() * smoothstep(0.0, 0.2, light.y);
     #endif
     color = vec4(seen, tint.a);
-    facing = vec4(packNormal(n), lit.y, lit.x);
+    facing = vec4(packNormal(n), light.y, light.x);
     material = vec4(0.6, 0.05, 0.0, 0.5 / 16.0);
-    return;
-    #endif
+    #else
     int kind = stuff == DH_BLOCK_LEAVES ? KIND_LEAVES : stuff == DH_BLOCK_LAVA ? KIND_LAVA : KIND_PLAIN;
-    float glow = stuff == DH_BLOCK_ILLUMINATED ? 0.6 * smoothstep(0.35, 0.85, lit.x) : 0.0; // (an amethyst bud is no lamp)
+    float glow = stuff == DH_BLOCK_ILLUMINATED ? 0.6 * smoothstep(0.35, 0.85, light.x) : 0.0; // (an amethyst bud is no lamp)
     if (kind == KIND_LAVA) {
         Lava lava = lavaAt(player + cameraPosition, n, tint.rgb, away, frameTimeCounter);
         c = lava.color;
         glow = lava.glow;
     }
     color = vec4(c, 1.0);
-    facing = vec4(packNormal(n), lit.y, lit.x);
+    facing = vec4(packNormal(n), light.y, light.x);
     material = vec4(0.0, 0.0, glow, (float(kind) + 0.5) / 16.0);
+    #endif
 }
 #endif

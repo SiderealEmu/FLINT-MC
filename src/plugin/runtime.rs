@@ -50,7 +50,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.162.0";
+pub const API_VERSION: &str = "0.163.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -3731,6 +3731,13 @@ impl State {
         host.did(&self.id, what, done);
     }
 
+    /// Blocks that the plugin shows a player, or no longer does.
+    fn shows(&mut self, player: i32, blocks: &[ShownBlock]) {
+        for b in blocks {
+            self.did(Deed::Block(player, crate::game::game_dim(b.pos.dimension), [b.pos.x, b.pos.y, b.pos.z]), b.block.is_some());
+        }
+    }
+
     /// A model somebody is to wear, if it is one of this plugin's and can lie like that.
     fn worn_model(&self, w: WornModel) -> Result<WornModel, String> {
         use crate::game::on_body::{FARTHEST, SIZES};
@@ -4353,9 +4360,13 @@ impl server::Host for State {
 
     fn show_blocks(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), Error> {
         self.meeting(player).show_blocks(player, &blocks)?;
-        for b in blocks {
-            self.did(Deed::Block(player, crate::game::game_dim(b.pos.dimension), [b.pos.x, b.pos.y, b.pos.z]), b.block.is_some());
-        }
+        self.shows(player, &blocks);
+        Ok(())
+    }
+
+    fn show_blocks_now(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), Error> {
+        self.meeting(player).show_blocks_now(player, &blocks)?;
+        self.shows(player, &blocks);
         Ok(())
     }
 

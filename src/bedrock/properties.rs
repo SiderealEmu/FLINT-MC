@@ -160,7 +160,8 @@ fn values(d: &Synced) -> Vec<i32> {
 pub fn write(b: &mut Vec<u8>, d: &Synced) {
     if let Some(s) = &d.shape {
         // One with a shape of its own is of another type.
-        return crate::plugin::shapes::write_properties(b, s.plays, s.walks);
+        let sleeps = || s.own.shape.as_ref()?.sleeps().filter(|_| super::mobs::in_bed(d).is_some());
+        return crate::plugin::shapes::write_properties(b, sleeps().unwrap_or(s.plays), s.walks);
     }
     let v = values(d);
     b.uvar(v.len() as u32);

@@ -21,13 +21,18 @@
 // with the same signature, and still makes the call that a hook goes in at, so a Minecraft update that moves one fails here, not in the game.
 // `java Build.java neoforge` checks the game as NeoForge changes it as well: it has NeoForge's
 // installer make that one (in build/neoforge, with what it downloads from NeoForge's Maven).
+// `java Build.java shaders` compiles every shader of the server's look with glslangValidator (the
+// package glslang-tools), with and without Distant Horizons: one that fails turns off the whole look.
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -139,6 +144,9 @@ public class Build {
         checkTargets(classes, client, "Minecraft " + MINECRAFT);
         if (List.of(args).contains("neoforge")) {
             checkTargets(classes, neoforge(client), "NeoForge " + NEOFORGE);
+        }
+        if (List.of(args).contains("shaders")) {
+            checkShaders(classes);
         }
 
         // The jar: classes, resources and the licences.
@@ -282,6 +290,82 @@ public class Build {
             fail(game + " has no class " + owner);
         }
         return out;
+    }
+
+    /** What Iris puts before the programs that draw Distant Horizons' land, as far as the look uses it. */
+    static final String FAR_LAND = "#define DH_BLOCK_UNKNOWN 0\n#define DH_BLOCK_LEAVES 1\n#define DH_BLOCK_LAVA 6\n#define DH_BLOCK_WATER 12\n"
+        + "#define DH_BLOCK_ILLUMINATED 15\nuniform int dhMaterialId;\n";
+
+    /**
+     * Compile every program of the look as the mod writes it: for the three worlds, with the lowest and the
+     * highest quality, with and without Distant Horizons. Iris turns off all of it when one program fails,
+     * and those for far land are only compiled in games that have that mod.
+     */
+    static void checkShaders(Path classes) throws Exception {
+        Map<String, byte[]> files;
+        URL[] from = {classes.toUri().toURL(), Path.of("src/main/resources").toUri().toURL()};
+        try (URLClassLoader mod = new URLClassLoader(from)) {
+            Method all = mod.loadClass("io.github.siderealemu.flint.companion.LookPack").getDeclaredMethod("files", Map.class);
+            all.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<String, byte[]> made = (Map<String, byte[]>) all.invoke(null, Map.of());
+            files = made;
+        }
+        Path folder = BUILD.resolve("shaders");
+        deleteTree(folder);
+        List<String> command = new ArrayList<>(List.of("glslangValidator"));
+        String profiles = new String(files.get("shaders.properties"), StandardCharsets.UTF_8);
+        for (String quality : new String[] {"LOW", "ULTRA"}) {
+            Matcher profile = Pattern.compile("(?m)^profile\\." + quality + "=(.*)$").matcher(profiles);
+            if (!profile.find()) {
+                fail("shaders.properties has no profile " + quality);
+            }
+            for (boolean farLand : new boolean[] {false, true}) {
+                for (String name : files.keySet()) {
+                    boolean vertex = name.endsWith(".vsh");
+                    boolean drawsFarLand = name.contains("dh_");
+                    if (!vertex && !name.endsWith(".fsh") || drawsFarLand && !farLand) {
+                        continue;
+                    }
+                    String source = included(files, name);
+                    for (String option : profile.group(1).trim().split(" +")) {
+                        String[] o = option.split("=");
+                        source = source.replaceAll("(?m)^(#define " + o[0] + "|const \\w+ " + o[0] + " =) [0-9.]+", "$1 " + o[1]);
+                    }
+                    int first = source.indexOf('\n') + 1; // (after #version)
+                    source = source.substring(0, first) + (farLand ? "#define DISTANT_HORIZONS\n" : "") + (drawsFarLand ? FAR_LAND : "") + source.substring(first);
+                    Path to = folder.resolve(quality + (farLand ? "-far-land/" : "/") + name.replace(".vsh", ".vert").replace(".fsh", ".frag"));
+                    Files.createDirectories(to.getParent());
+                    Files.writeString(to, source);
+                    command.add(to.toString());
+                }
+            }
+        }
+        String said;
+        int end;
+        try {
+            Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+            said = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+            end = p.waitFor();
+        } catch (IOException e) {
+            fail("glslangValidator does not start (it is in the package glslang-tools): " + e.getMessage());
+            return;
+        }
+        if (end != 0) {
+            said.lines().filter(l -> l.startsWith("ERROR")).limit(20).forEach(System.err::println);
+            fail("The look's shaders do not compile (they are in " + folder + " as they were tried)");
+        }
+        System.out.println("All " + (command.size() - 1) + " shaders of the look compile");
+    }
+
+    /** A program with the files it includes put in. */
+    static String included(Map<String, byte[]> files, String name) {
+        byte[] file = files.get(name);
+        if (file == null) {
+            fail("The look includes " + name + ", which it does not have");
+        }
+        Matcher m = Pattern.compile("(?m)^#include \"/([^\"]+)\"$").matcher(new String(file, StandardCharsets.UTF_8));
+        return m.replaceAll(i -> Matcher.quoteReplacement(included(files, i.group(1))));
     }
 
     static String javap(String... args) {

@@ -111,6 +111,7 @@ mod runtime;
 pub mod samples;
 mod scripts;
 pub mod server_menu;
+pub mod poses;
 pub mod shapes;
 pub mod shields;
 mod short_names;
@@ -948,6 +949,9 @@ pub trait Host {
         Onlookers::empty()
     }
     fn show_blocks(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn show_blocks_now(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
         Err("not supported".into())
     }
     fn show_sea(&mut self, id: i32, chunks: &[ShownSea]) -> Result<(), String> {

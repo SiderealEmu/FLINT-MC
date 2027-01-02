@@ -17,16 +17,18 @@
 //! themselves. Java clients have one more display for each of the two (`in_hand`). The armour it wears
 //! is part of what the bones' own displays show (`plugin::worn`).
 //!
+//! One that sleeps lies on its back in its bed (`Lies`), whatever its movements do.
+//!
 //! Two more entities make its shadow on Java, as clients draw none under what is invisible, and none under
 //! its bones either: they are where riders sit, too far from the ground. A display can have a
 //! shadow, and to be at the mob's feet and go with it, it rides one that rides the mob and has less
 //! than no height (`Shade`).
 
 use super::attrs::Modifier;
-use super::data::{Data, Synced, Value, flag};
+use super::data::{Data, Synced, Value, flag, pose};
 use super::track::{MobSpawn, MobUpdate, pack_degrees};
 use super::types_gen::{attr, base, id, meta};
-use super::{Mob, ride, slot, types};
+use super::{Mob, MobType, ride, slot, types};
 use crate::game::command_out::CmdEvent;
 use crate::game::{ItemStack, turn};
 use crate::nbt::{Compound, Tag};
@@ -35,6 +37,7 @@ use crate::plugin::cues::Cue;
 use crate::plugin::formula::{Facts, STEP};
 use crate::plugin::mobs::OwnMob;
 use crate::plugin::models::RIGHT_ROTATION;
+use crate::plugin::poses::Poses;
 use crate::plugin::shapes::{self, Animation, Doing, End, Placed, Shape};
 use crate::plugin::worn;
 use std::ops::Range;
@@ -76,11 +79,13 @@ pub struct Shown {
     pub walks: bool,
     /// How much larger than its file it is.
     pub size: f32,
+    /// How far above its feet its eyes are when it stands, in blocks.
+    pub eyes: f32,
 }
 
 impl PartialEq for Shown {
     fn eq(&self, o: &Shown) -> bool {
-        std::ptr::eq(self.own, o.own) && (self.plays, self.walks, self.size) == (o.plays, o.walks, o.size)
+        std::ptr::eq(self.own, o.own) && (self.plays, self.walks, self.size, self.eyes) == (o.plays, o.walks, o.size, o.eyes)
     }
 }
 
@@ -133,6 +138,33 @@ struct Dress {
     held: Vec<ItemStack>,
     /// What it wears, in the order of `worn::SLOTS`, if that is drawn on its shape.
     wears: Vec<ItemStack>,
+}
+
+/// How a sleeper lies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lies {
+    /// It looks away from the pillow, before it lies back from there.
+    yaw: f32,
+    /// How far its feet are from the middle of the pillow (blocks).
+    feet: f32,
+}
+
+impl Lies {
+    fn of(m: &Mob) -> Option<Lies> {
+        if m.pose() != pose::SLEEPING || !m.t.has(MobType::LIVING) {
+            return None;
+        }
+        // `LivingEntityRenderer.render`: its eyes come a little below the middle of the pillow, if it has one.
+        Some(match m.data.bed_facing().and_then(shapes::away_from_pillow) {
+            Some((.., yaw)) => Lies { yaw, feet: eyes(m) - shapes::EYES_BELOW },
+            None => Lies { yaw: m.body_yaw, feet: 0.0 },
+        })
+    }
+}
+
+/// Which way its bones are turned.
+fn facing(m: &Mob) -> f32 {
+    Lies::of(m).map_or(m.body_yaw, |l| l.yaw)
 }
 
 /// The shadow of a mob on Java.
@@ -189,6 +221,7 @@ pub struct Body {
     bones: Vec<Told>,
     yaw: u8,
     look: [f32; 2],
+    lies: Option<Lies>,
     dress: Dress,
     shade: Shade,
     /// Where its light was last looked at and when, and what was found.
@@ -225,6 +258,7 @@ impl Body {
             bones: Vec::new(),
             yaw: 0,
             look: [0.0; 2],
+            lies: None,
             dress: Dress { hurt: false, glows: false, unseen: false, name: None, light: -1, held: Vec::new(), wears: Vec::new() },
             shade: Shade::default(),
             lit: ([i32::MIN; 3], 0),
@@ -277,6 +311,13 @@ impl Body {
         self.falls() || self.playing().into_iter().flatten().any(|a| a.moves())
     }
 
+    /// How it stands at each tick of all it does `on` ticks from now, if that is written down.
+    fn poses(&self, on: u32) -> Option<&'static Poses> {
+        // (What comes on top may be over by then.)
+        let alone = !self.dying && self.act.is_none_or(|a| a.ends.is_some_and(|e| self.age + on >= e));
+        if alone { self.shape.poses(self.walks) } else { None }
+    }
+
     /// What formulas are told `on` ticks from now, if it goes on as it does.
     fn facts(&self, on: u32) -> Facts {
         let f = &self.facts;
@@ -315,6 +356,11 @@ fn size(m: &Mob) -> f32 {
     m.scale() as f32 * of_its_own
 }
 
+/// How far above its feet its eyes are when it stands.
+fn eyes(m: &Mob) -> f32 {
+    (m.b.dimensions(m).2 as f64 * m.scale()) as f32
+}
+
 /// The mob a Java client is told of in the place of some, and how much larger that one is to
 /// be: parts of these are drawn even when they are invisible (glowing eyes, wind), or their
 /// clients make smoke, sparks or sounds of their own.
@@ -347,6 +393,10 @@ pub fn stand_in(ty: u16) -> Option<(u16, f64)> {
 /// Where the client puts what rides the mob in this place, from its feet and turned with its
 /// body.
 pub fn seat(m: &Mob, index: usize) -> [f32; 3] {
+    if Lies::of(m).is_some() {
+        // (`LivingEntity.SLEEPING_DIMENSIONS`: on top of them, whoever sleeps.)
+        return [0.0, m.height() as f32, 0.0];
+    }
     match stand_in(m.ty) {
         Some((by, larger)) => {
             let t = types::get(by);
@@ -393,22 +443,43 @@ fn look(m: &Mob) -> [f32; 2] {
     [m.pitch, super::wrap_degrees(m.head_yaw - m.body_yaw)]
 }
 
-/// How every bone with boxes stands `on` ticks from now, as its display is to be.
-fn stand(m: &Mob, b: &Body, on: u32) -> Vec<Placed> {
-    let mut all = Vec::with_capacity(b.shape.bones.len());
-    bones_of(m, b, on, &mut all);
-    let size = size(m);
-    let riders = m.passengers.len();
-    let bones = b.shape.drawn.iter().map(|&bone| Placed { size: all[bone as usize].size.map(|v| v * b.shape.grow(bone)), ..all[bone as usize] });
-    let hands = b.shape.hands.iter().map(|&(bone, _)| in_hand(&all[bone as usize]));
-    bones
-        .chain(hands)
-        .enumerate()
-        .map(|(k, p)| {
-            let seat = seat(m, riders + k);
-            Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 * size - seat[i]), turn: p.turn, size: p.size.map(|v| v * size) }
-        })
-        .collect()
+/// How the displays of a mob are to stand in the ticks to come, as far as somebody asks.
+struct Ahead {
+    size: f32,
+    /// It lies in its bed, which is not written down.
+    lies: bool,
+    /// Where each is put by its client before it goes anywhere (`seat`).
+    seats: Vec<Option<[f32; 3]>>,
+    /// All bones so many ticks on, or only those that go with the head (`Poses::display`).
+    bones: [Vec<Placed>; GLIDES[0] as usize + 1],
+}
+
+impl Ahead {
+    fn of(m: &Mob, b: &Body) -> Ahead {
+        Ahead { size: size(m), lies: Lies::of(m).is_some(), seats: vec![None; b.shape.parts()], bones: Default::default() }
+    }
+
+    /// The `k`th display `on` ticks from now.
+    fn at(&mut self, m: &Mob, b: &Body, on: u32, k: usize) -> Placed {
+        let all = &mut self.bones[on as usize];
+        let p = match b.poses(on).filter(|_| !self.lies) {
+            Some(p) => p.display(b.shape, k, (b.age + on).saturating_sub(b.since), b.look, all),
+            None => {
+                if all.is_empty() {
+                    bones_of(m, b, on, all);
+                }
+                b.shape.display(k, &all[b.shape.bone_of(k) as usize])
+            }
+        };
+        let seat = self.seats[k].get_or_insert_with(|| seat(m, m.passengers.len() + k));
+        Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 * self.size - seat[i]), turn: p.turn, size: p.size.map(|v| v * self.size) }
+    }
+}
+
+/// How every display stands now.
+fn stand(m: &Mob, b: &Body) -> Vec<Placed> {
+    let mut ahead = Ahead::of(m, b);
+    (0..b.shape.parts()).map(|k| ahead.at(m, b, 0, k)).collect()
 }
 
 /// How all bones of its shape stand `on` ticks from now.
@@ -431,16 +502,15 @@ fn bones_of(m: &Mob, b: &Body, on: u32, all: &mut Vec<Placed>) {
     }
     // `LivingEntityRenderer.setupRotations`.
     let fallen = if b.falls() { 90.0 * ((m.death_time as f32 + on as f32 - 1.0).max(0.0) / 20.0 * 1.6).sqrt().min(1.0) } else { 0.0 };
-    b.shape.stand(&Doing { plays: &plays[..n], facts: b.facts(on), fallen }, all);
-}
-
-/// How the display of what is held stands, whose bone stands like this. Bedrock's bodies have the bone at
-/// (-6, 15, 1), and Java's game holds things at (-6, 12, -2) of the same body, turned by a quarter so that
-/// they point ahead (`ItemInHandLayer`).
-fn in_hand(bone: &Placed) -> Placed {
-    let there = shapes::turned(bone.turn, [0.0, -3.0 * bone.size[1], 3.0 * bone.size[2]]);
-    let half = std::f32::consts::FRAC_1_SQRT_2;
-    Placed { at: [0, 1, 2].map(|i| bone.at[i] + there[i]), turn: shapes::qmul(bone.turn, [half, 0.0, 0.0, half]), size: bone.size }
+    let lies = Lies::of(m);
+    let mut facts = b.facts(on);
+    if lies.is_some() {
+        facts.look = [0.0; 2];
+    }
+    b.shape.stand(&Doing { plays: &plays[..n], facts, fallen }, all);
+    if let Some(l) = lies {
+        shapes::lay_down(all, l.feet * 16.0 / size(m));
+    }
 }
 
 /// Which slot is drawn in a hand. (Bedrock knows no left-handed mobs, so none of these is.)
@@ -456,7 +526,7 @@ fn held(m: &Mob, shape: &Shape) -> Vec<ItemStack> {
 /// How they stand now, whatever players were told.
 #[cfg(test)]
 pub fn stands(m: &Mob) -> Vec<Placed> {
-    stand(m, m.body.as_ref().unwrap(), 0)
+    stand(m, m.body.as_ref().unwrap())
 }
 
 pub fn between(a: &Placed, b: &Placed, t: f32) -> Placed {
@@ -491,11 +561,13 @@ pub fn give(m: &mut Mob, own: &'static OwnMob) {
     show_bedrock(m);
 }
 
-fn show_bedrock(m: &mut Mob) {
+/// Tell Bedrock players what it does and how large it is. (Who was just read has its age and scale only now, and is
+/// shown before its first tick where mobs stand still.)
+pub fn show_bedrock(m: &mut Mob) {
     let shown = match (&m.body, m.own) {
         (Some(b), Some(own)) => {
             let plays = b.act.map_or(0, |a| shapes::playing(a.animation, b.odd));
-            Some(Shown { own, plays, walks: b.walks, size: size(m) })
+            Some(Shown { own, plays, walks: b.walks, size: size(m), eyes: eyes(m) })
         }
         _ => None,
     };
@@ -635,7 +707,7 @@ pub fn given_off(m: &mut Mob, mut seed: impl FnMut() -> i64) -> Vec<(CmdEvent, [
     let size = size(m) as f64 / 16.0;
     let plugin = b.shape.id.split(':').next().unwrap_or("");
     let one = |c: &'static Cue| {
-        let away = c.spot.map_or([0.0; 3], |spot| ride::rotate(b.shape.point(&bones, spot).map(|v| v as f64 * size), m.body_yaw));
+        let away = c.spot.map_or([0.0; 3], |spot| ride::rotate(b.shape.point(&bones, spot).map(|v| v as f64 * size), facing(m)));
         let at = [0, 1, 2].map(|i| m.pos[i] + away[i]);
         let (event, range) = c.event(plugin, b.facts(0), at, category, seed())?;
         Some((event, at, range))
@@ -686,14 +758,15 @@ pub fn passengers(m: &Mob) -> Vec<i32> {
 pub fn watch(m: &mut Mob, watched: bool) {
     let Some(mut b) = m.rare_mut().and_then(|r| r.body.take()) else { return };
     if watched && !b.watched {
-        b.yaw = pack_degrees(m.body_yaw);
+        b.yaw = pack_degrees(facing(m));
         b.look = look(m);
+        b.lies = Lies::of(m);
         b.dress = Dress::of(m, &b);
         b.shade = Shade::of(m, m.passengers.len() + b.shape.parts(), b.dress.unseen);
         b.size = size(m);
         b.changed = false;
         let now = b.age;
-        b.bones = stand(m, &b, 0).into_iter().map(|p| Told { from: p, to: p, start: now, until: now, sent: (p, 0) }).collect();
+        b.bones = stand(m, &b).into_iter().map(|p| Told { from: p, to: p, start: now, until: now, sent: (p, 0) }).collect();
     }
     b.watched = watched;
     m.body = Some(b);
@@ -702,9 +775,10 @@ pub fn watch(m: &mut Mob, watched: bool) {
 /// The blocks of the place clients take its light from and of its eyes, when it is time to
 /// look at them again.
 pub fn wants_light(m: &mut Mob) -> Option<[[i32; 3]; 2]> {
+    m.body.as_ref().filter(|b| b.watched)?;
     let up = seat(m, m.passengers.len())[1] as f64;
     let (pos, eye) = (m.pos, m.eye_height());
-    let b = m.rare_mut().and_then(|r| r.body.as_deref_mut()).filter(|b| b.watched)?;
+    let b = m.rare_mut()?.body.as_deref_mut()?;
     let block = |y: f64| [pos[0].floor() as i32, (pos[1] + y).floor() as i32, pos[2].floor() as i32];
     let there = block(up);
     if there == b.lit.0 && b.age.wrapping_sub(b.lit.1) < 20 {
@@ -891,8 +965,10 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
 impl Body {
     fn tell(&mut self, m: &Mob, out: &mut Vec<MobUpdate>) {
         let (now, first) = (self.age, first(m, Some(self)));
+        let lies = Lies::of(m);
+        self.changed |= lies != std::mem::replace(&mut self.lies, lies);
         if now % CHANGE == 0 {
-            let yaw = pack_degrees(m.body_yaw);
+            let yaw = pack_degrees(facing(m));
             if yaw != self.yaw {
                 self.yaw = yaw;
                 out.extend((0..self.bones.len()).map(|k| MobUpdate::Move {
@@ -904,7 +980,7 @@ impl Body {
                     rot: true,
                     sync: false,
                     near: false,
-                    yaw: m.body_yaw,
+                    yaw: facing(m),
                     pitch: 0.0,
                     head_yaw: 0.0,
                     on_ground: false,
@@ -934,18 +1010,20 @@ impl Body {
 
         let moves = self.moves();
         // How they stand that many ticks on, as far as somebody wants to know.
-        let mut ahead: [Option<Vec<Placed>>; GLIDES[0] as usize + 1] = Default::default();
+        let mut ahead = Ahead::of(m, self);
         for k in 0..self.bones.len() {
-            let mut on = |n: u32| ahead[n as usize].get_or_insert_with(|| stand(m, self, n))[k];
+            let mut on = |n: u32| ahead.at(m, self, n, k);
             let told = self.bones[k];
-            let reach = self.shape.drawn.get(k).map_or(LONG, |&bone| self.shape.reach(bone)) / 16.0;
+            let shape = self.shape;
+            let reach = || shape.drawn.get(k).map_or(LONG, |&bone| shape.reach(bone)) / 16.0;
             let from = told.now(now);
             let glide = if told.until > now {
                 // On its way: is it still where it is to go?
-                if !self.changed || apart(&on(told.until - now), &told.to, reach) < SAME { None } else { Some(CHANGE) }
+                if !self.changed || apart(&on(told.until - now), &told.to, reach()) < SAME { None } else { Some(CHANGE) }
             } else if !moves || self.changed {
                 Some(CHANGE)
             } else {
+                let reach = reach();
                 let fits = |n: u32, on: &mut dyn FnMut(u32) -> Placed| {
                     let to = on(n);
                     (1..n).all(|i| apart(&between(&from, &to, i as f32 / n as f32), &on(i), reach) < TOLERANCE)
@@ -956,7 +1034,7 @@ impl Body {
             if let Some(n) = glide {
                 let to = on(n);
                 // (Not if the client has it on its way to somewhere else.)
-                there = told.until <= now && apart(&from, &to, reach) < SAME;
+                there = told.until <= now && apart(&from, &to, reach()) < SAME;
                 // One that stands still is looked at again later.
                 let until = now + if there && !moves { GLIDES[0] } else { n };
                 self.bones[k] = Told { from, to: if there { from } else { to }, start: now, until, ..told };
@@ -997,6 +1075,47 @@ mod tests {
             let b = types::get(b);
             let (wide, high) = ((b.width as f64 * larger) / t.width as f64, (b.height as f64 * larger) / t.height as f64);
             assert!((wide * high - 1.0).abs() < 1e-3 && (0.6..1.7).contains(&wide), "{} is {wide} as wide", t.name);
+        }
+    }
+
+    /// Wherever it is in what it does, its displays are to stand as its bones are worked out to.
+    #[test]
+    fn what_is_looked_up_is_what_is_worked_out() {
+        use crate::plugin::shapes::tests::{beetle, knight};
+        for (file, acts) in [(beetle(), true), (knight(), false)] {
+            let shape: &'static Shape = Box::leak(Box::new(shapes::read("gems:some", &file, 5000).unwrap()));
+            let mut m = Mob::new(id::COW, 1, [0.5, 64.0, 0.5], super::super::SpawnReason::Triggered);
+            m.body = Some(Box::new(Body::new(shape, m.pos)));
+            watch(&mut m, true);
+            let (mut looked_up, mut played) = (0, 0);
+            for t in 0..400 {
+                // It walks for a while and stands for a while, looks about, strikes, and dies in the end.
+                if t % 90 < 50 {
+                    m.pos[0] += 0.1;
+                }
+                (m.head_yaw, m.pitch) = ((t % 70) as f32 - 30.0, (t % 50) as f32 - 20.0);
+                if t % 61 == 30 {
+                    swung(&mut m);
+                }
+                m.dead = t >= 380;
+                tick(&mut m);
+                changes(&mut m, &mut Vec::new());
+                let b = m.body.as_deref().unwrap();
+                played += b.act.is_some() as u32;
+                let mut ahead = Ahead::of(&m, b);
+                for on in 0..=GLIDES[0] {
+                    looked_up += b.poses(on).is_some() as u32;
+                    let mut bones = Vec::new();
+                    bones_of(&m, b, on, &mut bones);
+                    for k in 0..shape.parts() {
+                        let (at, p) = (ahead.at(&m, b, on, k), shape.display(k, &bones[shape.bone_of(k) as usize]));
+                        let seat = seat(&m, k);
+                        let want = Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 - seat[i]), ..p };
+                        assert!(apart(&at, &want, 1.0) < 1e-3, "{t} {on} {k}: {at:?} {want:?}");
+                    }
+                }
+            }
+            assert!(looked_up > 5000 && (played > 50) == acts, "{looked_up} {played}");
         }
     }
 }

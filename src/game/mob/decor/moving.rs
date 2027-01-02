@@ -113,6 +113,9 @@ pub enum Joined {
     First([u8; 3]),
     /// The first of a row of fences, and what that is joined to beyond its ends (`hull::links`).
     Fences { size: [u8; 3], ends: u8 },
+    /// One that nobody sees (a barrier): plugins lay floors and walls of these. Bedrock clients only have
+    /// those close to their player.
+    Unseen,
 }
 
 /// How Bedrock shows an entity of a structure (`Synced::piece`).
@@ -171,6 +174,8 @@ pub struct Moving {
     joined: Vec<Joined>,
     /// Whether these and the blocks by themselves are few enough to glide (`HELD_MOST`).
     gathered: bool,
+    /// Whether the blocks that can be seen are too many for each to glide.
+    many: bool,
     /// Parts came, went or changed since `drawn` was worked out.
     changed: bool,
     /// Where Java clients are told it is going to be, and in how many ticks they are told
@@ -239,8 +244,9 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         ids: Vec::new(),
         joins: false,
         plates: Vec::new(),
-        joined: vec![Joined::Not; drawn.len()],
+        joined: Vec::new(),
         gathered: false,
+        many: false,
         changed: false,
         all_click: false,
         solid: None,
@@ -259,17 +265,24 @@ pub fn become_structure(m: &mut Mob, parts: Vec<Part>, turn: Quat, motion: Motio
         restated: Vec::new(),
         flown: false,
     }));
-    if hull::offered() {
-        join(m);
+    if let Some(s) = of_mut(m) {
+        s.joins = hull::offered();
+        s.lay_plates();
     }
 }
 
 /// Let Bedrock clients be shown its blocks in whole plates, where they can be.
+#[cfg(test)]
 fn join(m: &mut Mob) {
     if let Some(s) = of_mut(m) {
         s.joins = true;
         s.lay_plates();
     }
+}
+
+/// Whether a block can be stood on, but not seen.
+fn is_unseen(state: u16) -> bool {
+    matches!(registry().block_of(state).name, "barrier" | "light" | "structure_void")
 }
 
 fn room(parts: &[Part]) -> [[i32; 3]; 2] {
@@ -323,12 +336,12 @@ pub fn settle(m: &mut Mob) -> Option<Settled> {
     s.changed = false;
     (s.drawn, s.room) = (visible(&s.parts), room(&s.parts));
     s.solid = s.solid.is_some().then(|| s.shape());
-    let (was_gathered, joined) = (s.gathered, std::mem::take(&mut s.joined));
+    let (was_way, joined) = ((s.many, s.gathered), std::mem::take(&mut s.joined));
     s.lay_plates();
     let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
     let was = std::mem::replace(&mut s.shown, now);
     // Bedrock clients are shown the blocks of a very large structure in another way.
-    let other_way = (was.len() > HELD_MOST, was_gathered) != (s.shown.len() > HELD_MOST, s.gathered);
+    let other_way = was_way != (s.many, s.gathered);
     let mut left: BTreeMap<[i32; 3], usize> = was.iter().enumerate().map(|(n, p)| (p.0, n)).collect();
     let (light, relit, restated) = (std::mem::take(&mut s.light), std::mem::take(&mut s.relit), std::mem::take(&mut s.restated));
     let mut new = Vec::new();
@@ -451,9 +464,11 @@ impl Moving {
         self.plates.extend(plates::lay(left));
         let mut all: HashMap<[i32; 3], Joined> = self.plates.iter().flat_map(Plate::cells).map(|c| (c, Joined::Under)).collect();
         all.extend(self.plates.iter().map(|p| (p.from, self.first(p))));
-        self.joined = self.drawn.iter().map(|&i| all.get(&self.parts[i as usize].at).copied().unwrap_or_default()).collect();
+        let alone = |p: &Part| if is_unseen(p.state) { Joined::Unseen } else { Joined::Not };
+        self.joined = self.drawn.iter().map(|&i| &self.parts[i as usize]).map(|p| all.get(&p.at).copied().unwrap_or_else(|| alone(p))).collect();
         let pieces = self.plates.len() + self.joined.iter().filter(|j| **j == Joined::Not).count();
         self.gathered = self.joins && pieces <= HELD_MOST;
+        self.many = self.joined.iter().filter(|j| **j != Joined::Unseen).count() > HELD_MOST;
     }
 
     /// What the first block of a plate is told to be.
@@ -615,7 +630,7 @@ impl Moving {
         let state = turn::turn_state(p.state, Quarter::nearest(self.lead_turn));
         let tall = self.solid.as_ref().map_or(0.0, |s| s.tall(p.at));
         let gathered = self.gathered;
-        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.drawn.len() > HELD_MOST, gathered, joined: self.joined[n] });
+        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.many, gathered, joined: self.joined[n] });
         d.snapshot()
     }
 
@@ -637,6 +652,18 @@ pub fn seen_on_grid(m: &Mob) -> Vec<([i32; 3], u16)> {
         ([0, 1, 2].map(|i| middle[i] + at[i]), turn::turn_state(p.state, q))
     };
     s.drawn.iter().map(|&i| place(&s.parts[i as usize])).collect()
+}
+
+/// Whether the blocks of a structure are where `seen_on_grid` has them.
+pub fn stands_on_grid(m: &Mob) -> bool {
+    let Some(s) = of(m) else { return false };
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-3;
+    let q = Quarter::nearest(s.turn);
+    let straight = [[1, 0, 0], [0, 1, 0]].into_iter().all(|way: [i32; 3]| {
+        let (is, would_be) = (turn::turned(s.turn, way.map(f64::from)), q.apply(way));
+        (0..3).all(|i| close(is[i], would_be[i] as f64))
+    });
+    straight && m.pos.iter().all(|c| close(c - c.floor(), 0.5))
 }
 
 /// Where a structure is going to be next tick, for the caller to see whether it can.
@@ -817,12 +844,12 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let small = s.drawn.len() <= 100;
     if s.flown && (s.motion == Motion::Still || s.age % BEDROCK_EVERY == 0 || s.solid.is_some() && small) {
         s.flown = false;
-        let held = s.drawn.len() <= HELD_MOST || s.gathered;
+        let held = !s.many || s.gathered;
         let turn = s.turn.map(|v| v as f32);
         for n in 0..s.drawn.len() {
             let (id, p) = (ids[n], s.bottom(&s.parts[s.drawn[n] as usize], s.turn));
             let pos = [0, 1, 2].map(|i| pos[i] + p[i]);
-            out.push(if held { MobUpdate::Piece { id, pos, turn } } else { MobUpdate::Flight { id, pos, yaw: 0.0, pitch: 0.0 } });
+            out.push(if held || s.joined[n] == Joined::Unseen { MobUpdate::Piece { id, pos, turn } } else { MobUpdate::Flight { id, pos, yaw: 0.0, pitch: 0.0 } });
         }
     }
 }
@@ -1145,6 +1172,29 @@ mod tests {
         assert!(all.iter().any(|u| matches!(u, MobUpdate::Piece { .. })) && !all.iter().any(|u| matches!(u, MobUpdate::Flight { .. })));
     }
 
+    /// The barriers of a ship do not count for how her blocks are shown, and every client is told where they are.
+    #[test]
+    fn what_nobody_sees_is_told_apart() {
+        let floor = |y: i32, name: &str, n: i32| (0..n).map(|x| part([x * 2, y, 0], name)).collect::<Vec<_>>();
+        let mut m = structure([floor(0, "barrier", HELD_MOST as i32 + 1), floor(1, "stone", 3)].concat());
+        let many = |m: &Mob| matches!(of(m).unwrap().data(0).piece, Some(Piece::Block { many: true, joined: Joined::Unseen, .. }));
+        assert!(!many(&m));
+        let go = |m: &mut Mob| {
+            set_motion(m, Motion::Drive { velocity: [0.1, 0.0, 0.0], axis: [0.0, 1.0, 0.0], degrees: 0.0 });
+            let mut all = Vec::new();
+            (0..2).for_each(|_| {
+                tick(m, true);
+                all.extend(changes(m));
+            });
+            let pieces = all.iter().filter(|u| matches!(u, MobUpdate::Piece { .. })).count();
+            (pieces, all.iter().filter(|u| matches!(u, MobUpdate::Flight { .. })).count())
+        };
+        assert_eq!(go(&mut m), (HELD_MOST + 4, 0));
+        let mut m = structure([floor(0, "barrier", 5), floor(1, "stone", HELD_MOST as i32 + 1)].concat());
+        assert!(many(&m));
+        assert_eq!(go(&mut m), (5, HELD_MOST + 1));
+    }
+
     /// Every fence that goes into a row has all of its bars, each of them drawn once, and no other: beside walls and
     /// other rows, in corners, in rows too long for one piece, and where one stands beside another without a bar.
     #[test]
@@ -1180,7 +1230,7 @@ mod tests {
                 let Some(n) = s.drawn.iter().position(|&i| s.parts[i as usize].at == p.at) else { continue };
                 match s.joined[n] {
                     Joined::Not => _ = alone.insert(p.at),
-                    Joined::Under => {}
+                    Joined::Under | Joined::Unseen => {}
                     Joined::First(size) => pieces.push((p.at, hull::tests::drawn(p.state, size, 0))),
                     Joined::Fences { size, ends } => {
                         rows += 1;

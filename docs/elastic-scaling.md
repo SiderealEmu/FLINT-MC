@@ -1,6 +1,6 @@
 # One World on Several Machines
 
-**Status: being built.** [A door](#trying-a-door), [a second machine](#trying-a-second-machine) and [one that stands in](#standing-in) can be tried; a busy place on two machines cannot yet. A server on one machine stays exactly as it is.
+**Status: an experiment, off unless it is set up, and not yet tried with real games.** [A door](#trying-a-door), [a second machine](#trying-a-second-machine) and [one that stands in](#standing-in) can be tried; a busy place on two machines cannot yet. A server on one machine stays exactly as it is.
 
 The goal: one world, without borders players can notice, on as many machines as it needs. Every machine ticks in step, so the whole world keeps one pace, and vanilla's rules hold everywhere. The machines stand in one data centre or one home network.
 
@@ -20,7 +20,7 @@ All of them can be one process on one machine, which is what a normal server is.
 3. [Doors](#the-door): done, apart from what is listed there.
 4. Patches of land that do not touch, on machines of their own ([below](#patches)): can be tried, without plugins.
 5. Taking over from a machine that fails ([below](#when-a-machine-dies)): can be tried. The world goes back by about a second.
-6. Borders through a patch that is too big for one machine.
+6. Borders through a patch that is too big for one machine: [measured](#a-border-through-a-busy-place) for mobs, not built.
 7. Moving land by itself to where there is room.
 
 ## The Door
@@ -133,7 +133,7 @@ What is missing or different for now:
 - **Command storage, stopwatches and random sequences** of a helper are a copy from when it started.
 - **Split screen** works on the first machine. If the first player is on another one, the second one is asked to try again in a few seconds, while their land moves.
 - **Recordings** (`/replay`) hold what one machine saw, and lie in that machine's folder. There is no journal. Players on another machine than the first cannot use `/backup` and `/history`.
-- **One busy place stays on one machine.** That is the step after the next.
+- **One busy place stays on one machine** ([what was measured for it](#a-border-through-a-busy-place)).
 
 ## When a Machine Dies <a id="when-a-machine-dies"></a>
 
@@ -180,3 +180,16 @@ A door could also lead to servers that share no world, and move players between 
 - Nothing of the link assumes that two machines have the same world: every mirror belongs to one world and has its name.
 
 Until then, see [proxies](proxies.md) for what works today.
+
+## A Border Through a Busy Place <a id="a-border-through-a-busy-place"></a>
+
+Not built. The plan: both machines also run a strip beyond the border from a copy, and ask each other only when a turn there looked farther than the copy reaches. How often that would be was counted on one machine with a pretended border, from what each mob's turn reads (25 players walking in generated land at night, 282 mobs a tick, January 2, 2027):
+
+| Strip that both run | Beyond it, only looked at | Ticks with a question | Mobs run twice |
+| --- | --- | --- | --- |
+| 2 chunks | nothing | 18.5% | 29 |
+| 2 chunks | 4 chunks | 0.2% | 29 |
+| 4 chunks | nothing | 0.2% | 56 |
+| 6 chunks | nothing | 0.0% | 96 |
+
+Three quarters of all turns look no farther than 16 blocks, and none looked farther than 48. This is one short run, and mobs only: farms, redstone, fluids, explosions, items and what players do are not in it.

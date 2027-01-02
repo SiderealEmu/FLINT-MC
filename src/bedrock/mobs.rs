@@ -18,6 +18,7 @@ use crate::game::mob::track::{MobSpawn, MobUpdate, Path, Stance};
 use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
 use crate::game::mob::{attrs, projectile, slot, types};
 use crate::net::buf::Put;
+use crate::plugin::shapes;
 
 mod under;
 pub use under::set_near;
@@ -450,6 +451,8 @@ pub struct Shown {
     model: Option<crate::plugin::models::Told>,
     /// Somebody rides it: an item display without an item is there for them, if nobody sees it.
     carries: bool,
+    /// A display that is led to where it is to be, two ticks at a time (`conn::glides`).
+    pub led: bool,
     health: [f32; 2],
 }
 
@@ -602,6 +605,7 @@ impl Shown {
             },
             model: super::display::model_told(&s.data, s.yaw, crate::plugin::models::wall_ticks()),
             carries: !s.passengers.is_empty(),
+            led: false,
             health: [s.health, s.max_health],
         };
         shown.stand_still(s.id, s.vehicle.filter(|_| s.data.piece.is_some()).unwrap_or(0));
@@ -2146,7 +2150,10 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     }
     if let Some(shape) = &d.shape {
         // A plugin's own shape is as large as its file says, with the box it is hit in.
-        (s, width, height) = (shape.size, t.width, t.height);
+        s = shape.size;
+        if in_bed(d).is_none() {
+            (width, height) = (t.width, t.height);
+        }
     }
     if d.ty == ty::FISHING_BOBBER {
         (width, height) = (0.15, 0.15);
@@ -2202,20 +2209,20 @@ fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
 /// babies as well; script `bedtime` of tools/bedrock_diff). One whose bed is not known to face any way
 /// lies on the pillow: it must not pass for a sleeper of another kind, which is told of its bed: the
 /// client would keep that bed for as long as it has the villager.
-fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
-    if d.ty != ty::VILLAGER {
+///
+/// No client lays down a mob with a shape of a plugin's own: an animation of Flint's does (`plugin::shapes`),
+/// from a place that goes by how large it is.
+pub(crate) fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
+    if d.ty != ty::VILLAGER && d.shape.is_none() {
         return None;
     }
     let [x, y, z] = sleeping_in(d)?.map(f64::from);
-    // Vanilla direction indices: north 2, south 3, west 4, east 5.
-    let (dx, dz, yaw) = match d.bed_facing {
-        Some(2) => (0.0, 1.0, 0.0),
-        Some(3) => (0.0, -1.0, 180.0),
-        Some(4) => (1.0, 0.0, 270.0),
-        Some(5) => (-1.0, 0.0, 90.0),
-        _ => (0.0, 0.0, 0.0),
+    let (dx, dz, yaw) = d.bed_facing.and_then(shapes::away_from_pillow).unwrap_or((0.0, 0.0, 0.0));
+    let (away, up) = match &d.shape {
+        Some(s) => (shapes::middle(s.eyes, s.size) as f64, 0.6875),
+        None => (0.62, 0.6),
     };
-    Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
+    Some(([x + 0.5 + dx * away, y + up, z + 0.5 + dz * away], yaw))
 }
 
 /// The number of the Bedrock particle a cloud shows for a Java particle. (The kinds are Geyser's
@@ -3244,7 +3251,10 @@ fn change_time(data: &Synced, dirty: u64) -> (f64, f64) {
 }
 
 /// How long a display takes to turn, in seconds.
-fn turn_time(data: &Synced) -> f64 {
+fn turn_time(data: &Synced, led: bool) -> f64 {
+    if led {
+        return 0.1;
+    }
     data.get(m::DISPLAY_POS_ROT_INTERPOLATION_DURATION).as_int() as f64 / 20.0
 }
 
@@ -3256,7 +3266,7 @@ fn pose_in_hand(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut
     let Some(new) = hand::Told::new(data, shown.yaw, shown.pitch, shown.shift) else { return false };
     let Some(told) = shown.hand.as_mut() else { return false };
     let change = if data_came { change_time(data, dirty) } else { (0.0, 0.0) };
-    tell_hand(id, new.after(told, change, turn_time(data)), told, out);
+    tell_hand(id, new.after(told, change, turn_time(data, shown.led)), told, out);
     far
 }
 
@@ -3285,7 +3295,7 @@ fn pose_held(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Sh
         told.item = drawn.item.clone();
         out.push(hold(id, &told.item));
     }
-    let (wait, time) = if data_came { change_time(data, dirty) } else { (0.0, turn_time(data)) };
+    let (wait, time) = if data_came { change_time(data, dirty) } else { (0.0, turn_time(data, shown.led)) };
     let differs = told.differs(&drawn.pose(data, shown.yaw, shown.pitch, shown.shift, Some(&told.pose)));
     if differs && super::display::billboard(data) == 0 && !super::held::glides(wait, time) && told.is_led() {
         // What it holds is where the fox is, so one expression does for every turn.
@@ -3344,6 +3354,9 @@ pub fn askew(id: i32, shown: &Shown) -> Option<MobUpdate> {
 /// Such a block comes into view held already: the packets for it. `None` if nothing can hold it.
 /// (Else each block of a ship under way would come twice, first as a falling block.)
 pub fn come_held(id: i32, shown: &mut Shown) -> Option<Vec<(u32, Vec<u8>)>> {
+    if let Some(out) = under::come_unseen(id, shown) {
+        return Some(out);
+    }
     let Some(MobUpdate::Piece { turn, .. }) = askew(id, shown) else { return None };
     if let Some(out) = under::come(id, turn, shown) {
         return Some(out);

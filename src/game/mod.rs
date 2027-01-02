@@ -593,6 +593,9 @@ pub enum Event {
     /// those (None: no longer; the real one follows), and `Event::BlockChanged::layer`. In the
     /// dimension they are in.
     Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
+    /// The same for a plugin that needs them there at once (`show-blocks-now`). None: the real one, which the
+    /// connection tells of itself.
+    MiragesNow(Arc<[([i32; 3], Option<u16>, bool)]>),
     /// The sea as this player is shown it from now on in these chunks of their dimension (None: as
     /// it is). The connection finds out what is different.
     Seas(Arc<[(crate::world::ChunkPos, Option<Arc<mirage::Sea>>)]>),

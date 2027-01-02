@@ -42,6 +42,7 @@ mod come_back;
 mod cracks;
 mod decor;
 mod drawings;
+mod glides;
 mod heads;
 mod keep;
 mod locator;
@@ -347,6 +348,8 @@ struct Conn {
     /// blocks near them were last looked for.
     own_hull: bool,
     looked_from: Option<[f64; 3]>,
+    /// Whether there are any such.
+    any_under: bool,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
     /// Its angle of view is not its own (`/camera`, or a plugin brought nearer what it sees).
@@ -470,6 +473,8 @@ struct Conn {
     replay_round: (Instant, Vec<i32>, u32),
     /// Blocks that moved.
     steps: steps::Steps,
+    /// Displays that take their time to where they are to be.
+    glides: glides::Glides,
     /// The illusioners in view, and their copies.
     mirrors: HashMap<i32, mirrors::Mirror>,
     /// Those who stand in for heads with a skin of their own.
@@ -524,6 +529,7 @@ struct Conn {
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
+    look_kept: Option<survival::LookKept>,
     /// The latency questions on their way, oldest first: the anti-cheat's with their stamp
     /// (`Event::Fence`), None for the others.
     pings: std::collections::VecDeque<Asked>,
@@ -806,6 +812,7 @@ impl Conn {
             own_hand: false,
             own_hull: false,
             looked_from: None,
+            any_under: false,
             plugins_sent: false,
             in_scene: false,
             other_angle: false,
@@ -881,6 +888,7 @@ impl Conn {
             replays: Vec::new(),
             replay_round: (Instant::now() + REPLAY_ALL, Vec::new(), 0),
             steps: Default::default(),
+            glides: Default::default(),
             mirrors: HashMap::new(),
             heads: Default::default(),
             shield_turns: Vec::new(),
@@ -907,6 +915,7 @@ impl Conn {
             digging: Default::default(),
             half_broken: None,
             tp_wait: None,
+            look_kept: None,
             pings: Default::default(),
             clock: Default::default(),
             placed: 0,
@@ -961,8 +970,8 @@ impl Conn {
             let held = self.pending_login.is_some();
             let hear = rest.is_none() && (self.inbox.is_empty() || held && self.inbox.len() < WHILE_HELD);
             let more = rest.is_none() && !self.inbox.is_empty() && !held;
-            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.keep_deadline(), self.screens_deadline(), self.steps_deadline(), self.recipes_deadline()];
-            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline(), s.steps_deadline()])).flatten().min();
+            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.keep_deadline(), self.screens_deadline(), self.steps_deadline(), self.glides.deadline(), self.recipes_deadline()];
+            let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline(), s.steps_deadline(), s.glides.deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
                 d = rx.recv(), if hear => {
@@ -1027,6 +1036,7 @@ impl Conn {
             self.keep_turn();
             self.unveil_turn();
             self.screens_turn();
+            self.glides_turn();
             self.steps_turn();
             self.own_body_turn();
             self.helmet_view_turn();
@@ -1857,6 +1867,9 @@ impl Conn {
                 if kind == 2 && screen == Some(self.loading_screen) {
                     self.own_body.due = None;
                     self.helmet_view.due = None;
+                    if let Some(l) = &mut self.look_kept {
+                        l.arrive();
+                    }
                     let tick = self.clock.moves();
                     self.tell_clock(tick);
                     self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns: false });
@@ -2646,14 +2659,20 @@ impl Conn {
 
     /// The blocks near the player are there for them, where whole pieces of a structure are seen.
     fn flush_near(&mut self) {
-        if !self.own_hull {
+        if !self.any_under {
+            self.looked_from = None;
             return;
         }
         let eye = [self.pos.x, self.pos.y, self.pos.z];
         let was = self.looked_from.replace(eye).unwrap_or(eye);
         // (Who falls is to land on something: where they are some ticks on counts too.)
         let fall = ((was[1] - eye[1]) * 8.0).clamp(0.0, 24.0);
-        let turned: Vec<(i32, bool)> = self.mobs.iter().filter_map(|(id, m)| Some((id, m.comes_near(eye, fall)?))).collect();
+        let (mut any, mut turned) = (false, Vec::new());
+        for (id, m) in self.mobs.iter().filter(|m| m.1.is_under()) {
+            any = true;
+            turned.extend(m.comes_near(eye, fall).map(|near| (id, near)));
+        }
+        self.any_under = any;
         for (id, near) in turned {
             let list = self.mobs.get_mut(&id).map(|m| super::mobs::set_near(id, m, near)).unwrap_or_default();
             self.send_all(list);
@@ -2701,6 +2720,7 @@ impl Conn {
             self.replays.push((Instant::now() + REPLAY, m.id));
             poses.extend(body.extract_if(.., |p| p.0 == ANIMATE_ENTITY));
         }
+        self.any_under |= shown.is_under();
         self.mobs.insert(m.id, shown);
         for (pid, body) in body {
             self.send(pid, |b| b.extend_from_slice(&body));
@@ -3025,6 +3045,7 @@ impl Conn {
     /// A mob this client shows goes, with a dragon's part hit boxes.
     fn hide_mob(&mut self, id: i32, shown: &super::mobs::Shown) {
         self.mannequins.remove(&id);
+        self.glides.forget(id);
         let left = self.steps.forget(id).into_iter().map(super::mobs::remove);
         let copies = self.mirror_gone(id);
         self.send_all(left.chain(copies).chain(super::mobs::gone(id, shown)));
@@ -3112,13 +3133,22 @@ impl Conn {
         }
     }
 
-    /// Turn one update of a shown mob into packets (in `out`).
+    /// Turn one update of a shown mob into packets (in `out`), those of now: some take their time.
     fn apply_mob_update(&mut self, u: &crate::game::mob::track::MobUpdate, out: &mut Vec<(u32, Vec<u8>)>, reseat: &mut Vec<i32>) {
+        match self.glide(u) {
+            None => self.tell_mob_update(u, out, reseat),
+            Some(Some(now)) => self.tell_mob_update(&now, out, reseat),
+            Some(None) => {}
+        }
+    }
+
+    fn tell_mob_update(&mut self, u: &crate::game::mob::track::MobUpdate, out: &mut Vec<(u32, Vec<u8>)>, reseat: &mut Vec<i32>) {
         use crate::game::mob::track::MobUpdate;
         let id = u.id();
         let Some(shown) = self.mobs.get_mut(&id) else { return };
         let shift = shown.shift;
         super::mobs::update(u, shown, out);
+        self.any_under |= shown.is_under();
         if shown.shift != shift && self.linked.contains_key(&id) {
             reseat.push(id);
         }
@@ -3342,6 +3372,10 @@ impl Conn {
             }
             None => false,
         };
+        let mut pos = pos;
+        if !stale {
+            self.look_as_before(&mut pos);
+        }
         let moved = (pos.x - self.pos.x).abs() > 1e-4 || (pos.y - self.pos.y).abs() > 1e-4 || (pos.z - self.pos.z).abs() > 1e-4;
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
         // The first input without a step goes on too: the game knows from it that the player
@@ -3568,6 +3602,7 @@ impl Conn {
             }
         }
         gone.extend(self.steps.clear().into_iter().map(|i| i as i64));
+        self.glides.clear();
         gone.extend(self.mirror_actors().map(|i| i as i64));
         self.mirrors.clear();
         gone.extend(self.heads.actors());
@@ -3628,7 +3663,12 @@ impl Conn {
         if Dim::all().any(|d| !d.is_vanilla()) {
             self.tell_last_death(); // it may not count where two are one to the client
         }
-        self.teleport(p);
+        if respawn {
+            self.put_again(p);
+        } else {
+            self.teleport(p);
+            self.look_kept = Some(survival::LookKept::new(p.pitch));
+        }
         self.update_chunks();
         if self.stage == Stage::Playing {
             let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
@@ -4074,6 +4114,25 @@ impl Conn {
                         self.center = None;
                         self.update_chunks();
                     }
+                }
+            }
+            Event::MiragesNow(list) => {
+                let mut again = false;
+                for &(pos, state, layer) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    // (As above, but that the real ones are told of in the same way.)
+                    if self.mirages.at(pos).is_some() || self.world.is_loaded(chunk) {
+                        self.mirages.late.add(pos, layer);
+                    } else {
+                        self.mirages.late.drop(pos);
+                        again |= self.chunk_again(&chunk);
+                    }
+                }
+                self.mirages.late.hurry();
+                if again {
+                    self.center = None;
+                    self.update_chunks();
                 }
             }
             Event::StormLeaves(chunks) => {

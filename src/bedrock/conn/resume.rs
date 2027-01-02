@@ -635,7 +635,7 @@ impl Conn {
             if rec.abed {
                 // (Beside the bed, where the game saved it.)
                 self.sleeping(self.id, None);
-                self.teleport(self.pos);
+                self.put_again(self.pos);
             } else {
                 // (Versions up to 0.9.0 left who had slept as small as in bed.)
                 self.own_size(0.6, 1.8);

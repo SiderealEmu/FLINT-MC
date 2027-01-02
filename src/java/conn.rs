@@ -4038,6 +4038,26 @@ impl Play {
                     }
                 }
             }
+            Event::MiragesNow(list) => {
+                let mut again = Vec::new();
+                for &(pos, state, _) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    // (As above, but that the real ones are told of in the same way.)
+                    if self.mirages.at(pos).is_some() || self.world.is_loaded(chunk) {
+                        self.mirages.late.add(pos, false);
+                    } else {
+                        self.mirages.late.drop(pos);
+                        if !again.contains(&chunk) {
+                            again.push(chunk);
+                        }
+                    }
+                }
+                self.mirages.late.hurry();
+                if !again.is_empty() {
+                    self.chunks_again(&again);
+                }
+            }
             Event::StormLeaves(chunks) => {
                 self.mirages.set_storm(chunks, |at| self.loaded.contains(at), &self.world);
                 // (As with lights.)

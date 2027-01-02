@@ -176,6 +176,8 @@ pub struct Late {
     next: Option<Instant>,
     /// Where the next share goes on.
     from: (i32, i32),
+    /// A plugin asked for speed (`show-blocks-now`): nothing waits until all of these are told of.
+    hurry: bool,
 }
 
 /// How many places make a share, about: 25 kB for a Java client.
@@ -184,10 +186,6 @@ const SHARE: usize = 8192;
 const PAUSE: Duration = Duration::from_millis(10);
 /// The chunks so near to the player have the first half of each.
 const NEAR: i32 = 2;
-
-/// How many chunks around the player a shown sea is drawn at once (`Mirages::prompt`): farther away the
-/// holes of a moment are small, and it is work for the device.
-const PROMPT: i32 = 3;
 
 const TICK: Duration = Duration::from_millis(50);
 /// Ticks do not come to the millisecond.
@@ -210,6 +208,17 @@ impl Late {
         *place.or_default() |= layer;
     }
 
+    /// All that waits goes out as fast as the line takes it, for whoever can't keep up too.
+    pub fn hurry(&mut self) {
+        if !self.is_empty() {
+            (self.hurry, self.next) = (true, None);
+        }
+    }
+
+    pub fn hurries(&self) -> bool {
+        self.hurry
+    }
+
     /// The client is about to be told of the real block there. Whether it was to be told of the
     /// second layer.
     pub fn drop(&mut self, pos: [i32; 3]) -> bool {
@@ -229,6 +238,7 @@ impl Late {
         if self.is_empty() || self.next.is_some_and(|t| now < t) {
             return BTreeMap::new();
         }
+        let (every, room) = if self.hurry { (1, true) } else { (every, room) };
         if !room {
             self.next = Some(now + TICK);
             return BTreeMap::new();
@@ -236,6 +246,7 @@ impl Late {
         let told = if self.count > SHARE { self.share(near) } else { self.all() };
         let wait = if every > 1 { TICK * every as u32 - SLACK } else { PAUSE };
         self.next = (every > 1 || !self.is_empty()).then(|| now + wait);
+        self.hurry &= !self.is_empty();
         told
     }
 
@@ -260,7 +271,7 @@ impl Late {
 
     /// All of them, whenever they were due.
     pub fn all(&mut self) -> BTreeMap<[i32; 3], bool> {
-        (self.next, self.count) = (None, 0);
+        (self.next, self.count, self.hurry) = (None, 0, false);
         std::mem::take(&mut self.chunks).into_values().flatten().collect()
     }
 
@@ -313,19 +324,20 @@ impl Mirages {
     }
 
     /// The cubes of 16 blocks that a Bedrock client is asked to draw at once when it is told of these
-    /// places: those of a shown sea near the player, the nearest first, and at `most` so
-    /// many. (Asked before `told`.)
-    pub fn prompt(&self, late: &BTreeMap<[i32; 3], bool>, most: usize, near: ChunkPos) -> HashSet<[i32; 3]> {
-        if self.seas.is_empty() && self.gone.is_empty() {
+    /// places: those of a shown sea, the nearest to the player first, and at `most` so many. Drawn one
+    /// after the other there are holes between them for a moment, and who flies sees them however far
+    /// away they are. `hurry`: all others too (`Late::hurry`). (Asked before `told`.)
+    pub fn prompt(&self, late: &BTreeMap<[i32; 3], bool>, most: usize, near: ChunkPos, hurry: bool) -> HashSet<[i32; 3]> {
+        if most == 0 || !hurry && self.seas.is_empty() && self.gone.is_empty() {
             return HashSet::new();
         }
-        let far = |c: &ChunkPos| (c.x - near.x).abs().max((c.z - near.z).abs());
         let mut cubes = BTreeSet::new();
         for (&[x, y, z], _) in late {
             let chunk = ChunkPos::of_block(x, z);
             // (Blocks that plugins show by themselves are told of as real ones are.)
             let sea = || self.seas.contains_key(&chunk) || self.gone.contains_key(&chunk);
-            if far(&chunk) <= PROMPT && sea() && self.chunks.get(&chunk).is_none_or(|c| !c.contains_key(&[x, y, z])) {
+            let of_sea = || sea() && self.chunks.get(&chunk).is_none_or(|c| !c.contains_key(&[x, y, z]));
+            if hurry || of_sea() {
                 let (dx, dz) = (chunk.x - near.x, chunk.z - near.z);
                 cubes.insert((dx * dx + dz * dz, [chunk.x, y >> 4, chunk.z]));
             }
@@ -643,6 +655,33 @@ mod tests {
         assert!(late.drop([2, 0, 0]) && !late.drop([2, 0, 0]) && late.is_empty());
     }
 
+    /// What a plugin wants to be seen at once (`show-blocks-now`) waits for nothing, and takes along what waited.
+    #[test]
+    fn who_hurries_does_not_wait() {
+        let (mut late, start, near) = (Late::default(), Instant::now(), ChunkPos { x: 0, z: 0 });
+        let add = |late: &mut Late, n: i32| (0..n).for_each(|i| late.add([i % 64, 60 + i / 4096, i / 64 % 64], false));
+        add(&mut late, 3);
+        assert_eq!(late.take(start, 6, true, near).len(), 3);
+        add(&mut late, 5);
+        assert!(late.take(start, 6, true, near).is_empty() && late.take(start + TICK * 7, 6, false, near).is_empty());
+        late.hurry();
+        assert_eq!((late.take(start, 6, false, near).len(), late.hurries(), late.next_due()), (5, false, None));
+        // More than a share of them: one right after the other.
+        add(&mut late, 20000);
+        late.hurry();
+        let (mut now, mut told) = (start, vec![]);
+        while !late.is_empty() {
+            told.push(late.take(now, 12, false, near).len());
+            now = late.next_due().unwrap_or(now);
+        }
+        assert_eq!((told.iter().sum::<usize>(), told.len(), now), (20000, 3, start + PAUSE * 2), "{told:?}");
+        // Then all is as ever.
+        late.hurry();
+        assert!(!late.hurries());
+        late.add([1, 1, 1], false);
+        assert!(late.take(now, 6, false, near).is_empty());
+    }
+
     /// A sea that changes everywhere all the time: whoever sees it is told of a share at a time, first of what
     /// is near, and everything has its turn.
     #[test]
@@ -676,23 +715,26 @@ mod tests {
     fn few_cubes_of_a_sea_are_drawn_at_once() {
         let (mut m, near) = (Mirages::default(), ChunkPos { x: 3, z: -4 });
         let everywhere: BTreeMap<_, _> = (0..160 * 160).map(|i| ([i % 160 - 32, 63 + i % 2, i / 160 - 144], false)).collect();
-        assert!(m.prompt(&everywhere, 12, near).is_empty(), "blocks where no sea is shown");
+        assert!(m.prompt(&everywhere, 12, near, false).is_empty(), "blocks where no sea is shown");
         for (x, z) in (-2..8).flat_map(|x| (-9..1).map(move |z| (x, z))) {
             m.set_sea(ChunkPos { x, z }, Some(Arc::new(Sea { y: 62, high: [9; 256], cover: None })), true);
         }
         // Two cubes a chunk: those here, and in the five chunks that are nearest.
-        let cubes = m.prompt(&everywhere, 12, near);
-        assert_eq!((cubes.len(), m.prompt(&everywhere, 999, near).len()), (12, 7 * 7 * 2));
+        let cubes = m.prompt(&everywhere, 12, near, false);
+        assert_eq!((cubes.len(), m.prompt(&everywhere, 999, near, false).len()), (12, 10 * 10 * 2));
         assert!([3, 4].iter().all(|&y| cubes.contains(&[3, y, -4]) && cubes.contains(&[4, y, -4]) && cubes.contains(&[3, y, -5])));
         assert!(cubes.iter().all(|c| (c[0] - 3).abs() + (c[2] + 4).abs() <= 2), "{cubes:?}");
-        // A few changes, near and far.
+        assert!(m.prompt(&everywhere, 0, near, false).is_empty() && m.prompt(&everywhere, 0, near, true).is_empty());
+        // A few changes, near and far: all of them, as there is room.
         let some = |at: &[[i32; 3]]| at.iter().map(|p| (*p, false)).collect::<BTreeMap<_, _>>();
-        assert_eq!(m.prompt(&some(&[[48, 63, -64], [48 + 16 * 3, 64, -64], [48 + 16 * 4, 64, -64]]), 12, near), HashSet::from([[3, 3, -4], [6, 4, -4]]));
+        assert_eq!(m.prompt(&some(&[[48, 63, -64], [48 + 16 * 3, 64, -64], [48 + 16 * 4, 64, -64]]), 12, near, false), HashSet::from([[3, 3, -4], [6, 4, -4], [7, 4, -4]]));
         // A block a plugin shows by itself is told of like any other, and a sea that is taken back is
         // drawn at once a last time.
         m.set([48, 63, -64], Some(1));
-        assert!(m.prompt(&some(&[[48, 63, -64]]), 12, near).is_empty());
+        assert!(m.prompt(&some(&[[48, 63, -64]]), 12, near, false).is_empty());
+        // (Unless the plugin wants it there at once.)
+        assert_eq!(m.prompt(&some(&[[48, 63, -64]]), 12, near, true), HashSet::from([[3, 3, -4]]));
         m.set_sea(near, None, true);
-        assert_eq!(m.prompt(&some(&[[50, 63, -64]]), 12, near), HashSet::from([[3, 3, -4]]));
+        assert_eq!(m.prompt(&some(&[[50, 63, -64]]), 12, near, false), HashSet::from([[3, 3, -4]]));
     }
 }

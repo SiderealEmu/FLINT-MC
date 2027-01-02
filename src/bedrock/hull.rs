@@ -46,7 +46,20 @@ const CHAIN: &str = "textures/flint/hull_chain";
 /// The paths of a block's pictures, on its sides and at its ends.
 type Pictures = [String; 2];
 
+/// How a plate is drawn, by its pictures: a client has a render controller for each, in this order, and every
+/// one that it uses is one more thing to draw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Way {
+    /// The same picture on all sides: at once.
+    Same,
+    /// The sides, and then the ends.
+    Two,
+    /// A picture with holes, seen from both sides.
+    Holes,
+}
+
 struct Looks {
+    /// Sorted by `Way`.
     all: Vec<Pictures>,
     /// The game's own blocks and those of plugins, the latter with each way they are drawn.
     game: HashMap<&'static str, u16>,
@@ -84,8 +97,29 @@ impl Looks {
             game.extend(look.map(|look| (name, look)));
         }
         let ways = blocks.iter().flat_map(|b| (0..b.drawn.len()).map(move |way| (b, way)));
-        let own = ways.filter_map(|(b, way)| Some(((b.id.clone(), way), number(b.plain_cube(way)?)?))).collect();
-        Looks { all, game, own }
+        let mut own: HashMap<(String, usize), u16> = ways.filter_map(|(b, way)| Some(((b.id.clone(), way), number(b.plain_cube(way)?)?))).collect();
+        let mut order: Vec<usize> = (0..all.len()).collect();
+        order.sort_by_key(|&n| Way::of(&all[n]));
+        let mut now = vec![0; all.len()];
+        order.iter().enumerate().for_each(|(new, &old)| now[old] = new as u16);
+        game.values_mut().chain(own.values_mut()).for_each(|n| *n = now[*n as usize]);
+        Looks { all: order.into_iter().map(|n| std::mem::take(&mut all[n])).collect(), game, own }
+    }
+
+    /// Which of them are drawn this way.
+    fn range(&self, way: Way) -> std::ops::Range<usize> {
+        let before = |way: Way| self.all.iter().filter(|p| Way::of(p) < way).count();
+        before(way)..before(way) + self.all.iter().filter(|p| Way::of(p) == way).count()
+    }
+}
+
+impl Way {
+    fn of([sides, ends]: &Pictures) -> Way {
+        match sides == ends {
+            true if sides == CHAIN => Way::Holes,
+            true => Way::Same,
+            false => Way::Two,
+        }
     }
 }
 
@@ -523,23 +557,37 @@ fn made(looks: &Looks) -> Vec<(String, Vec<u8>)> {
     let mut pictures: Vec<&str> = looks.all.iter().flatten().map(String::as_str).collect();
     (pictures.sort_unstable(), pictures.dedup());
     let picture = |path: &String| format!("Texture.{}", named("p", pictures.binary_search(&path.as_str()).unwrap_or(0)));
-    let controller = |part: usize| {
+    // What there is nothing to see through is drawn as such, and without the faces that look away: in a ship there
+    // are many plates behind each other, and every face of them is some work for each dot of the screen it is on.
+    let controller = |part: usize, material: &str, only: bool| {
+        let mut shows = vec![json!({ "*": true })];
+        shows.extend(only.then(|| json!({ PARTS[1 - part]: false })));
         json!({
             "arrays": {
                 "geometries": { "Array.shapes": (0..forms.len()).map(|n| format!("Geometry.{}", named("s", n))).collect::<Vec<_>>() },
                 "textures": { "Array.pictures": looks.all.iter().map(|l| picture(&l[part])).collect::<Vec<_>>() },
             },
             "geometry": "Array.shapes[q.property('flint:shape')]",
-            "materials": [{ "*": "Material.default" }],
+            "materials": [{ "*": material }],
             "textures": ["Array.pictures[q.property('flint:look')]"],
-            "part_visibility": [{ "*": true }, { PARTS[1 - part]: false }],
+            "part_visibility": shows,
         })
     };
+    let is = |way: Way| {
+        let std::ops::Range { start, end } = looks.range(way);
+        format!("q.property('flint:look')>={start}&&q.property('flint:look')<{end}")
+    };
+    let controllers = [
+        ("controller.render.flint.hull", Way::Same, controller(0, "Material.default", false)),
+        ("controller.render.flint.hull_sides", Way::Two, controller(0, "Material.default", true)),
+        ("controller.render.flint.hull_ends", Way::Two, controller(1, "Material.default", true)),
+        ("controller.render.flint.hull_holes", Way::Holes, controller(0, "Material.holes", true)),
+    ];
     let entity = json!({
         "format_version": "1.10.0",
         "minecraft:client_entity": { "description": {
             "identifier": ACTOR,
-            "materials": { "default": "entity_alphatest" },
+            "materials": { "default": "entity", "holes": "entity_alphatest" },
             "textures": pictures.iter().enumerate().map(|(n, p)| (named("p", n), json!(p))).collect::<serde_json::Map<_, _>>(),
             "geometry": (0..forms.len()).map(|n| (named("s", n), json!(format!("geometry.flint.hull_{n}")))).collect::<serde_json::Map<_, _>>(),
             "animations": { "pose": "animation.flint.hull" },
@@ -548,13 +596,13 @@ fn made(looks: &Looks) -> Vec<(String, Vec<u8>)> {
                 "pre_animation": [each_frame()],
                 "animate": ["pose"],
             },
-            "render_controllers": ["controller.render.flint.hull_sides", "controller.render.flint.hull_ends"],
+            "render_controllers": controllers.iter().map(|(name, way, _)| json!({ *name: is(*way) })).collect::<Vec<_>>(),
         } }
     });
     let shapes = json!({ "format_version": "1.12.0", "minecraft:geometry": forms.iter().enumerate().map(|(n, f)| geometry(n, *f)).collect::<Vec<_>>() });
     let controllers = json!({
         "format_version": "1.8.0",
-        "render_controllers": { "controller.render.flint.hull_sides": controller(0), "controller.render.flint.hull_ends": controller(1) },
+        "render_controllers": controllers.into_iter().map(|(name, _, c)| (name.to_string(), c)).collect::<serde_json::Map<_, _>>(),
     });
     vec![
         ("models/entity/flint_hull.geo.json".into(), text(shapes)),
@@ -720,13 +768,34 @@ pub mod tests {
         }
         let controllers = file("render_controllers/flint_hull.json");
         let textures = it["textures"].as_object().unwrap();
-        for (part, name) in ["sides", "ends"].into_iter().enumerate() {
-            let c = &controllers["render_controllers"][format!("controller.render.flint.hull_{name}")];
+        for (part, name) in [(0, ""), (0, "_sides"), (1, "_ends"), (0, "_holes")] {
+            let c = &controllers["render_controllers"][format!("controller.render.flint.hull{name}")];
             let list = c["arrays"]["textures"]["Array.pictures"].as_array().unwrap();
             assert_eq!(list.len(), looks().all.len());
             for (n, picture) in list.iter().enumerate() {
                 assert_eq!(textures[picture.as_str().unwrap().strip_prefix("Texture.").unwrap()], json!(looks().all[n][part]));
             }
+        }
+        // Each look is drawn once if one picture does, and only a chain is seen through.
+        for (n, [sides, ends]) in looks().all.iter().enumerate() {
+            let mut actor = Actor::default();
+            actor.properties.insert("flint:look".into(), n as f64);
+            let used: Vec<&str> = it["render_controllers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|c| c.as_object().unwrap())
+                .filter(|c| actor.value(c.1.as_str().unwrap()) != 0.0)
+                .map(|c| &c.0["controller.render.flint.hull".len()..])
+                .collect();
+            let want: &[&str] = if sides == CHAIN {
+                &["_holes"]
+            } else if sides == ends {
+                &[""]
+            } else {
+                &["_sides", "_ends"]
+            };
+            assert_eq!(used, want, "{sides} {ends}");
         }
         let pictures = |name: &str| looks().all[cube(block(name)).unwrap().look as usize].clone();
         assert_eq!(pictures("oak_log"), ["textures/blocks/log_oak", "textures/blocks/log_oak_top"]);

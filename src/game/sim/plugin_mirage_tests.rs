@@ -23,6 +23,7 @@ fn blocks(rx: &mut Rx) -> Vec<String> {
     while let Ok(e) = rx.try_recv() {
         match &*e {
             Event::Mirages(list) => out.extend(list.iter().map(|(p, s, _)| format!("~{p:?} {}", s.map_or("-", name)))),
+            Event::MiragesNow(list) => out.extend(list.iter().map(|(p, s, _)| format!("!{p:?} {}", s.map_or("-", name)))),
             Event::Seas(list) => out.extend(list.iter().map(|(c, sea)| format!("~~{} {} {:?}", c.x, c.z, sea.as_ref().map(|s| s.high[0])))),
             Event::StormLeaves(at) => out.push(format!("storm in {}", at.len())),
             Event::BlockChanged { x, y, z, state, .. } => out.push(format!("{:?} {}", [x, y, z], name(*state))),
@@ -42,30 +43,38 @@ fn one_player_is_shown_other_blocks() {
     blocks(&mut ra);
     blocks(&mut rb);
     let gold = |x, z| shown(at(x, -60, z), Some("gold_block"));
-    s.plug_show_blocks(a, &[gold(2, 3), gold(3, 3)]).unwrap();
+    s.plug_show_blocks(a, &[gold(2, 3), gold(3, 3)], false).unwrap();
     assert_eq!(blocks(&mut ra), ["~[2, -60, 3] gold_block", "~[3, -60, 3] gold_block"]);
     // The same again is no news, and nothing of it is in the world or on another's screen.
-    s.plug_show_blocks(a, &[gold(2, 3)]).unwrap();
+    s.plug_show_blocks(a, &[gold(2, 3)], false).unwrap();
     assert!(blocks(&mut ra).is_empty() && blocks(&mut rb).is_empty());
     assert!(registry().info(s.bs([2, -60, 3])).has(flag::AIR));
     // Something wrong with one of them: none is shown.
     let bad = [gold(5, 5), shown(at(6, -60, 5), Some("gold_blok"))];
-    assert!(s.plug_show_blocks(a, &bad).is_err() && s.plug_show_blocks(a, &[shown(at(0, 5000, 0), Some("stone"))]).is_err());
+    assert!(s.plug_show_blocks(a, &bad, false).is_err() && s.plug_show_blocks(a, &[shown(at(0, 5000, 0), Some("stone"))], false).is_err());
     let many: Vec<_> = (0..65537).map(|i| gold(i % 128, i / 128)).collect();
-    assert!(s.plug_show_blocks(a, &many).unwrap_err().contains("65536"));
+    assert!(s.plug_show_blocks(a, &many, false).unwrap_err().contains("65536"));
     assert!(blocks(&mut ra).is_empty());
 
     // The real ones come back with what they hold.
-    s.plug_show_blocks(a, &[shown(at(2, -60, 3), None), shown(at(9, -60, 9), None)]).unwrap();
+    s.plug_show_blocks(a, &[shown(at(2, -60, 3), None), shown(at(9, -60, 9), None)], false).unwrap();
     assert_eq!(blocks(&mut ra), ["~[2, -60, 3] -", "[2, -60, 3] air"]);
     s.plug_show_real(a);
     assert_eq!(blocks(&mut ra), ["~[3, -60, 3] -", "[3, -60, 3] oak_sign"]);
     s.plug_show_real(a);
     assert!(blocks(&mut ra).is_empty());
 
+    // At once: all in one go, and the connection tells of the real ones itself. Only what holds something of its
+    // own comes as ever.
+    let (now, none) = ([gold(2, 3), gold(3, 3)], [shown(at(2, -60, 3), None), shown(at(3, -60, 3), None)]);
+    s.plug_show_blocks(a, &now, true).unwrap();
+    assert_eq!(blocks(&mut ra), ["![2, -60, 3] gold_block", "![3, -60, 3] gold_block"]);
+    s.plug_show_blocks(a, &none, true).unwrap();
+    assert_eq!(blocks(&mut ra), ["![2, -60, 3] -", "~[3, -60, 3] -", "[3, -60, 3] oak_sign"]);
+
     // Those of another dimension are told when the player is there.
     let there = pl::BlockPos { dimension: pl::Dimension::Nether, ..at(1, 60, 1) };
-    s.plug_show_blocks(a, &[shown(there, Some("ice")), gold(2, 3)]).unwrap();
+    s.plug_show_blocks(a, &[shown(there, Some("ice")), gold(2, 3)], false).unwrap();
     assert_eq!(blocks(&mut ra), ["~[2, -60, 3] gold_block"]);
     s.change_dimension(a, Dim::Nether, Pos { x: 0.5, y: 60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
     assert!(blocks(&mut ra).contains(&"~[1, 60, 1] ice".to_string()));
@@ -83,9 +92,9 @@ fn many_real_blocks_come_back_at_once() {
     let mut s = sim("mirage-many");
     let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
     let of = |block| (0..5).map(|x| shown(at(x, -60, 3), block)).collect::<Vec<_>>();
-    s.plug_show_blocks(a, &of(Some("water"))).unwrap();
+    s.plug_show_blocks(a, &of(Some("water")), false).unwrap();
     blocks(&mut ra);
-    s.plug_show_blocks(a, &of(None)).unwrap();
+    s.plug_show_blocks(a, &of(None), false).unwrap();
     let layers = |ra: &mut Rx| -> Vec<Vec<bool>> {
         std::iter::from_fn(|| ra.try_recv().ok())
             .filter_map(|e| if let Event::BlocksChanged(c) = &*e { Some(c.blocks.iter().map(|b| b.2).collect()) } else { None })
@@ -93,8 +102,8 @@ fn many_real_blocks_come_back_at_once() {
     };
     assert_eq!(layers(&mut ra), [[false; 5]]);
     // Bedrock is told of the water in kelp, and that it is gone.
-    s.plug_show_blocks(a, &of(Some("kelp"))).unwrap();
-    s.plug_show_blocks(a, &of(None)).unwrap();
+    s.plug_show_blocks(a, &of(Some("kelp")), false).unwrap();
+    s.plug_show_blocks(a, &of(None), false).unwrap();
     assert_eq!(layers(&mut ra), [[true; 5]]);
 }
 
@@ -168,7 +177,7 @@ fn a_boat_floats_on_the_water_its_driver_is_shown() {
         let boat = s.summon("oak_boat", [0.5, -59.0, 0.5]).unwrap();
         assert!(s.start_riding(a, boat, true));
         if lower {
-            s.plug_show_blocks(a, &[shown(at(0, -58, 0), Some("air"))]).unwrap();
+            s.plug_show_blocks(a, &[shown(at(0, -58, 0), Some("air"))], false).unwrap();
         }
         for _ in 0..80 {
             s.tick += 1;
@@ -177,7 +186,7 @@ fn a_boat_floats_on_the_water_its_driver_is_shown() {
         assert_eq!(s.players[&a].vehicle, lower.then_some(boat));
         // For a moment nothing else is shown there: a wave went by.
         if lower {
-            s.plug_show_blocks(a, &[shown(at(0, -58, 0), None)]).unwrap();
+            s.plug_show_blocks(a, &[shown(at(0, -58, 0), None)], false).unwrap();
             s.tick += 1;
             s.tick_mobs();
             assert_eq!(s.players[&a].vehicle, Some(boat));
@@ -207,9 +216,9 @@ fn a_sea_is_shown_chunk_by_chunk() {
     assert!(s.mirage_near(&s.players[&a], [15, -57, 0], [20, -50, 3]) && !s.mirage_near(&s.players[&a], [16, -57, 0], [20, -50, 3]));
     assert!(!s.mirage_near(&s.players[&a], [0, -55, 0], [3, -50, 3]));
     // A block shown by itself goes before the sea.
-    s.plug_show_blocks(a, &[shown(at(3, -57, 3), Some("air"))]).unwrap();
+    s.plug_show_blocks(a, &[shown(at(3, -57, 3), Some("air"))], false).unwrap();
     assert_eq!(seen(&s, -57), Some(st("air", &[])));
-    s.plug_show_blocks(a, &[shown(at(3, -57, 3), None)]).unwrap();
+    s.plug_show_blocks(a, &[shown(at(3, -57, 3), None)], false).unwrap();
     assert_eq!(seen(&s, -57), Some(st("water", &[])));
     blocks(&mut ra);
 
@@ -285,7 +294,7 @@ fn one_breathes_where_one_is_shown_air() {
     let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
     assert!(s.player_eye_in_water(&s.players[&a]));
     for (what, wet) in [("air", false), ("water", true), ("white_carpet", false), ("oak_slab[waterlogged=true]", true)] {
-        s.plug_show_blocks(a, &[shown(at(0, -59, 0), Some(what))]).unwrap();
+        s.plug_show_blocks(a, &[shown(at(0, -59, 0), Some(what))], false).unwrap();
         assert_eq!(s.player_eye_in_water(&s.players[&a]), wet, "{what}");
     }
     s.plug_show_real(a);

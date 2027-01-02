@@ -21,7 +21,7 @@ fn shades(rx: &mut Rx) -> Vec<(Option<Vec<[i32; 3]>>, bool)> {
 }
 
 fn bar(s: &mut Sim, x: f64, blocks: i32) -> i32 {
-    let list: Vec<_> = (0..blocks).map(|x| pl::StructureBlock { x, y: 0, z: 0, block: "minecraft:stone".into() }).collect();
+    let list: Vec<_> = (0..blocks).map(|x| pl::StructureBlock { x: x % 260, y: 0, z: x / 260, block: "minecraft:stone".into() }).collect();
     let loc = pl::Location { dimension: pl::Dimension::Overworld, x, y: -50.5, z: 0.5, yaw: 0.0, pitch: 0.0 };
     Host::spawn_structure(s, &list, loc).unwrap()
 }
@@ -102,4 +102,66 @@ fn bedrock_gets_blocks_sooner() {
     assert_eq!(stand(-70.5), (0, Some(false)));
     assert_eq!(stand(-50.5), (0, None));
     assert_eq!(stand(-29.5), (1, Some(true)));
+}
+
+/// While one moves, and where it stands askew, a client that has its entities is told so at once: the
+/// blocks would be seen beside them.
+#[test]
+fn what_moves_or_stands_askew_is_told() {
+    let mut s = sim("shades_moving");
+    let (a, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&a).unwrap().snap.edition = Edition::Bedrock;
+    // (So many that they are looked at only every two seconds.)
+    let id = bar(&mut s, 20.5, 520);
+    let mut go = |s: &mut Sim, x: f64, degrees: f64, n: u32| {
+        let v = |x, y| pl::Vec3 { x, y, z: 0.0 };
+        Host::drive_structure(s, id, pl::StructureMotion { velocity: v(x, 0.0), axis: v(0.0, 1.0), degrees }).unwrap();
+        ticks(s, n);
+        let mut told = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::Shade(s) = &*e {
+                told.push((s.near, s.moves));
+            }
+        }
+        told
+    };
+    assert_eq!(go(&mut s, 0.0, 0.0, 5), [(true, false)]);
+    assert_eq!(go(&mut s, 0.25, 0.0, 2), [(true, true)], "at once");
+    // Two whole blocks on it stops, and rests after a second.
+    go(&mut s, 0.25, 0.0, 6);
+    assert!(go(&mut s, 0.0, 0.0, 10).iter().all(|t| t.1));
+    assert_eq!(go(&mut s, 0.0, 0.0, 15).last(), Some(&(true, false)));
+    // Turned by half of a quarter it stands as no blocks can.
+    go(&mut s, 0.0, 4.5, 10);
+    assert!(go(&mut s, 0.0, 0.0, 60).iter().all(|t| t.1));
+}
+
+/// A ship of two structures is two halves of one thing: both glide, or neither does.
+#[test]
+fn halves_of_a_ship_change_together() {
+    let mut s = sim("shades_halves");
+    let (a, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&a).unwrap().snap.edition = Edition::Bedrock;
+    let halves = [0, 20].map(|from| {
+        let list: Vec<_> = (from..from + 20).map(|x| pl::StructureBlock { x, y: 0, z: 0, block: "minecraft:stone".into() }).collect();
+        let loc = pl::Location { dimension: pl::Dimension::Overworld, x: 30.5, y: -50.5, z: 0.5, yaw: 0.0, pitch: 0.0 };
+        Host::spawn_structure(&mut *s, &list, loc).unwrap()
+    });
+    let mut counts = Vec::new();
+    // It comes nearer from behind the one half, while she sways where she is.
+    for n in 0..200 {
+        s.players.get_mut(&a).unwrap().snap.pos.x = -69.5 + f64::from(n) / 2.0;
+        let v = |x, y| pl::Vec3 { x, y, z: 0.0 };
+        let motion = pl::StructureMotion { velocity: v(if n % 2 == 0 { 0.25 } else { -0.25 }, 0.0), axis: v(0.0, 1.0), degrees: 0.0 };
+        for id in halves {
+            Host::drive_structure(&mut *s, id, motion).unwrap();
+        }
+        ticks(&mut s, 1);
+        // (In its first tick nobody knows yet how far a structure goes.)
+        if n > 0 {
+            counts.push(halves.iter().filter(|id| s.mobs.seen[&a].contains(id)).count());
+        }
+    }
+    counts.dedup();
+    assert_eq!(counts, [0, 2]);
 }

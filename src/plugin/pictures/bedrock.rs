@@ -6,10 +6,10 @@
 //! `font/glyph_E8.png` to `glyph_EF.png` hold a pixel of each of 2028 colours, and a
 //! picture's are shown as the nearest. The text goes as a title, the one text of any
 //! length, with a mark in front. `ui/hud_screen.json` of the pack keeps marked titles from
-//! showing as titles, and draws them in their corner: the title of the moment as it is, and
-//! the last of each mark, which it keeps, while another title shows. What lies over the hearts
-//! and the hunger bar goes as the subtitle: a client has one title at a time, and on real
-//! devices what is kept has not been seen to show, so as titles these took a map off the screen.
+//! showing as titles, and draws the title of the moment in its corner. It keeps none of them:
+//! on real devices what was kept did not show later, and a screen that opened while a picture was
+//! the title kept that one in every corner. What lies over the hearts and the hunger bar goes as
+//! the subtitle: a client has one title at a time, so as titles these took a map off the screen.
 //! A real title would too, so beside a picture its words go as the subtitle as well, and the
 //! pack draws them. Words that do not fit there have the title for themselves: `Titles` then
 //! sees to it that a picture does not cut them short.
@@ -489,6 +489,7 @@ impl Titles {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use serde_json::Value as Json;
     use std::collections::BTreeMap;
 
     /// Draw a title as the pack does: the corner's mark, and the pixels by place.
@@ -762,14 +763,125 @@ pub(crate) mod tests {
         assert_eq!((t.picture(), t.picture()), (Some(PICTURE_TIMES), None));
     }
 
+    /// Names and what they stand for: `$` of the file, `#` of the game and of a control.
+    type Scope = BTreeMap<String, String>;
+
+    /// Works out a sum as the pack's bindings have them: `not`, `and`, `=`, `-`, and texts.
+    fn work_out(words: &mut std::iter::Peekable<std::slice::Iter<String>>, scope: &Scope) -> String {
+        fn part(words: &mut std::iter::Peekable<std::slice::Iter<String>>, scope: &Scope) -> String {
+            match words.next().expect("a part").as_str() {
+                "not" => truth(part(words, scope).is_empty()),
+                "(" => {
+                    let out = work_out(words, scope);
+                    assert_eq!(words.next().map(String::as_str), Some(")"));
+                    out
+                }
+                text if text.starts_with('\'') => text.trim_matches('\'').to_string(),
+                name => scope.get(name).unwrap_or_else(|| panic!("no {name}")).clone(),
+            }
+        }
+        fn truth(b: bool) -> String {
+            if b { "true" } else { "" }.to_string()
+        }
+        let mut out = part(words, scope);
+        while let Some(sign) = words.next_if(|w| *w != ")") {
+            let other = part(words, scope);
+            out = match sign.as_str() {
+                "-" => out.replace(&other, ""),
+                "=" => truth(out == other),
+                "and" => truth(!out.is_empty() && !other.is_empty()),
+                _ => panic!("{sign}"),
+            };
+        }
+        out
+    }
+
+    fn value(sum: &str, scope: &Scope) -> String {
+        let words: Vec<String> = sum.replace('(', " ( ").replace(')', " ) ").split_whitespace().map(String::from).collect();
+        work_out(&mut words.iter().peekable(), scope)
+    }
+
+    /// What a control of the pack's shows (place by place) on a screen that has just opened, with
+    /// the game's texts in `scope`. What a control keeps for itself begins with the title that is
+    /// there: that is how four maps came about on an Xbox (2027-01-02).
+    fn shown(hud: &Json, name: &str, own: &Json, mut scope: Scope, at: &str, out: &mut Vec<(String, String)>) -> Scope {
+        let (id, base) = name.split_once('@').unwrap_or((name, ""));
+        let at = format!("{at}/{id}");
+        // What it is made from, and that from what, with what stands nearer on top.
+        let mut all = own.as_object().unwrap().clone();
+        let mut next = base.to_string();
+        while let Some(from) = next.strip_prefix("hud.") {
+            let (key, def) = hud.as_object().unwrap().iter().find(|(k, _)| k.split('@').next() == Some(from)).expect("it is in the pack");
+            for (k, v) in def.as_object().unwrap() {
+                all.entry(k.clone()).or_insert_with(|| v.clone());
+            }
+            next = key.split_once('@').map_or("", |(_, b)| b).to_string();
+        }
+        for (k, v) in all.iter().filter(|(k, _)| k.starts_with('$')) {
+            scope.insert(k.split('|').next().unwrap().to_string(), v.as_str().unwrap_or("").to_string());
+        }
+        let bindings = all.get("bindings").and_then(Json::as_array).cloned().unwrap_or_default();
+        let text = |b: &Json, key: &str| b[key].as_str().map(String::from);
+        let mut mine = scope.clone();
+        for b in &bindings {
+            if let (Some(from), Some(to)) = (text(b, "binding_name"), text(b, "binding_name_override")) {
+                mine.insert(to, scope[&from].clone());
+            }
+        }
+        let children: Vec<(String, Json)> = all.get("controls").and_then(Json::as_array).into_iter().flatten().flat_map(|c| c.as_object().unwrap().clone()).collect();
+        let mut below = Vec::new();
+        for (child, own) in &children {
+            let theirs = shown(hud, child, own, scope.clone(), &at, &mut below);
+            if bindings.iter().any(|b| b["source_control_name"] == child.as_str()) {
+                mine.extend(theirs.into_iter().filter(|(k, _)| k != "#visible"));
+            }
+        }
+        for b in &bindings {
+            if let (Some(sum), Some(to)) = (text(b, "source_property_name"), text(b, "target_property_name")) {
+                let v = value(&sum, &mine);
+                mine.insert(to, v);
+            }
+        }
+        if mine.get("#visible").is_none_or(|v| !v.is_empty()) {
+            out.append(&mut below);
+            if all.get("type").is_some_and(|t| t == "label") && !mine["#text"].is_empty() {
+                out.push((at, mine["#text"].clone()));
+            }
+        }
+        mine
+    }
+
+    /// A screen may open while a picture is the title (after some joins it does): the picture is in
+    /// its own corner then, and nowhere else.
+    #[test]
+    fn a_screen_that_opens_late_draws_a_picture_once() {
+        let files: BTreeMap<String, Vec<u8>> = crate::plugin::zip::read(&pack().zip).into_iter().collect();
+        let hud: Json = serde_json::from_slice(&files["ui/hud_screen.json"]).unwrap();
+        let places = hud["root_panel"]["modifications"][0]["value"].as_array().unwrap();
+        let drawn = |title: &str, subtitle: &str| {
+            let scope = Scope::from([("#hud_title_text_string".to_string(), title.to_string()), ("#hud_subtitle_text_string".to_string(), subtitle.to_string())]);
+            let mut out = Vec::new();
+            for (name, own) in places.iter().flat_map(|p| p.as_object().unwrap()) {
+                shown(&hud, name, own, scope.clone(), "", &mut out);
+            }
+            out
+        };
+        for (mark, place) in [(MARKS[0], "left"), (MARKS[1], "middle"), (MARKS[2], "right"), (FULL_MARK, "full")] {
+            let got = drawn(&format!("{mark}map"), "");
+            assert!(got.iter().all(|(at, text)| at.starts_with(&format!("/flint_picture_{place}/")) && text == "map"), "{mark}: {got:?}");
+            assert_eq!(got.len(), 2, "the picture, and once more to fill its gaps");
+            assert_eq!(drawn(mark, ""), [], "it was taken away");
+        }
+        assert_eq!(drawn("A real title", "and its line"), []);
+        assert_eq!(drawn("", ""), []);
+    }
+
     #[test]
     fn the_pack_holds_every_character_and_knows_the_marks() {
         let files: BTreeMap<String, Vec<u8>> = crate::plugin::zip::read(&pack().zip).into_iter().collect();
         let hud = std::str::from_utf8(&files["ui/hud_screen.json"]).unwrap();
         for m in MARKS.iter().chain([&FULL_MARK]) {
-            let bars = m == &MARKS[BARS];
-            assert_eq!(hud.matches(&format!("\"$mark\": \"{m}\"")).count(), usize::from(!bars));
-            let text = if bars { "subtitle" } else { "title" };
+            let text = if m == &MARKS[BARS] { "subtitle" } else { "title" };
             assert_eq!(hud.matches(&format!("#hud_{text}_text_string - '{m}')")).count(), 2, "its text, and whether it shows");
             assert!(m.starts_with("flint_pic_"));
         }
