@@ -306,15 +306,20 @@ jobs:
   server:
     name: linux-x86_64 server
     runs-on: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')) && 'ubuntu-22.04' || 'ubuntu-latest' }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - &rust-for-profiles
+        id: rust
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-wasip2
+          components: llvm-tools
       # On a branch the same key and workspaces as the tests job (the workspaces are part of the
       # key). Main's has the system's name in it: what one system compiled may not run on another.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: ${{ env.PROFILE == 'ci' && 'ci' || 'release-ubuntu-22.04' }}
+          shared-key: ${{ env.PROFILE == 'ci' && 'ci' || 'profiled-ubuntu-22.04' }}
           workspaces: |
             .
             plugin-sdk
@@ -322,7 +327,25 @@ jobs:
       - *scripts
       - *csharp-runner
       - name: Build
-        run: cargo build --profile "$PROFILE" --locked
+        if: env.PROFILE == 'ci'
+        run: cargo build --profile ci --locked
+      # What people download is laid out by what a server does in play (tools/profiled_build.py). What was
+      # seen is kept for a week, or until Rust or a library changes: making it takes one more build and some
+      # minutes of play. (It is built in 16 parts with thin LTO, not as one: that takes up to 12 GB of memory,
+      # of which the ARM Macs have 7, and more than twice the time.)
+      - &week
+        id: week
+        shell: bash
+        run: echo "is=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+      - &profile
+        if: env.PROFILE == 'release'
+        uses: actions/cache@v4
+        with:
+          path: target-profiling/flint.profdata
+          key: profile-${{ runner.os }}-${{ runner.arch }}-${{ steps.rust.outputs.cachekey }}-${{ hashFiles('Cargo.toml', 'Cargo.lock', 'vendor/**/Cargo.toml', '.github/workflows/ci.yml', 'tools/profiled_build.py', 'tools/benchmarks/scenes.py') }}-${{ steps.week.outputs.is }}
+      - name: Build the real thing
+        if: env.PROFILE == 'release'
+        run: python3 tools/profiled_build.py
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ env.LINUX_SERVER }}
@@ -467,22 +490,20 @@ jobs:
     name: ${{ matrix.name }} server
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: release-ubuntu-22.04, settings: '' }
-          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: release, settings: '' }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: profiled-ubuntu-22.04 }
+          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: profiled }
     # (The macOS jobs below use the same steps; the first and the last are for them.)
     steps: &server-steps
       - id: machine
         shell: bash
         run: echo "found=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with:
-          targets: wasm32-wasip2
+      - *rust-for-profiles
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: ${{ matrix.cache }}
@@ -506,11 +527,14 @@ jobs:
         run: cargo test --profile ci --locked
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
-      - name: Build
-        run: cargo build --release --locked ${{ matrix.settings }}
       - name: Build bench bot
         run: cargo build --release
         working-directory: tools/bench
+      - *week
+      - *profile
+      - name: Build
+        shell: bash
+        run: $(command -v python3 || command -v python) tools/profiled_build.py
       - name: Smoke test (server starts with a plugin, 3 bots join and receive chunks)
         shell: bash
         run: .github/scripts/smoke.sh ${{ matrix.bin }}
@@ -533,9 +557,6 @@ jobs:
   # now and then twice in a row. So a job that found none is tried up to three times more, in
   # turns on the older macOS, whose queue may be shorter. `macos-result` says how macOS did:
   # only that job counts, since a dropped try is no failure.
-  # The server is built here in 16 parts with thin LTO, not as one: that takes 9 GB of memory, of
-  # which the ARM Macs have 7, and up to an hour of swapping (December 2026). This takes a third of
-  # the time, and on Linux the server was no slower with it (mobs, making land).
   macos:
     name: macos-arm64 server and tests
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[release build]')
@@ -545,7 +566,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: &mac-settings "--config 'profile.release.lto=\"thin\"' --config profile.release.codegen-units=16" }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-profiled-and-ci }
     outputs: &macos-outputs
       found: ${{ steps.machine.outputs.found }}
       passed: ${{ steps.checks.outputs.passed }}
@@ -563,7 +584,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-profiled-and-ci }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -579,7 +600,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-profiled-and-ci }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -595,7 +616,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-profiled-and-ci }
     outputs: *macos-outputs
     steps: *server-steps
 
