@@ -464,3 +464,12 @@ fn a_stand_shoves_a_minecart() {
     assert_eq!(s.mobs.list[&chest].pos[0], 3.5);
     assert_eq!(s.mobs.list[&id].pos[0], 3.2);
 }
+
+/// `Rotations`: whole turns are left out, and what is no number is no turn.
+#[test]
+fn a_pose_goes_round_once_at_most() {
+    let mut w = sim("stand-pose-turns");
+    let id = stand_at(&mut w, [0.5, -60.0, 0.5], "{Pose:{Head:[370f,-725f,1e39d]}}");
+    let c = mob::save::save(&w.mobs.list[&id]);
+    assert_eq!(c.compound("Pose").unwrap().numbers::<3>("Head"), Some([10.0, -5.0, 0.0]));
+}
