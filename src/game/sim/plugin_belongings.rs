@@ -44,6 +44,9 @@ impl Sim {
                 left -= n;
             }
         }
+        if left < count {
+            self.handled(id);
+        }
         count - left
     }
 
@@ -79,6 +82,7 @@ impl Sim {
         let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         let nothing = std::iter::repeat(ItemStack::EMPTY);
         stacks.into_iter().chain(nothing).take(ALL).enumerate().for_each(|(i, s)| p.inv.set(i, s));
+        self.handled(id);
         Ok(())
     }
 

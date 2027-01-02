@@ -419,6 +419,7 @@ impl Sim {
         if from.command("source").is_none() {
             all.push(source::extra());
         }
+        all.extend(super::live_stats::extra(&self.s.live_stats, |name| from.command(name).is_some()));
         if self.log.is_some() {
             all.extend(super::history::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
         }

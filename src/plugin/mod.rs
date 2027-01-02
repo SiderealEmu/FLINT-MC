@@ -2277,6 +2277,8 @@ pub struct Screens {
     /// by, and how it looks.
     pub bars: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), (uuid::Uuid, BossBar)>>,
     pub sidebars: std::collections::BTreeMap<i32, Sidebar>,
+    /// Those of other plugins that have to wait below it, the next one last.
+    pub sidebars_below: std::collections::BTreeMap<i32, Vec<Sidebar>>,
     /// What operators have before them of `/plugins settings`.
     pub settings: std::collections::BTreeMap<i32, config::Page>,
     /// The plugins whose page of `/plugins menu` those are to come back to.

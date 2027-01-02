@@ -492,6 +492,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         combat: cfg.combat.rules().unwrap_or_default(),
         guard: cfg.anticheat.rules().unwrap_or_default(),
         replays: cfg.replays.clone(),
+        live_stats: cfg.live_stats.clone(),
         cmd: game::CmdSettings {
             op_permission_level: cfg.op_permission_level.clamp(1, 4),
             function_permission_level: cfg.function_permission_level.clamp(1, 4),

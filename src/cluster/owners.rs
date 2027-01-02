@@ -229,8 +229,7 @@ impl Owners {
     pub fn moved(&mut self, from: Machine, to: Machine, tiles: &[Tile]) -> Vec<Tile> {
         let mut ours = Vec::new();
         if let Some(i) = self.moving.iter().position(|v| v.from == from && v.to == to) {
-            let v = self.moving.swap_remove(i);
-            self.never_mind(from, &v.wished);
+            self.moving.swap_remove(i);
         }
         let there = self.machines.contains_key(&to);
         for &t in tiles {

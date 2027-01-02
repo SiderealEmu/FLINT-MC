@@ -249,6 +249,8 @@ pub(super) struct CmdState {
     pub bars: bossbar::Bars,
     pub borders: border::Borders,
     pub tick: tick::TickRate,
+    /// Who has the server's figures before them (`/stats`).
+    pub live: super::live_stats::LiveStats,
     /// Spectators looking through another entity (`/spectate`): player -> target.
     pub cameras: HashMap<i32, i32>,
     /// Structures that are being built bit by bit (`/structure load`).
@@ -433,6 +435,7 @@ impl CmdState {
             bars: bossbar::Bars::load(dir),
             borders,
             tick: tick::TickRate::default(),
+            live: Default::default(),
             cameras: HashMap::new(),
             rising: Vec::new(),
             cameras_due: Vec::new(),
@@ -622,7 +625,7 @@ impl Sim {
         if !self.plugin_player_command(id, line) {
             return;
         }
-        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_history(Origin::Player(id), line) || self.try_source(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) || self.try_own_of_bedrock(Origin::Player(id), line) {
+        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_history(Origin::Player(id), line) || self.try_source(Origin::Player(id), line) || self.try_live_stats(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) || self.try_own_of_bedrock(Origin::Player(id), line) {
             return;
         }
         if self.try_progress_screen(id, line) {
@@ -648,7 +651,7 @@ impl Sim {
         if self.is_done_elsewhere(CONSOLE, line) {
             return Vec::new();
         }
-        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_replays(src.origin, line) || self.try_own_of_bedrock(src.origin, line) {
+        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_live_stats(src.origin, line) || self.try_replays(src.origin, line) || self.try_own_of_bedrock(src.origin, line) {
             self.cmd.asked = self.cmd.asked.map(|_| !self.cmd.failed);
             return std::mem::take(&mut self.cmd.out);
         }

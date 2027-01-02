@@ -306,8 +306,12 @@ impl World {
         let mut s = d.state.lock();
         s.leaving.extend(land.iter().map(|t| (t.x, t.z)));
         let gone: FxHashSet<At> = land.iter().chain(wished).map(|t| (t.x, t.z)).collect();
+        // (Said with the lock held: whoever asks for it again is heard after that.)
         for t in wished {
             s.asked.remove(&(t.x, t.z));
+        }
+        if !wished.is_empty() {
+            d.office.never_mind(wished);
         }
         let over: Vec<ChunkPos> = s.waits.keys().copied().filter(|p| around(tile(*p)).any(|n| gone.contains(&n))).collect();
         for p in over {

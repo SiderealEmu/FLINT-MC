@@ -4,6 +4,7 @@
 use super::redstone_tests::st;
 use super::update::fl;
 use super::*;
+use crate::game::command_out::CmdEvent;
 use crate::nbt::Compound;
 
 /// The game that runs on this world next.
@@ -385,4 +386,49 @@ fn a_stop_is_a_leave() {
     assert!(p.vehicle.is_some() && p.snap.pos.x == at[0] && p.snap.pos.y > at[1] + 0.5);
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Who has the server's figures on the screen (`/stats`) has them from the next game too, and nobody else.
+#[test]
+fn stats_come_with_joining_and_stay_where_they_were() {
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("stats");
+    let sidebar = |rx: &mut EventRx| -> Vec<String> {
+        let all = told(rx);
+        let of = |e: &Arc<Event>| match &**e {
+            Event::Cmd(c) => match &**c {
+                CmdEvent::Objective { name, method, .. } => Some(format!("{name} {method}")),
+                CmdEvent::DisplayObjective { name, .. } => Some(format!("{name} is up")),
+                _ => None,
+            },
+            _ => None,
+        };
+        all.iter().filter_map(of).collect()
+    };
+    let open = |first_tick| {
+        let mut s = open(&dir, first_tick);
+        s.s.live_stats = crate::config::LiveStatsConfig { who: "everyone".into(), on_join: true };
+        s
+    };
+    let mut s = open(0);
+    let (ada, ben) = (Uuid::from_u128(21), Uuid::from_u128(22));
+    let (a, mut of_a) = join(&mut s, ada, None, None);
+    let (b, mut of_b) = join_as(&mut s, "Ben", Edition::Bedrock, ben, None, None);
+    s.run_tick();
+    for rx in [&mut of_a, &mut of_b] {
+        assert_eq!(sidebar(rx), ["flint.live_stats 0", "flint.live_stats is up"]);
+    }
+    s.player_command(b, "stats");
+    assert_eq!(sidebar(&mut of_b), ["flint.live_stats 1"]);
+    let frozen = s.freeze();
+    assert_eq!((sidebar(&mut of_a), sidebar(&mut of_b)), (vec!["flint.live_stats 1".to_string()], vec![]));
+    assert_eq!([a, b].map(|id| frozen.players[&id].busy.in_another_day().live_stats), [true, false]);
+    drop(s);
+    let mut s = open(1000);
+    let back = |id: i32| Some(crate::game::Resume { id, sprinting: false, sneaking: false, from: None, mail: Vec::new(), busy: frozen.players[&id].busy, anew: false });
+    let (_, mut of_a) = join(&mut s, ada, None, back(a));
+    let (_, mut of_b) = join_as(&mut s, "Ben", Edition::Bedrock, ben, None, back(b));
+    s.run_tick();
+    assert_eq!((sidebar(&mut of_a), sidebar(&mut of_b)), (vec!["flint.live_stats 0".to_string(), "flint.live_stats is up".to_string()], vec![]));
 }

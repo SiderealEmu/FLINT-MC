@@ -193,6 +193,7 @@ pub struct Config {
     pub log: crate::logfile::Settings,
     pub backup: crate::backup::Settings,
     pub history: crate::history::Settings,
+    pub live_stats: LiveStatsConfig,
     pub skins: SkinsConfig,
     pub looks: LooksConfig,
     /// What the file says that Flint knows nothing of, to be told at the start.
@@ -399,6 +400,41 @@ impl AntiCheatConfig {
             kick_after: self.kick_after,
         };
         Ok(if self.enabled { rules } else { Rules::OFF })
+    }
+}
+
+/// The server's live figures on players' screens (`/stats`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct LiveStatsConfig {
+    /// "operators", "everyone" or "nobody".
+    pub who: String,
+    /// Whoever may see them has them before them as they join.
+    pub on_join: bool,
+}
+
+/// Who may see them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum StatsFor {
+    Operators,
+    Everyone,
+    Nobody,
+}
+
+impl Default for LiveStatsConfig {
+    fn default() -> Self {
+        LiveStatsConfig { who: "operators".into(), on_join: false }
+    }
+}
+
+impl LiveStatsConfig {
+    pub fn who(&self) -> Result<StatsFor, String> {
+        match self.who.to_ascii_lowercase().as_str() {
+            "operators" => Ok(StatsFor::Operators),
+            "everyone" => Ok(StatsFor::Everyone),
+            "nobody" => Ok(StatsFor::Nobody),
+            other => Err(format!("[live_stats] who = \"{other}\": expected \"operators\", \"everyone\" or \"nobody\"")),
+        }
     }
 }
 
@@ -887,6 +923,7 @@ impl Default for Config {
             log: Default::default(),
             backup: Default::default(),
             history: Default::default(),
+            live_stats: Default::default(),
             skins: SkinsConfig::default(),
             looks: LooksConfig::default(),
             remarks: Vec::new(),
@@ -1436,6 +1473,15 @@ keep_days = 30
 # Where it is: a file in this folder for each world.
 folder = "history"
 
+# The server's live figures in the game: `/stats` puts them on the screen of whoever types it, on
+# Java and on Bedrock, and takes them off again: ticks a second, how long ticks take, processor,
+# memory, players, entities and chunks of the whole server.
+[live_stats]
+# Who may see them: "operators", "everyone" or "nobody".
+who = "operators"
+# true: they are on the screen of everybody who may see them as soon as they join.
+on_join = false
+
 # Skins across editions: Java and Bedrock players see each other's skins.
 [skins]
 # Bedrock players see Java players' skins and capes (downloaded from Mojang's texture server).
@@ -1528,6 +1574,7 @@ impl Config {
         let mut cfg = check::read(text)?;
         cfg.left = toml::from_str(text).map(|t| Left::of(&t)).unwrap_or_default();
         cfg.combat.rules()?;
+        cfg.live_stats.who()?;
         cfg.anticheat.rules()?;
         cfg.looks.read(&cfg.combat)?;
         cfg.proxy.check()?;
@@ -1692,6 +1739,14 @@ mod tests {
         for bad in ["play.example.org:", "play.example.org:0", "http://play.example.org", ":25565"] {
             assert!(packs(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_live_stats_are_for_operators_unless_it_says_otherwise() {
+        let read = |text: &str| Config::parse(text).map(|cfg| (cfg.live_stats.who().unwrap(), cfg.live_stats.on_join));
+        assert_eq!((read(""), read(DEFAULT_FILE)), (Ok((StatsFor::Operators, false)), Ok((StatsFor::Operators, false))));
+        assert_eq!(read("[live_stats]\nwho = \"Everyone\"\non_join = true"), Ok((StatsFor::Everyone, true)));
+        assert!(read("[live_stats]\nwho = \"all\"").is_err_and(|e| e.contains("everyone")));
     }
 
     #[test]

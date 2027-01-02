@@ -1281,8 +1281,19 @@ impl Sim {
     fn sidebar_gone(&self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         p.send(Event::Cmd(Arc::new(CmdEvent::Objective { name: SIDEBAR.into(), method: 1, display: Text::plain(""), hearts: false, format: None })));
-        if let Some(real) = &self.cmd.scores.slots()[1] {
-            p.send(Event::Cmd(Arc::new(CmdEvent::DisplayObjective { slot: 1, name: real.clone() })));
+        if !self.sees_stats(id) {
+            self.own_sidebar_back(id);
+        }
+    }
+
+    /// What was in the place of a player's sidebar is gone: a plugin's is there again, or else the
+    /// scoreboard's own.
+    pub(super) fn own_sidebar_back(&self, id: i32) {
+        let plugins = self.plugins.screens.sidebars.contains_key(&id).then(|| SIDEBAR.to_string());
+        if let Some(p) = self.players.get(&id)
+            && let Some(name) = plugins.or_else(|| self.cmd.scores.slots()[1].clone())
+        {
+            p.send(Event::Cmd(Arc::new(CmdEvent::DisplayObjective { slot: 1, name })));
         }
     }
 
@@ -1350,6 +1361,7 @@ impl Sim {
             sc.no_pages(id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
+            sc.sidebars_below.remove(&id);
             sc.pictures.remove(&id);
             sc.items.remove(&id);
             sc.marks.remove(&id);
@@ -3364,6 +3376,7 @@ impl pl::Host for Sim {
             return Err(pl::fails::NO_PLAYER.into());
         }
         self.enter_player(id);
+        self.handled(id);
         let max = proto.max_stack().max(1) as u32;
         let mut remaining = item.count as u32;
         while remaining > 0 {
@@ -3446,6 +3459,7 @@ impl pl::Host for Sim {
         let stack = slot_stack(item)?;
         let p = self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?;
         p.inv.set(slot as usize, stack);
+        self.handled(id);
         Ok(())
     }
 
@@ -3456,6 +3470,7 @@ impl pl::Host for Sim {
     fn set_cursor_item(&mut self, id: i32, item: Option<&pl::ItemStack>) -> Result<(), String> {
         let stack = slot_stack(item)?;
         self.players.get_mut(&id).ok_or(pl::fails::NO_PLAYER)?.inv.set_cursor(stack);
+        self.handled(id);
         Ok(())
     }
 
@@ -3485,11 +3500,14 @@ impl pl::Host for Sim {
         let n = p.ender.len();
         *p.ender.get_mut(slot as usize).ok_or_else(|| format!("slot {slot} is not 0..{n}"))? = stack;
         p.ender_version = p.ender_version.wrapping_add(1);
+        self.handled(id);
         Ok(())
     }
 
     fn set_ender_chest(&mut self, id: i32, items: &[Option<pl::ItemStack>]) -> Result<(), String> {
-        self.plug_set_ender_chest(id, items)
+        self.plug_set_ender_chest(id, items)?;
+        self.handled(id);
+        Ok(())
     }
 
     fn container(&mut self, pos: pl::BlockPos) -> Option<Vec<Option<pl::ItemStack>>> {
@@ -5461,6 +5479,12 @@ impl pl::Host for Sim {
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {
         let Some(p) = self.players.get(&id) else { return };
         let lines = &lines[..lines.len().min(15)];
+        // One has room at a time. Another plugin's that came later stays, and is over this one until it goes.
+        let below = self.plugins.screens.sidebars_below.get_mut(&id);
+        if let Some(mine) = below.and_then(|b| b.iter_mut().find(|s| s.plugin == plugin)) {
+            (mine.title, mine.lines) = (title.to_string(), lines.to_vec());
+            return;
+        }
         let send = |ev: CmdEvent| p.send(Event::Cmd(Arc::new(ev)));
         let objective = |method: u8| CmdEvent::Objective {
             name: SIDEBAR.into(),
@@ -5491,15 +5515,32 @@ impl pl::Host for Sim {
         for i in lines.len()..old.map_or(0, |o| o.lines.len()) {
             send(CmdEvent::ResetScore { holder: sidebar_line(i), objective: Some(SIDEBAR.into()) });
         }
-        // Said every time: a `/scoreboard` change in between took the slot back.
-        send(CmdEvent::DisplayObjective { slot: 1, name: SIDEBAR.into() });
-        self.plugins.screens.sidebars.insert(id, pl::Sidebar { plugin: plugin.to_string(), title: title.to_string(), lines: lines.to_vec() });
+        // Said every time: a `/scoreboard` change in between took the slot back. (Whoever asked for
+        // the server's figures sees those.)
+        if !self.sees_stats(id) {
+            send(CmdEvent::DisplayObjective { slot: 1, name: SIDEBAR.into() });
+        }
+        let was = self.plugins.screens.sidebars.insert(id, pl::Sidebar { plugin: plugin.to_string(), title: title.to_string(), lines: lines.to_vec() });
+        if let Some(was) = was.filter(|w| w.plugin != plugin) {
+            self.plugins.screens.sidebars_below.entry(id).or_default().push(was);
+        }
     }
 
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {
         if self.plugins.screens.sidebars.get(&id).is_some_and(|s| s.plugin == plugin) {
-            self.plugins.screens.sidebars.remove(&id);
-            self.sidebar_gone(id);
+            match self.plugins.screens.sidebars_below.get_mut(&id).and_then(Vec::pop) {
+                // (As a change of the one that is there, so that nothing flickers.)
+                Some(next) => {
+                    self.set_sidebar(&next.plugin, id, &next.title, &next.lines);
+                    self.plugins.screens.sidebars_below.entry(id).or_default().retain(|s| s.plugin != plugin);
+                }
+                None => {
+                    self.plugins.screens.sidebars.remove(&id);
+                    self.sidebar_gone(id);
+                }
+            }
+        } else if let Some(below) = self.plugins.screens.sidebars_below.get_mut(&id) {
+            below.retain(|s| s.plugin != plugin);
         }
     }
 

@@ -73,6 +73,8 @@ pub(super) struct State {
     quiet: bool,
     /// Whose connections stand still.
     stand: BTreeSet<i32>,
+    /// Who of them had the server's figures on their screen (`/stats`), and gets them again there.
+    watched: FxHashSet<i32>,
     /// Whose clients are not through yet with what they were told when they joined.
     coming: BTreeSet<i32>,
 }
@@ -545,10 +547,14 @@ impl Sim {
         let Stage::Told(since) = l.stage else { return true };
         // (Somebody may come walking into it even now.)
         for &id in &here {
-            if l.told.insert(id)
-                && let Some(p) = self.players.get(&id)
-            {
-                p.send(Event::StandStill);
+            if l.told.insert(id) {
+                if self.sees_stats(id) {
+                    self.cluster.watched.insert(id);
+                    self.stats_go(id);
+                }
+                if let Some(p) = self.players.get(&id) {
+                    p.send(Event::StandStill);
+                }
             }
         }
         here.iter().all(|id| self.cluster.stand.contains(id)) || since.elapsed() >= STANDS
@@ -577,7 +583,8 @@ impl Sim {
             self.pistons_set_off();
             self.arrivals_told();
             self.flush();
-            self.worlds.get(d).land_leaves(&tiles, &[]);
+            let (land, wished): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().partition(|t| land.contains(t));
+            self.worlds.get(d).land_leaves(&land, &wished);
         }
         // Who waits to come in does so there.
         self.land.send_elsewhere(v.to, |d, x, z| l.all.contains(&tile_of(d, (x >> 4, z >> 4))), self.world.spawn_as_set());
@@ -585,7 +592,8 @@ impl Sim {
         self.parking = true;
         for id in self.players_in(&l.all) {
             let mail = self.land.mail_of(id).iter().filter_map(crate::cluster::write_mail).collect();
-            let was = self.players.get(&id).map(|p| p.frozen(self.tick)).unwrap_or_default();
+            let mut was = self.players.get(&id).map(|p| p.frozen(self.tick)).unwrap_or_default();
+            was.busy.live_stats = self.cluster.watched.remove(&id) || self.sees_stats(id);
             let snap = self.players.get(&id).map(|p| p.snap.clone());
             let stands = self.cluster.stand.contains(&id);
             if self.cluster.stand.remove(&id) {

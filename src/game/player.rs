@@ -1393,6 +1393,7 @@ impl Player {
             // (Of a block given up long ago nobody hears again.)
             dug: (start > 0 && tick - start < 6000).then(|| DigOn { at, ticks: tick - start, stage, ..DigOn::default() }),
             using: self.using.as_ref().map(|u| (u.hand, tick - u.start)),
+            live_stats: false,
         }
     }
 

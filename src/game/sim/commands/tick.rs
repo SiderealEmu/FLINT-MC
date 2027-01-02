@@ -20,11 +20,13 @@ pub(in crate::game::sim) struct TickRate {
     /// Tick times in nanoseconds (the last 100 ticks, vanilla `tickTimesNanos`).
     times: [u64; SPAN],
     index: usize,
+    /// The ticks of the last minute by the clock (`/stats`).
+    pub pace: super::super::live_stats::Pace,
 }
 
 impl Default for TickRate {
     fn default() -> Self {
-        TickRate { rate: 20.0, frozen: false, frozen_ticks_to_run: 0, run_game: true, sprint_remaining: 0, sprint_scheduled: 0, sprint_spent: 0, sprint_start: None, previous_frozen: false, times: [0; SPAN], index: 0 }
+        TickRate { rate: 20.0, frozen: false, frozen_ticks_to_run: 0, run_game: true, sprint_remaining: 0, sprint_scheduled: 0, sprint_spent: 0, sprint_start: None, previous_frozen: false, times: [0; SPAN], index: 0, pace: Default::default() }
     }
 }
 
@@ -81,6 +83,7 @@ impl Sim {
         if self.cmd.empty_ticks < limit {
             return true;
         }
+        self.cmd.tick.pace.rests();
         if self.cmd.empty_ticks == limit {
             log::info!("Server empty for {} seconds, pausing", self.s.cmd.pause_when_empty_seconds);
             // `autoSave`.
@@ -124,7 +127,9 @@ impl Sim {
     /// End of a server tick: record how long it took.
     pub(in crate::game::sim) fn tick_rate_end(&mut self, started: Instant) {
         let tr = &mut self.cmd.tick;
-        let took = started.elapsed().as_nanos() as u64;
+        let took = started.elapsed();
+        tr.pace.note(started, took);
+        let took = took.as_nanos() as u64;
         tr.times[tr.index] = took;
         tr.index = (tr.index + 1) % SPAN;
         if let Some(s) = tr.sprint_start.take() {

@@ -208,6 +208,76 @@ fn who_filled_a_stash_is_saved_with_it() {
     assert!(written, "both");
 }
 
+/// The same when a plugin moves it: it takes something from a player and puts it into a stash.
+#[test]
+fn whom_a_plugin_took_it_from_is_saved_with_it() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = rt.enter();
+    let Some((mut s, a, _rx)) = shown("slots-plugin-together") else { return };
+    let (b, _brx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let uuid = s.players[&b].snap.uuid;
+    put(&mut s, b, 0, "diamond", 5);
+    s.save_player(&s.players[&b], true);
+    let (dir, path) = (s.world.dir.clone(), player::data_path(&s.world.dir, &uuid));
+    let has = || player::read_file(&path).unwrap().list("Inventory").map_or(0, <[_]>::len);
+
+    // What is done to a player alone has nothing to do with stashes.
+    let item = s.inventory(b)[0].clone();
+    s.set_slot(b, 0, None).unwrap();
+    assert!(s.plugins.stashes.movers().is_empty());
+    s.set_stash_item("menus", "worn", 0, item).unwrap();
+    assert_eq!((has(), s.plugins.stashes.movers().into_iter().collect::<Vec<_>>()), (1, vec![uuid]));
+
+    s.handle(ToGame::Leave { id: a });
+    assert!(s.plugins.stashes.movers().is_empty());
+    let file = dir.join("data/flint/stashes/menus/worn.dat");
+    let written = (0..500).any(|_| {
+        std::thread::sleep(Duration::from_millis(10));
+        file.exists() && has() == 0
+    });
+    assert!(written, "both");
+}
+
+/// Whichever call it takes it with. And a stash that is thrown away is on the disk until whoever got what was in
+/// it is saved.
+#[test]
+fn nothing_a_plugin_moves_is_lost_or_there_twice() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = rt.enter();
+    let Some((mut s, a, _rx)) = shown("slots-plugin-ways") else { return };
+    let (b, _brx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let uuid = s.players[&b].snap.uuid;
+    let bread = pl::ItemStack { id: "minecraft:bread".into(), count: 5, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    type Way = fn(&mut Sim, i32);
+    let ways: [Way; 4] = [
+        |s, b| assert_eq!(s.take_item(b, "minecraft:bread", 9), 5),
+        |s, b| s.set_inventory(b, &[]).unwrap(),
+        |s, b| s.set_slot(b, 0, None).unwrap(),
+        |s, b| s.set_ender_slot(b, 0, None).unwrap(),
+    ];
+    for (n, take) in ways.into_iter().enumerate() {
+        put(&mut s, b, 0, "bread", 5);
+        take(&mut s, b);
+        s.set_stash_item("menus", "pack", n as _, Some(bread.clone())).unwrap();
+        assert_eq!(s.plugins.stashes.movers().into_iter().collect::<Vec<_>>(), [uuid], "way {n}");
+        s.save_stashes(true);
+        assert!(s.plugins.stashes.movers().is_empty());
+    }
+    assert_eq!(s.take_item(b, "minecraft:stone", 1), 0);
+    s.set_stash_item("menus", "pack", 9, Some(bread.clone())).unwrap();
+    assert!(s.plugins.stashes.movers().is_empty(), "nothing was theirs");
+    s.save_stashes(true);
+
+    let file = s.world.dir.join("data/flint/stashes/menus/pack.dat");
+    s.give_item(b, &bread).unwrap();
+    assert_eq!((s.remove_stash("menus", "pack"), s.stashes("menus").len(), file.exists()), (Ok(true), 0, true));
+    assert!(s.stash_items("menus", "pack").unwrap().is_empty());
+    assert_eq!(s.plugins.stashes.movers().into_iter().collect::<Vec<_>>(), [uuid]);
+    s.handle(ToGame::Leave { id: a });
+    s.save_stashes(true);
+    assert!(!file.exists());
+}
+
 /// Pictures for menus, of a plugin each and with a layer.
 fn pictures(of: &[(&str, &str, u8)]) -> impl Drop + use<> {
     use crate::plugin::content::{Declared, Registry, check, tests::with_content};
