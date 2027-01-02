@@ -46,6 +46,37 @@ float corners(vec3 view, vec3 n, float noise) {
     return clamp(1.0 - sum / 8.0 * 2.2, 0.0, 1.0);
 }
 
+#if defined HAS_SUN && defined DISTANT_HORIZONS && SHADOW_QUALITY > 0
+// Land from afar is in no shadow map: whether something on the screen stands between it and the sun.
+// (Only what is far off: close by the map knows better.)
+float farShadow(vec3 view, vec3 n, float facing) {
+    float away = length(view);
+    float far = smoothstep(shadowDistance * 0.8, shadowDistance * 0.98, away);
+    if (far <= 0.0 || facing <= 0.0) return 1.0;
+    vec3 go = normalize(shadowLightPosition);
+    const int steps = 6 + SHADOW_QUALITY * 5;
+    // (A block or a pixel, whichever is more.)
+    float size = max(0.7, away * 0.0022), reach = size;
+    vec3 from = view + n * size;
+    float shade = 0.0;
+    for (int i = 0; i < steps; i++) {
+        vec4 c = gbufferProjection * vec4(from + go * reach, 1.0);
+        vec2 at = c.xy / c.w * 0.5 + 0.5;
+        if (c.w <= 0.0 || at != clamp(at, 0.0, 1.0)) break;
+        vec4 there = behindClear(at);
+        float gap = there.z + c.w; // (c.w is how far in front of the eyes this place is)
+        if (there.w > 0.0 && gap > size * 0.6 && gap < size * 3.0 + 6.0) {
+            vec2 edge = smoothstep(vec2(0.0), vec2(0.05), at) * smoothstep(vec2(0.0), vec2(0.05), 1.0 - at);
+            shade = edge.x * edge.y;
+            break;
+        }
+        size *= 1.22;
+        reach += size;
+    }
+    return 1.0 - shade * far;
+}
+#endif
+
 vec3 stars(vec3 dir) {
     if (dir.y < 0.0) return vec3(0.0);
     vec3 sun = mat3(gbufferModelViewInverse) * normalize(sunPosition);
@@ -102,7 +133,10 @@ void main() {
     light += skyAmbient(s.normal) * skyLight(sky);
     vec3 toSun = mat3(gbufferModelViewInverse) * normalize(shadowLightPosition);
     vec3 shadow = sunShadow(player, s.normal, max(dot(s.normal, toSun), 0.0), noise);
-    // (Beyond the map's reach what the sky's light says has to do.)
+    #if defined DISTANT_HORIZONS && SHADOW_QUALITY > 0
+    shadow *= farShadow(view, transpose(mat3(gbufferModelViewInverse)) * s.normal, dot(s.normal, toSun));
+    #endif
+    // (Beyond that what the sky's light says has to do.)
     shadow *= smoothstep(0.0, 0.2, sky + float(length(player) < 24.0) * 0.2);
     if (isEyeInWater == 1) shadow *= 0.5 + caustics(player + cameraPosition, toSun, frameTimeCounter);
     vec3 direct = directLight(s, -dir, toSun) * sunColor() * shadow;

@@ -113,6 +113,11 @@ void main() {
     float noise = dither(gl_FragCoord.xy);
     vec3 c = texture(colortex0, uv).rgb;
 
+    // How the ground behind lies. (Out here, as beside the water's edge nothing inside would be known of the
+    // pixel next to it, and that leaves black dots.)
+    vec3 floor_ = mat3(gbufferModelViewInverse) * behind.xyz;
+    vec3 lies = normalize(cross(dFdx(floor_), dFdy(floor_)) + 1e-6);
+
     if (water) {
         // Waves bend what is seen through them.
         vec2 bent = uv + (mat3(gbufferModelView) * vec3(n.x, 0.0, n.z)).xy * 0.05 / (1.0 + -view.z * 0.12);
@@ -126,7 +131,7 @@ void main() {
             vec3 ground = (gbufferModelViewInverse * vec4(deep, 1.0)).xyz + cameraPosition;
             vec3 toLight = mat3(gbufferModelViewInverse) * normalize(shadowLightPosition);
             // (Walls get less of it than the ground.)
-            float flat_ = abs(normalize(cross(dFdx(ground), dFdy(ground)) + 1e-6).y);
+            float flat_ = abs(lies.y);
             c *= mix(1.0, 0.75 + 0.85 * caustics(ground, toLight, frameTimeCounter), mix(0.3, 1.0, flat_) * smoothstep(0.1, 0.8, blocks) * smoothstep(0.6, 0.95, facing.z) * (1.0 - smoothstep(16.0, 48.0, length(view))));
             #else
             vec3 lit = AIR_COLOR;
@@ -193,7 +198,8 @@ void main() {
             #ifdef DISTANT_HORIZONS
             // Mist that hides the edge of a small world would hide all of a large one.
             float m = mist(player, away > far ? far + (away - far) * 0.12 : away) * outside;
-            float edge = float(dhRenderDistance);
+            // (The mod may look farther than the server has land for.)
+            float edge = LOOK_FAR_REACH > 0.0 ? clamp(LOOK_FAR_REACH, far, max(far, float(dhRenderDistance))) : float(dhRenderDistance);
             #else
             float m = mist(player, away) * outside;
             float edge = far;

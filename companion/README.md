@@ -70,6 +70,11 @@ goes in at, and writes the
 same jar from the same sources every time. CI builds it on every change to this folder
 (the `companion` workflow keeps the jar as an artifact).
 
+One more word, `java Build.java shaders`, compiles every shader of the server's look as well, with and without
+Distant Horizons. It needs `glslangValidator` (the package `glslang-tools`). Run it after every change to
+`flint_look`: Iris turns off the whole look when one of its programs does not compile, and some of them are
+only compiled in games with Distant Horizons. CI does it too.
+
 NeoForge changes the game's own classes before a mod sees them. To check the hooks against its
 version of the game as well (CI does), add a word:
 
@@ -186,6 +191,9 @@ there are, and each one's name and value as two strings. The mod has shaders of 
 - With [Distant Horizons](https://modrinth.com/mod/distanthorizons) the land it shows far away gets the
   same light, water and mist (`program/far.glsl`, `lib/depth.glsl`). It has a depth of its own, so whatever
   asks how far away something is has to ask `inFront` or `behindClear`.
+  No shadow map reaches that far, so its shadows come from what is on the screen (`farShadow` in
+  `program/deferred.glsl`): what stands outside the picture throws none. `far.reach` says how many blocks away the
+  server's far land ends, so that it melts into the sky there; without it, that is as far as the mod shows land.
 - The shaders need OpenGL 3.3, so they are made to work on a Mac too.
 
 ## The hooks
@@ -206,7 +214,7 @@ player leaves a server, to put the shaders back.
 It compiles against the 26.4.1 client, every hook is checked to exist there, and the
 server side is tested by a scripted client that plays the mod's part
 (`tools/plugin_bot.py`). It has been played in the official 26.4.1 game on Linux, with NeoForge
-26.4.1.7-beta and with Fabric Loader 0.20.1, alone and with Iris 1.12.5 and Sodium 0.9.4: on both the
+26.4.1.7-beta and with Fabric Loader 0.20.1, alone and with Iris 1.12.5 and Sodium 0.9.4 (on Fabric also with Distant Horizons 3.5.0): on both the
 game joins, digs plugin blocks in the time they should take, draws their own edges, plays the
 animations, shows the look and walks into the Nether and back without a loading screen. A NeoForge without the mod joins and plays as a plain game does
 (its log says that it does not know the payloads). All that was drawn by the processor, so nothing
