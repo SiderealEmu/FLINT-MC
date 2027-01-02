@@ -9,7 +9,7 @@
 //! simulation applies between two entities.
 
 use super::super::kinds::{Behavior, Interact, Kind};
-use super::super::scene::Ent;
+use super::super::scene::{Ent, Scene};
 use super::super::types_gen::{base, id, meta};
 use super::super::view::BlockView;
 use super::super::way::Move;
@@ -687,22 +687,14 @@ pub fn turn_begins(m: &mut Mob) {
     m.age = m.age.wrapping_add(1);
 }
 
-/// The turn of a cart nobody rides, if it touches nobody after it has rolled. True: it does, and
-/// its turn is not over (`Sim::cart_met`).
+/// The turn of a cart nobody rides, up to the pushes (`bumps`). False: it is over already.
 pub fn rolls(m: &mut Mob, cx: &mut Cx) -> bool {
     turn_begins(m);
-    if !tick_start(m, cx) {
-        return false;
+    let on = tick_start(m, cx);
+    if on {
+        tick_move(m, cx, None);
     }
-    tick_move(m, cx, None);
-    let all = picks_up(m);
-    if cx.scene.bumps(&reach(m), m.id, |e| all || is_minecart(e.ty)) {
-        return true;
-    }
-    if !m.removed {
-        tick_end(m, cx);
-    }
-    false
+    on
 }
 
 /// Whether what a cart carries has something to do after its turn (`Sim::cart_done`).
@@ -886,10 +878,52 @@ fn push_dir(this: [f64; 3], other: [f64; 3]) -> Option<(f64, f64)> {
     Some((xa, za))
 }
 
+/// What of a cart matters when two of them push each other.
+#[derive(Clone, Copy, Debug)]
+pub struct Pushed {
+    pub pos: [f64; 3],
+    pub vel: [f64; 3],
+    pub yaw: f32,
+    furnace: bool,
+    /// Viewers have to be told how fast it goes (`needsSync`).
+    pub force: bool,
+}
+
+impl Pushed {
+    fn of(m: &Mob) -> Pushed {
+        Pushed { pos: m.pos, vel: m.vel, yaw: m.yaw, furnace: is_furnace(m), force: false }
+    }
+
+    /// As the others see it.
+    pub fn seen(e: &Ent) -> Pushed {
+        Pushed { pos: e.pos, vel: e.vel, yaw: e.yaw, furnace: e.ty == id::FURNACE_MINECART, force: false }
+    }
+
+    fn goes_on(&self, m: &mut Mob) {
+        m.vel = self.vel;
+        m.tracker.force |= self.force;
+    }
+
+    fn add(&mut self, x: f64, z: f64) {
+        if x.is_finite() && z.is_finite() {
+            self.vel = [self.vel[0] + x, self.vel[1], self.vel[2] + z];
+            self.force = true;
+        }
+    }
+}
+
+/// `this.push(other)` between two carts that are in the world.
+pub fn push_cart(this: &mut Mob, other: &mut Mob, experimental: bool) {
+    let (mut a, mut b) = (Pushed::of(this), Pushed::of(other));
+    share_speed(&mut a, &mut b, experimental);
+    a.goes_on(this);
+    b.goes_on(other);
+}
+
 /// `this.push(other)` between two carts (`pushOtherMinecart`): when they meet along the
 /// way `this` faces they share their speed, a furnace cart keeping most of its own. With
 /// the experiment (`experimental`) they always do.
-pub fn push_cart(this: &mut Mob, other: &mut Mob, experimental: bool) {
+fn share_speed(this: &mut Pushed, other: &mut Pushed, experimental: bool) {
     let Some((xa, za)) = push_dir(this.pos, other.pos) else { return };
     if !experimental {
         let (xo, zo) = (other.pos[0] - this.pos[0], other.pos[2] - this.pos[2]);
@@ -904,28 +938,48 @@ pub fn push_cart(this: &mut Mob, other: &mut Mob, experimental: bool) {
         }
     }
     let (mv, ev) = (this.vel, other.vel);
-    let add = |m: &mut Mob, x: f64, z: f64| {
-        if x.is_finite() && z.is_finite() {
-            m.vel = [m.vel[0] + x, m.vel[1], m.vel[2] + z];
-            m.tracker.force = true;
-        }
-    };
-    if is_furnace(other) && !is_furnace(this) {
+    if other.furnace && !this.furnace {
         this.vel = [mv[0] * 0.2, mv[1], mv[2] * 0.2];
-        add(this, ev[0] - xa, ev[2] - za);
+        this.add(ev[0] - xa, ev[2] - za);
         other.vel = [ev[0] * 0.95, ev[1], ev[2] * 0.95];
-    } else if !is_furnace(other) && is_furnace(this) {
+    } else if !other.furnace && this.furnace {
         other.vel = [ev[0] * 0.2, ev[1], ev[2] * 0.2];
-        add(other, mv[0] + xa, mv[2] + za);
+        other.add(mv[0] + xa, mv[2] + za);
         this.vel = [mv[0] * 0.95, mv[1], mv[2] * 0.95];
     } else {
         let xdd = (ev[0] + mv[0]) / 2.0;
         let zdd = (ev[2] + mv[2]) / 2.0;
         this.vel = [mv[0] * 0.2, mv[1], mv[2] * 0.2];
-        add(this, xdd - xa, zdd - za);
+        this.add(xdd - xa, zdd - za);
         other.vel = [ev[0] * 0.2, ev[1], ev[2] * 0.2];
-        add(other, xdd + xa, zdd + za);
+        other.add(xdd + xa, zdd + za);
     }
+}
+
+/// The other carts a cart that has rolled bumps into, each as the push leaves it (`bumps`).
+pub type Bumped = smallvec::SmallVec<[(i32, Pushed); 4]>;
+
+/// `pushAndPickupEntities` of a cart nobody rides that touches nobody but carts. It gets its
+/// share of each push here; what the others get is for the caller to pass on. `None`: it touches
+/// somebody else, or (`waits`) one who was shoved and doesn't know yet.
+pub fn bumps(m: &mut Mob, scene: &Scene, waits: impl Fn(i32) -> bool) -> Option<Bumped> {
+    let all = picks_up(m);
+    let met = scene.bumped(&reach(m), m.id);
+    let mut out = Bumped::new();
+    if met.is_empty() {
+        return Some(out);
+    }
+    if all && !scene.teams().rules.is_empty() || met.iter().any(|e| if is_minecart(e.ty) { waits(e.id) } else { all }) {
+        return None;
+    }
+    let mut me = Pushed::of(m);
+    for e in met.into_iter().filter(|e| is_minecart(e.ty) && e.pushable()) {
+        let mut other = Pushed::seen(e);
+        share_speed(&mut other, &mut me, false);
+        out.push((e.id, other));
+    }
+    me.goes_on(m);
+    Some(out)
 }
 
 /// `Entity.push(entity)` as a living entity (or a boat) at `this` does it to something at
