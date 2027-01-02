@@ -1,4 +1,4 @@
-//! Who of the mobs is at rest. A storage hall has hundreds of item frames, a server's spawn as many
+//! Who of the mobs, and of the dropped items, is at rest. A storage hall has hundreds of item frames, a server's spawn as many
 //! signs in the air, and nothing happens to them for hours. Vanilla and most servers go through all
 //! of them several times a tick, and just fetching each from memory costs more than what is
 //! done with it. Here the list of mobs (`moblist.rs`) keeps those of which is known that nothing
@@ -12,7 +12,9 @@
 //! - It wakes by itself when something is due: its look at its wall, or its place told again.
 //! - When its chunk stops ticking, or ticks again, it wakes, and may rest there the other way.
 //!
-//! - What rests by its blocks (armor stands) wakes when one of them changes, and when a cart comes near.
+//! - What rests by its blocks (armor stands, items) wakes when one of them changes, and when a cart comes near.
+//! - Dropped items (`item_rest.rs`) are told of every few ticks even so: that is done without waking them
+//!   (`goes_on`).
 //!
 //! To wake one too many costs a little time and nothing else.
 
@@ -75,6 +77,10 @@ pub struct Rest {
     pub refused: Refused,
     /// Nobody rests (tests compare the two).
     pub never: bool,
+    /// How many turns there had been when the last round was over.
+    kept_to: u32,
+    /// Those who woke during the turns that are on, and before theirs.
+    pub woken: Vec<i32>,
 }
 
 /// Who could not lie down for what is around it: that mostly stays so, and asking has its price. Each of
@@ -124,9 +130,13 @@ fn after(now: u32, n: u32) -> u32 {
     if n == u32::MAX { n } else { now.saturating_add(n) }
 }
 
-fn due(at: &mut BTreeMap<u32, Vec<i32>>, now: u32) -> impl Iterator<Item = i32> {
+/// Whoever has something to do by `now`, each once: who was awake in between may be there twice.
+fn due(at: &mut BTreeMap<u32, Vec<i32>>, now: u32) -> Vec<i32> {
     let later = at.split_off(&(now + 1));
-    std::mem::replace(at, later).into_values().flatten()
+    let mut ids: Vec<i32> = std::mem::replace(at, later).into_values().flatten().collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 impl Rest {
@@ -159,6 +169,11 @@ impl Rest {
     /// Of so many in all: so many of the others are not here any more that it is time to look.
     pub fn many_gone(&self, all: usize) -> bool {
         self.others.len() > 2 * all.saturating_sub(self.len()) + 64
+    }
+
+    /// The ids of all who are not at rest, in order, and maybe of some who have gone. None: nobody is.
+    pub fn others(&self) -> Option<&[i32]> {
+        (!self.list.is_empty()).then_some(&self.others[..])
     }
 
     pub fn forget_gone(&mut self, here: impl Fn(&i32) -> bool) {
@@ -236,30 +251,66 @@ impl Rest {
         self.watched > WATCHED.max(self.beside.values().map(Vec::len).sum::<usize>() * 16)
     }
 
+    /// What one at rest has missed so far.
+    pub fn missed(&self, id: i32) -> Option<Missed> {
+        let a = &self.list[self.find(id)?];
+        let turn = self.now.turns + self.passed.is_some_and(|p| id <= p) as u32;
+        Some(Missed { turns: if a.ticks { turn - a.since.turns } else { 0 }, rounds: self.now.rounds - a.since.rounds })
+    }
+
+    /// Whether one at rest is where things tick.
+    pub fn ticks(&self, id: i32) -> bool {
+        self.find(id).is_some_and(|i| self.list[i].ticks)
+    }
+
     /// One is wanted: what it has missed.
     pub fn wake(&mut self, id: i32) -> Option<Missed> {
+        let missed = self.missed(id)?;
         let i = self.find(id)?;
         let a = &mut self.list[i];
         a.up = true;
         self.up += 1;
+        if a.ticks && self.passed.is_some_and(|p| id > p) {
+            self.woken.push(id);
+        }
         self.comes(id);
         let a = &self.list[i];
-        let turn = self.now.turns + self.passed.is_some_and(|p| id <= p) as u32;
-        let turns = if a.ticks { turn - a.since.turns } else { 0 };
         if let Some(c) = self.chunks.get_mut(&a.mark.chunk) {
             c.0 -= 1;
             if c.0 == 0 {
                 self.chunks.remove(&a.mark.chunk);
             }
         }
-        Some(Missed { turns, rounds: self.now.rounds - a.since.rounds })
+        Some(missed)
+    }
+
+    /// One at rest has caught up, without waking, now that a round is over: with the one after so many more
+    /// there is something to tell of it again.
+    pub fn goes_on(&mut self, id: i32, rounds: u32) {
+        let Some(i) = self.find(id) else { return };
+        let due = after(self.now.rounds, rounds);
+        let a = &mut self.list[i];
+        (a.since, a.due.rounds) = (self.now, due);
+        if due != u32::MAX {
+            self.rounds.entry(due).or_default().push(id);
+        }
+    }
+
+    /// Since the last round there were turns just once. (Not so while the game is frozen.)
+    pub fn in_step(&self) -> bool {
+        self.now.turns == self.kept_to.wrapping_add(1)
+    }
+
+    /// There were turns since the last round already.
+    pub fn ahead(&self) -> bool {
+        self.now.turns != self.kept_to
     }
 
     /// The turns of all mobs begin: who has something to do in his. `ticks` says of a chunk whether
     /// what is in it has turns.
     pub fn turns_begin(&mut self, ticks: impl Fn((i32, i32)) -> bool) -> Vec<i32> {
         self.passed = Some(i32::MIN);
-        let mut wake: Vec<i32> = due(&mut self.turns, self.now.turns).collect();
+        let mut wake: Vec<i32> = due(&mut self.turns, self.now.turns);
         wake.retain(|&id| self.find(id).is_some_and(|i| self.list[i].ticks && self.list[i].due.turns <= self.now.turns));
         let mut other = std::mem::take(&mut self.unlike);
         for (c, (_, was)) in &mut self.chunks {
@@ -282,18 +333,20 @@ impl Rest {
         if self.passed.take().is_some() {
             self.now.turns += 1;
         }
+        self.woken.clear();
     }
 
     /// Players are about to be told what is new of the mobs: of whom there is something.
     pub fn round_begins(&mut self) -> Vec<i32> {
         self.refused.0[(self.now.rounds % ASKED_EVERY) as usize].clear();
-        let mut wake: Vec<i32> = due(&mut self.rounds, self.now.rounds).collect();
+        let mut wake: Vec<i32> = due(&mut self.rounds, self.now.rounds);
         wake.retain(|&id| self.find(id).is_some_and(|i| self.list[i].due.rounds <= self.now.rounds));
         wake
     }
 
     pub fn round_ends(&mut self) {
         self.now.rounds += 1;
+        self.kept_to = self.now.turns;
     }
 
     /// These lie down, in the order of their ids. `all`: whoever is here.
@@ -301,6 +354,7 @@ impl Rest {
         let had = self.list.len();
         if had == 0 {
             self.others = all.collect();
+            self.others.sort_unstable();
         }
         let mut lying = who.iter().map(|w| w.mark.id).peekable();
         self.others.retain(|&id| {

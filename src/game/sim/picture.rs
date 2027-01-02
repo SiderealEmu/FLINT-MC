@@ -236,11 +236,10 @@ impl Sim {
         self.scene_rests();
     }
 
-    /// The tick is over. The picture is kept for the next one, but for players and dropped
-    /// items: they change all the time, and are looked at anew then (`put_right`).
+    /// The tick is over. The picture is kept for the next one, but for players: they change all the
+    /// time, and are looked at anew then (`put_right`).
     pub(super) fn scene_rests(&mut self) {
         self.players.touched.all();
-        self.entities.touched.all();
     }
 
     fn picture_tick(&self) -> (u64, u64) {
@@ -252,8 +251,8 @@ impl Sim {
     }
 
     /// Bring what was touched since into a kept picture; `None` if a new one has to be made.
-    /// In a new tick that is every player and item, too, and what goes by the time. (Also when
-    /// something went through all of them.)
+    /// In a new tick that is every player, too, and what goes by the time. (Also when something
+    /// went through all of them.)
     fn put_right(&mut self, mut k: Kept) -> Option<Kept> {
         let teams = !self.no_teams();
         if k.teams != teams {
@@ -262,7 +261,7 @@ impl Sim {
         let new_tick = k.of != self.picture_tick();
         let mobs = self.mobs.list.touched.since(k.read[0])?;
         let players = self.players.touched.since(k.read[1]).filter(|_| !new_tick);
-        let lights = self.entities.touched.since(k.read[2]).filter(|_| !new_tick);
+        let lights = self.entities.touched.since(k.read[2]);
         if mobs.len() > self.mobs.list.len() || new_tick && k.scene.worn() || players.is_none() && !k.scene.players().map(|p| p.id).eq(self.players.values().filter(|p| !p.body_gone()).map(|p| p.snap.id)) {
             return None;
         }
@@ -354,15 +353,26 @@ impl Sim {
         if !all {
             return None;
         }
+        let mut lights = Cow::Borrowed(lights);
+        if lights.len() > 1 {
+            lights.to_mut().sort_unstable();
+            lights.to_mut().dedup();
+        }
+        let mut gone = Vec::new();
         let told = |id: &i32| {
             let e = self.entities.get(id);
             moved |= e.is_some_and(|e| e.ride.as_ref().is_some_and(|r| !r.passengers.is_empty()));
             match e.and_then(|e| item(*id, e)) {
-                Some(i) => s.put_item(i),
-                None => s.item(*id).is_none(),
+                Some(i) => s.item(*id) == Some(&i) || s.put_item(i),
+                None => {
+                    gone.push(*id);
+                    true
+                }
             }
         };
-        if !lights.iter().all(told) {
+        if lights.iter().all(told) {
+            s.take_items(&gone);
+        } else {
             s.set_items(self.picture_items());
         }
         let parts = self.small_parts(moved);

@@ -293,6 +293,11 @@ impl Sim {
         self.entities.get(&id).or_else(|| self.light_gone(id))
     }
 
+    /// The same, for who asks for what goes on by itself in one that is at rest: its age, its speed.
+    pub(in crate::game::sim) fn light_now(&self, id: i32) -> Option<std::borrow::Cow<'_, Entity>> {
+        self.entities.as_now(id).or_else(|| self.light_gone(id).map(std::borrow::Cow::Borrowed))
+    }
+
     pub(in crate::game::sim) fn light_ent_mut(&mut self, id: i32) -> Option<&mut Entity> {
         if self.entities.contains_key(&id) { self.entities.get_mut(&id) } else { self.light_gone_mut(id) }
     }

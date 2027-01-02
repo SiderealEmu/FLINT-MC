@@ -24,7 +24,7 @@ use crate::world::{ChunkPos, Near, World};
 use containers::{Clock, Containers};
 pub(crate) use commands::admin::{ELSEWHERE as LISTS_ELSEWHERE, admin_dir, server_list, server_lists};
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
@@ -4653,7 +4653,8 @@ impl Sim {
     /// The same for hoppers with an item on them or the chest of a vehicle beside them.
     fn wake_by_entities(&mut self) {
         if self.tickers.wants_items() {
-            for e in self.entities.values().filter(|e| matches!(e.body, Body::Item { .. })) {
+            // (None at rest lies over a hopper: `minds_items`.)
+            for (_, e) in self.entities.busy().filter(|(_, e)| matches!(e.body, Body::Item { .. })) {
                 hopper::bowls_under(&e.bb(), |p| self.tickers.item_over(&p));
             }
         }
@@ -7073,32 +7074,33 @@ impl Sim {
             return;
         }
         // In id order, the order they were made. What is told of one to many is made once.
-        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().filter(|(_, e)| !e.unheard).map(|(&id, e)| (id, e, None)).collect();
-        here.sort_unstable_by_key(|e| e.0);
+        let mut here: Vec<mobs::Mark> = self.entities.rest.asleep().copied().collect();
+        let mut private: Vec<(i32, Arc<[Uuid]>)> = self.entities.rest.private().map(|(id, by)| (id, by.clone())).collect();
+        let mut gifts = Vec::new();
+        for (id, e) in self.entities.busy().filter(|(_, e)| !e.unheard) {
+            here.push(mobs::Mark::new(id, e.pos, e.tracking()));
+            private.extend(e.seen_by().map(|by| (id, by.clone())));
+            if e.is_gift() {
+                gifts.push(id);
+            }
+        }
+        here.sort_by_key(|m| m.id);
+        private.sort_by_key(|p| p.0);
+        gifts.extend(on.iter().flat_map(|on| here.iter().filter(|m| !on.contains(m.chunk)).map(|m| m.id)));
+        gifts.sort_unstable();
+        gifts.dedup();
+        let mut look = mobs::Look::default();
+        let mut told: FxHashMap<i32, Arc<Event>> = FxHashMap::default();
         for w in &watchers {
             let seen = all.entry(w.id).or_default();
-            let before = std::mem::replace(seen, Vec::with_capacity(seen.len()));
-            // (Those of `before` that are gone: everyone was told, `EntitiesRemoved`.)
-            let mut before = before.into_iter().peekable();
-            let (mut shown, mut hidden) = (Vec::new(), Vec::new());
-            for (i, &(id, e, _)) in here.iter().enumerate() {
-                while before.next_if(|b| *b < id).is_some() {}
-                let known = before.next_if_eq(&id).is_some();
-                let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift() && on.as_ref().is_none_or(|on| on.contains(e.chunk()))) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
-                if inside {
-                    seen.push(id);
-                    if !known {
-                        shown.push(i);
-                    }
-                } else if known {
-                    hidden.push(id);
-                }
-            }
+            let Some((shown, mut hidden)) = look.at(&here, &private, w, seen, if w.java { &[] } else { &gifts }) else { continue };
+            // (Of those that are gone everyone was told, `EntitiesRemoved`.)
+            hidden.retain(|id| self.entities.get(id).is_some_and(|e| !e.unheard));
             let Some(p) = self.players.get(&w.id) else { continue };
-            for i in shown {
-                let (id, e, told) = &mut here[i];
-                p.send_shared(told.get_or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(*id)))).clone());
-                for ev in self.stack_events(*id) {
+            for id in shown {
+                let Some(e) = self.entities.as_now(id) else { continue };
+                p.send_shared(told.entry(id).or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(id)))).clone());
+                for ev in self.stack_events(id) {
                     p.send(ev);
                 }
             }

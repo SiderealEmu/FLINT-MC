@@ -348,7 +348,7 @@ impl Sim {
     pub(super) fn known_motion(&self, id: i32) -> [f64; 3] {
         self.moved_by_client(id).unwrap_or_else(|at| match self.mobs.list.get(&at) {
             Some(m) => mob::vehicle::minecart::known_motion(m),
-            None => self.entities.get(&at).map_or([0.0; 3], |e| e.vel),
+            None => self.entities.as_now(at).map_or([0.0; 3], |e| e.vel),
         })
     }
 

@@ -1,0 +1,151 @@
+# Dropped items that lie still, until something around them changes or something is due (sim/item_rest.rs leaves
+# them out of everything meanwhile). Their speed is not asked for: in vanilla its rhythm goes by the entity's number.
+area 5072 -16 5135 111
+# rbelow: the block under it goes
+cmd summon item 5090.5 -59.5 2.5 {Tags:["rbelow"],Item:{id:"minecraft:stick",count:3}}
+# rwater: water comes
+cmd summon item 5110.5 -59.5 8.5 {Tags:["rwater"],Item:{id:"minecraft:stick",count:3}}
+# rjoins: one beside it may be picked up now, so the two join
+cmd summon item 5090.9 -60 14.5 {Tags:["rother"],Item:{id:"minecraft:stick",count:5}}
+cmd summon item 5090.5 -59.5 14.5 {Tags:["rjoins"],PickupDelay:32767s,Item:{id:"minecraft:stick",count:3}}
+# rold: it is gone after five minutes
+cmd summon item 5110.5 -59.5 20.5 {Tags:["rold"],Age:5850s,Item:{id:"minecraft:stick",count:3}}
+# rfire: it burns
+cmd summon item 5090.5 -59.5 26.5 {Tags:["rfire"],Item:{id:"minecraft:stick",count:3}}
+# rhopper: a hopper comes below it
+cmd summon item 5110.5 -59.5 32.5 {Tags:["rhopper"],Item:{id:"minecraft:stick",count:3}}
+# rpiston: a piston pushes it
+cmd summon item 5090.5 -59.5 38.5 {Tags:["rpiston"],Item:{id:"minecraft:stick",count:3}}
+# rlifted: a piston lifts it
+cmd summon item 5110.5 -59.5 44.5 {Tags:["rlifted"],Item:{id:"minecraft:stick",count:3}}
+# rmoved: it is put somewhere else
+cmd summon item 5090.5 -59.5 50.5 {Tags:["rmoved"],Item:{id:"minecraft:stick",count:3}}
+# rthrown: it is thrown
+cmd summon item 5110.5 -59.5 56.5 {Tags:["rthrown"],Item:{id:"minecraft:stick",count:3}}
+# (One nobody asks for: which turns an item on the ground moves in goes by its number, which has to be the same in both
+# servers by fours. So run it in a fresh server each.)
+cmd summon item 5090.5 -59.5 62.5 {Item:{id:"minecraft:stick",count:3}}
+# rlava: lava comes
+cmd summon item 5110.5 -59.5 68.5 {Tags:["rlava"],Item:{id:"minecraft:stick",count:3}}
+# rlight: gravity lets go of it and comes back
+cmd summon item 5090.5 -59.5 74.5 {Tags:["rlight"],Item:{id:"minecraft:stick",count:3}}
+# rweb: a cobweb comes around it and the floor goes
+cmd summon item 5110.5 -59.5 80.5 {Tags:["rweb"],Item:{id:"minecraft:stick",count:3}}
+# rslime: slime comes below it and it falls on it
+cmd summon item 5090.5 -59.5 86.5 {Tags:["rslime"],Item:{id:"minecraft:stick",count:3}}
+# rcalm: nothing at all
+cmd summon item 5110.5 -59.5 92.5 {Tags:["rcalm"],Item:{id:"minecraft:stick",count:3}}
+probe rbelow.Pos data get entity @e[tag=rbelow,limit=1] Pos
+probe rbelow.Age data get entity @e[tag=rbelow,limit=1] Age
+probe rbelow.Item.count data get entity @e[tag=rbelow,limit=1] Item.count
+probe rbelow.OnGround data get entity @e[tag=rbelow,limit=1] OnGround
+probe rbelow.Health data get entity @e[tag=rbelow,limit=1] Health
+probe rbelow.Fire data get entity @e[tag=rbelow,limit=1] Fire
+probe rwater.Pos data get entity @e[tag=rwater,limit=1] Pos
+probe rwater.Age data get entity @e[tag=rwater,limit=1] Age
+probe rwater.Item.count data get entity @e[tag=rwater,limit=1] Item.count
+probe rwater.OnGround data get entity @e[tag=rwater,limit=1] OnGround
+probe rwater.Health data get entity @e[tag=rwater,limit=1] Health
+probe rwater.Fire data get entity @e[tag=rwater,limit=1] Fire
+probe rjoins.Pos data get entity @e[tag=rjoins,limit=1] Pos
+probe rjoins.Age data get entity @e[tag=rjoins,limit=1] Age
+probe rjoins.Item.count data get entity @e[tag=rjoins,limit=1] Item.count
+probe rjoins.OnGround data get entity @e[tag=rjoins,limit=1] OnGround
+probe rjoins.Health data get entity @e[tag=rjoins,limit=1] Health
+probe rjoins.Fire data get entity @e[tag=rjoins,limit=1] Fire
+probe rold.Pos data get entity @e[tag=rold,limit=1] Pos
+probe rold.Age data get entity @e[tag=rold,limit=1] Age
+probe rold.Item.count data get entity @e[tag=rold,limit=1] Item.count
+probe rold.OnGround data get entity @e[tag=rold,limit=1] OnGround
+probe rold.Health data get entity @e[tag=rold,limit=1] Health
+probe rold.Fire data get entity @e[tag=rold,limit=1] Fire
+probe rfire.Pos data get entity @e[tag=rfire,limit=1] Pos
+probe rfire.Age data get entity @e[tag=rfire,limit=1] Age
+probe rfire.Item.count data get entity @e[tag=rfire,limit=1] Item.count
+probe rfire.OnGround data get entity @e[tag=rfire,limit=1] OnGround
+probe rfire.Health data get entity @e[tag=rfire,limit=1] Health
+probe rfire.Fire data get entity @e[tag=rfire,limit=1] Fire
+probe rhopper.Pos data get entity @e[tag=rhopper,limit=1] Pos
+probe rhopper.Age data get entity @e[tag=rhopper,limit=1] Age
+probe rhopper.Item.count data get entity @e[tag=rhopper,limit=1] Item.count
+probe rhopper.OnGround data get entity @e[tag=rhopper,limit=1] OnGround
+probe rhopper.Health data get entity @e[tag=rhopper,limit=1] Health
+probe rhopper.Fire data get entity @e[tag=rhopper,limit=1] Fire
+probe rpiston.Pos data get entity @e[tag=rpiston,limit=1] Pos
+probe rpiston.Age data get entity @e[tag=rpiston,limit=1] Age
+probe rpiston.Item.count data get entity @e[tag=rpiston,limit=1] Item.count
+probe rpiston.OnGround data get entity @e[tag=rpiston,limit=1] OnGround
+probe rpiston.Health data get entity @e[tag=rpiston,limit=1] Health
+probe rpiston.Fire data get entity @e[tag=rpiston,limit=1] Fire
+probe rlifted.Pos data get entity @e[tag=rlifted,limit=1] Pos
+probe rlifted.Age data get entity @e[tag=rlifted,limit=1] Age
+probe rlifted.Item.count data get entity @e[tag=rlifted,limit=1] Item.count
+probe rlifted.OnGround data get entity @e[tag=rlifted,limit=1] OnGround
+probe rlifted.Health data get entity @e[tag=rlifted,limit=1] Health
+probe rlifted.Fire data get entity @e[tag=rlifted,limit=1] Fire
+probe rmoved.Pos data get entity @e[tag=rmoved,limit=1] Pos
+probe rmoved.Age data get entity @e[tag=rmoved,limit=1] Age
+probe rmoved.Item.count data get entity @e[tag=rmoved,limit=1] Item.count
+probe rmoved.OnGround data get entity @e[tag=rmoved,limit=1] OnGround
+probe rmoved.Health data get entity @e[tag=rmoved,limit=1] Health
+probe rmoved.Fire data get entity @e[tag=rmoved,limit=1] Fire
+probe rthrown.Pos data get entity @e[tag=rthrown,limit=1] Pos
+probe rthrown.Age data get entity @e[tag=rthrown,limit=1] Age
+probe rthrown.Item.count data get entity @e[tag=rthrown,limit=1] Item.count
+probe rthrown.OnGround data get entity @e[tag=rthrown,limit=1] OnGround
+probe rthrown.Health data get entity @e[tag=rthrown,limit=1] Health
+probe rthrown.Fire data get entity @e[tag=rthrown,limit=1] Fire
+probe rlava.Pos data get entity @e[tag=rlava,limit=1] Pos
+probe rlava.Age data get entity @e[tag=rlava,limit=1] Age
+probe rlava.Item.count data get entity @e[tag=rlava,limit=1] Item.count
+probe rlava.OnGround data get entity @e[tag=rlava,limit=1] OnGround
+probe rlava.Health data get entity @e[tag=rlava,limit=1] Health
+probe rlava.Fire data get entity @e[tag=rlava,limit=1] Fire
+probe rlight.Pos data get entity @e[tag=rlight,limit=1] Pos
+probe rlight.Age data get entity @e[tag=rlight,limit=1] Age
+probe rlight.Item.count data get entity @e[tag=rlight,limit=1] Item.count
+probe rlight.OnGround data get entity @e[tag=rlight,limit=1] OnGround
+probe rlight.Health data get entity @e[tag=rlight,limit=1] Health
+probe rlight.Fire data get entity @e[tag=rlight,limit=1] Fire
+probe rweb.Pos data get entity @e[tag=rweb,limit=1] Pos
+probe rweb.Age data get entity @e[tag=rweb,limit=1] Age
+probe rweb.Item.count data get entity @e[tag=rweb,limit=1] Item.count
+probe rweb.OnGround data get entity @e[tag=rweb,limit=1] OnGround
+probe rweb.Health data get entity @e[tag=rweb,limit=1] Health
+probe rweb.Fire data get entity @e[tag=rweb,limit=1] Fire
+probe rslime.Pos data get entity @e[tag=rslime,limit=1] Pos
+probe rslime.Age data get entity @e[tag=rslime,limit=1] Age
+probe rslime.Item.count data get entity @e[tag=rslime,limit=1] Item.count
+probe rslime.OnGround data get entity @e[tag=rslime,limit=1] OnGround
+probe rslime.Health data get entity @e[tag=rslime,limit=1] Health
+probe rslime.Fire data get entity @e[tag=rslime,limit=1] Fire
+probe rcalm.Pos data get entity @e[tag=rcalm,limit=1] Pos
+probe rcalm.Age data get entity @e[tag=rcalm,limit=1] Age
+probe rcalm.Item.count data get entity @e[tag=rcalm,limit=1] Item.count
+probe rcalm.OnGround data get entity @e[tag=rcalm,limit=1] OnGround
+probe rcalm.Health data get entity @e[tag=rcalm,limit=1] Health
+probe rcalm.Fire data get entity @e[tag=rcalm,limit=1] Fire
+probe rother.count data get entity @e[tag=rother,limit=1] Item.count
+step 60
+cmd setblock 5090 -61 2 air
+cmd setblock 5111 -60 8 water
+cmd setblock 5090 -60 26 fire
+cmd setblock 5110 -61 32 hopper
+cmd setblock 5089 -60 38 piston[facing=east]
+cmd setblock 5089 -59 38 redstone_block
+cmd setblock 5111 -60 68 lava
+cmd data merge entity @e[tag=rlight,limit=1] {NoGravity:1b,Motion:[0d,0.1d,0d]}
+cmd setblock 5110 -60 80 cobweb
+cmd setblock 5110 -61 80 air
+cmd setblock 5090 -61 86 slime_block
+cmd tp @e[tag=rslime,limit=1] 5090.5 -56 86.5
+step 2
+cmd setblock 5110 -62 44 sticky_piston[facing=up]
+cmd setblock 5111 -62 44 redstone_block
+step 8
+cmd tp @e[tag=rmoved,limit=1] 5091.5 -57 50.5
+step 5
+cmd data merge entity @e[tag=rthrown,limit=1] {Motion:[0.2d,0.3d,0.1d]}
+step 15
+cmd data merge entity @e[tag=rjoins,limit=1] {PickupDelay:0s}
+step 170
