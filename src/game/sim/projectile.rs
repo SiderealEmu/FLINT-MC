@@ -2668,6 +2668,7 @@ impl Sim {
                     let from = super::shield::DamageFrom { shot: Some(by.id), ..super::shield::DamageFrom::at(by.pos, None) };
                     self.lend(by, |s| {
                         s.eng.damage_from = Some(from);
+                        s.note_direct_of(from.shot.unwrap_or_default()); // what the death message names if nobody threw it
                         s.hurt(t.id, harm, DamageKind::IndirectMagic, attacker, 0.0);
                     });
                 } else {
@@ -3246,7 +3247,11 @@ impl Sim {
         let play = |sim: &mut Sim, from: i32, pos: [f64; 3]| match own {
             Some(h) => sim.fx_sound_from(from, h, 7, pos),
             None => {
-                sim.sound_from(None, from, pos, sound, 1.0, 1.0, 7);
+                // (It goes along with what flies, which nobody has been shown yet.)
+                match from == id {
+                    true => sim.sound_from(None, from, pos, sound, 1.0, 1.0, 7),
+                    false => sim.mobs.at_sight.push(Event::SoundFrom { id: from, pos, java: sound, volume: 1.0, pitch: 1.0, source: 7 }),
+                }
                 sim.broadcast_near(pos, 16.0, Event::Sound { java: "", bedrock: bedrock_sound(sound), pos, volume: 1.0, pitch: 1.0 });
             }
         };
