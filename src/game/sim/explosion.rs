@@ -6,7 +6,7 @@
 //! cube's faces) pick the blocks, entities are hurt by how much of them the blast can see (both
 //! in blast.rs), and the blocks break with explosion loot.
 
-use super::blast::{self, Sight, rays, seen_percent, toll};
+use super::blast::{self, Reached, Sight, rays, seen_percent, toll};
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
@@ -147,6 +147,13 @@ pub(in crate::game) struct Special {
     pub silent: bool,
 }
 
+impl Special {
+    /// Whether all that is around counts as what it is, as for nearly every blast.
+    fn is_plain(&self) -> bool {
+        self.water_at.is_none() && !self.wither && !self.rails_safe && !self.portals_safe && self.blast.immune().is_none()
+    }
+}
+
 /// An entity the blast can reach.
 enum Target {
     Player(i32),
@@ -240,27 +247,30 @@ impl Sim {
         let cache = Cache::new(&world, center, power);
         // An enchantment's blast that is to leave blocks alone finds none, not even to set
         // on fire (`SimpleExplosionDamageCalculator.shouldBlockExplode`).
-        let sight = Sight::around(&world, center, power);
+        let sight = Sight::around(&world, center, power).map(Arc::new);
         let changes = world.block_changes();
-        let (blocks, empty) = if matches!(blast, Blast::Own(..)) && interaction == Interaction::None { (Vec::new(), None) } else { places_reached(&cache, sight.as_ref(), center, power, &special, &mut fastrand::Rng::new()) };
+        let none = matches!(blast, Blast::Own(..)) && interaction == Interaction::None;
+        let mut dice = fastrand::Rng::new();
+        // (Where there is one after the other, other cores walk the rays meanwhile.)
+        let rays = sight.as_ref().filter(|_| !none && special.is_plain()).and_then(|s| self.eng.blasts.begin(&world, s, center, power, &mut dice));
+        let reached = if none || rays.is_some() { Reached::default() } else { places_reached(&cache, sight.as_deref(), center, power, &special, &mut dice) };
         self.explosion_hurt_entities(&cache, sight, center, power, mode, source, by, special.damage, blast, special.source_in_water);
+        let reached = rays.map_or(reached, |r| r.finish());
         drop(cache);
         if mode == Mode::TriggerBlock {
             // `canTriggerBlocks`: a breeze's charges need mob griefing.
             if blast != Blast::BreezeWindCharge || self.rules.bool("mob_griefing") {
-                let mut order = blocks.clone();
+                let mut order = reached.all();
                 fastrand::shuffle(&mut order);
                 for p in order {
                     self.trigger_block(p);
                 }
             }
         } else if mode != Mode::Keep {
-            // (As long as nobody has changed a block.)
-            let empty = empty.filter(|_| world.block_changes() == changes);
-            self.explosion_break_blocks(&blocks, empty.as_deref(), power, mode, source, by, special.damage, drives_bees_out);
+            self.explosion_break_blocks(&reached, changes, power, mode, source, by, special.damage, drives_bees_out);
         }
         if fire {
-            for &p in &blocks {
+            for p in reached.all() {
                 if fastrand::i32(0..3) == 0 && registry().info(self.bs(p)).has(flag::AIR) && crate::data::behavior::solid_render(self.bs(rel(p, DOWN))) {
                     let s = self.fire_state_at(p);
                     self.set_and_update(p, s);
@@ -272,13 +282,13 @@ impl Sim {
         let small = power < 2.0 || mode == Mode::Keep;
         // (`Level.explode`: a silent source's blast makes no sound.)
         let silent = special.silent || source.is_some_and(|id| self.is_silent(id));
-        let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast, silent };
+        let ev = Event::Explosion { center, radius: power, blocks: reached.many as i32, small, blast, silent };
         // (To the level's players: whose body is gone is none of them.)
         let ev = Arc::new(ev);
         self.players.overhear(&ev);
         // (Who has their sounds shaped is told of the bang by itself, for plugins to hear of it.)
         let bang = (!silent && self.players.values().any(|p| p.tx.is_sifted())).then(|| plugin_sounds::bang(center, blast)).flatten();
-        let apart = bang.map(|sound| (Arc::new(Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast, silent: true }), Arc::new(sound)));
+        let apart = bang.map(|sound| (Arc::new(Event::Explosion { center, radius: power, blocks: reached.many as i32, small, blast, silent: true }), Arc::new(sound)));
         for p in self.players.values().filter(|p| !p.body_gone()) {
             let d = [p.snap.pos.x - center[0], p.snap.pos.y - center[1], p.snap.pos.z - center[2]];
             // (Mojang's server tells everybody who has the land: pillars of the End from 72 blocks.)
@@ -301,7 +311,7 @@ impl Sim {
 
     /// `ServerExplosion.hurtEntities`.
     #[allow(clippy::too_many_arguments)]
-    fn explosion_hurt_entities(&mut self, cache: &Cache, sight: Option<Sight>, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast, source_in_water: bool) {
+    fn explosion_hurt_entities(&mut self, cache: &Cache, sight: Option<Arc<Sight>>, center: [f64; 3], power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, blast: Blast, source_in_water: bool) {
         if power < 1e-5 {
             return;
         }
@@ -357,7 +367,7 @@ impl Sim {
         if found.is_empty() {
             return;
         }
-        let sight = sight.unwrap_or_else(|| Sight::new(cache.view.world(), center, &bodies));
+        let sight = sight.unwrap_or_else(|| Arc::new(Sight::new(cache.view.world(), center, &bodies)));
         let kind = blast_damage(damage, by).kind;
         for t in found {
             // Where it is by now: a boat that broke has let go of who sat in it. (Feet, box, and
@@ -507,37 +517,41 @@ impl Sim {
     }
 
     /// `ServerExplosion.interactWithBlocks`: in random order each block breaks with
-    /// explosion loot (merged into stacks of up to 16 per spot), TNT lights. `empty` tells of each
-    /// place whether nothing is there, if that is known.
+    /// explosion loot (merged into stacks of up to 16 per spot), TNT lights. `changes`: how many blocks had
+    /// been changed when it was looked at what is there.
     #[allow(clippy::too_many_arguments)]
-    fn explosion_break_blocks(&mut self, blocks: &[P], empty: Option<&[bool]>, power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, drives_bees_out: bool) {
+    fn explosion_break_blocks(&mut self, reached: &Reached, mut changes: u64, power: f32, mode: Mode, source: Option<i32>, by: Option<i32>, damage: Option<DamageKind>, drives_bees_out: bool) {
         // Plugins may keep some of the blocks (they are asked here, once, before the drops).
-        let (all, mut changes) = (blocks.len(), self.world.block_changes());
-        let (blocks, cause) = self.plugin_blast_blocks(blocks);
-        let empty = empty.filter(|e| e.len() == all && blocks.len() == all && self.world.block_changes() == changes);
-        let mut order: Vec<(P, bool)> = blocks.iter().enumerate().map(|(i, &p)| (p, empty.is_some_and(|e| e[i]))).collect();
+        let (blocks, cause) = self.plugin_blast_blocks(&reached.places);
+        let mut order = blocks.into_owned();
         fastrand::shuffle(&mut order);
-        // Places where something is that were empty. None: that is not known.
-        let mut filled = Some(Vec::new());
         let radius = (mode == Mode::DestroyWithDecay).then_some(power);
         let mut stacks: Vec<(P, ItemStack)> = Vec::new();
         // `getIndirectSourceEntity`: a player's own blast, TNT or shot brings experience out of ores. Crystals
         // and carts with TNT are nobody's.
         let nobodys = source.and_then(|s| self.mobs.list.get(&s)).is_some_and(|m| matches!(m.ty, ty::END_CRYSTAL | ty::TNT_MINECART));
         let players = !nobodys && by.is_some_and(|b| self.players.contains_key(&b));
-        for (p, was_empty) in order {
-            if was_empty {
-                // (Hardly ever does something come to where nothing was while the others break.)
-                let now = self.world.block_changes();
-                if now != changes {
-                    let new = self.world.blocks_changed_since(changes).map(|new| new.filter(|&p| self.bs(p) != ids::AIR).collect::<Vec<_>>());
-                    filled = filled.zip(new).map(|(filled, new)| [filled, new].concat());
-                    changes = now;
+        let mut next = 0;
+        loop {
+            // Hardly ever does something come to where nothing was, since then or while the others break. It is
+            // one more of them, whose turn is as likely to have been already as in any other order.
+            let now = self.world.block_changes();
+            if now != changes {
+                let there = |p: &P| reached.takes(*p) && self.bs(*p) != ids::AIR && !reached.places.contains(p);
+                let new: Vec<P> = match self.world.blocks_changed_since(changes) {
+                    Some(new) => new.filter(there).collect(),
+                    None => reached.all().into_iter().filter(there).collect(),
+                };
+                for p in new {
+                    let turn = fastrand::usize(0..=order.len());
+                    if turn >= next && !order.contains(&p) {
+                        order.insert(turn, p);
+                    }
                 }
-                if filled.as_ref().is_some_and(|f| !f.contains(&p)) {
-                    continue;
-                }
+                changes = now;
             }
+            let Some(&p) = order.get(next) else { break };
+            next += 1;
             let p = self.first_place(p);
             let state = self.bs(p);
             if registry().info(state).has(flag::AIR) {
@@ -737,18 +751,12 @@ enum TollKind {
     Stays,
 }
 
-/// `ServerExplosion.calculateExplodedPositions`, in no order that means something; and whether nothing
-/// is at each of them, if that is known. `sight`: what is around, if it has been looked at.
-fn places_reached(v: &Cache, sight: Option<&Sight>, center: [f64; 3], power: f32, special: &Special, dice: &mut fastrand::Rng) -> (Vec<P>, Option<Vec<bool>>) {
-    let &Special { water_at, blast, wither, rails_safe, portals_safe, .. } = special;
+/// `ServerExplosion.calculateExplodedPositions`. `sight`: what is around, if it has been looked at.
+fn places_reached(v: &Cache, sight: Option<&Sight>, center: [f64; 3], power: f32, special: &Special, dice: &mut fastrand::Rng) -> Reached {
     // (Nearly every blast: whatever is around counts as what it is.)
-    let plain = water_at.is_none() && !wither && !rails_safe && !portals_safe && blast.immune().is_none();
-    match sight.filter(|_| plain) {
-        Some(sight) => {
-            let found = blast::reached(v.view.world(), sight, center, power, dice);
-            (found.places, Some(found.empty))
-        }
-        None => (exploded_positions(v, center, power, special, dice), None),
+    match sight.filter(|_| special.is_plain()) {
+        Some(sight) => blast::reached(v.view.world(), sight, center, power, dice),
+        None => Reached::of(exploded_positions(v, center, power, special, dice)),
     }
 }
 
@@ -917,6 +925,7 @@ mod tests {
         let mut rng = fastrand::Rng::with_seed(17);
         let names = ["air", "air", "air", "stone", "dirt", "obsidian", "water", "lava", "oak_slab", "oak_fence", "rail", "nether_portal", "bedrock", "glass", "end_stone", "powder_snow", "scaffolding", "tall_grass"];
         let (mut reached, mut outside, mut seen) = (0, 0, [0; 3]);
+        let (mut blasts, mut shared) = (blast::Blasts::default(), 0);
         for round in 0..160 {
             // (Half of them as on an older processor.)
             blast::NARROW.set(round / 4 % 2 == 1);
@@ -950,9 +959,23 @@ mod tests {
                     l
                 };
                 let (mut dice, mut plain_dice) = (fastrand::Rng::with_seed(seed), fastrand::Rng::with_seed(seed));
-                let (ours, empty) = places_reached(&cache, Sight::around(&world, center, power).as_ref(), center, power, &special, &mut dice);
-                assert!(empty.is_none_or(|e| ours.iter().map(|p| world.get_block(p[0], p[1], p[2]) == ids::AIR).eq(e)), "round {round}");
-                let ours = sorted(ours);
+                let found = places_reached(&cache, Sight::around(&world, center, power).as_ref(), center, power, &special, &mut dice);
+                let ours = sorted(found.all());
+                let whole = |found: &Reached| {
+                    let there = |p: &&P| world.get_block(p[0], p[1], p[2]) != ids::AIR;
+                    let all = sorted(found.all());
+                    assert_eq!(found.many, all.len(), "round {round}");
+                    assert!(all.iter().filter(there).eq(sorted(found.places.clone()).iter().filter(there)), "round {round}");
+                };
+                whole(&found);
+                // And as helpers walk them.
+                let (begun, mut dice_there) = (Sight::around(&world, center, power).filter(|_| special.is_plain()).map(Arc::new), fastrand::Rng::with_seed(seed));
+                if let Some(rays) = begun.and_then(|s| blasts.begin(&world, &s, center, power, &mut dice_there)) {
+                    let found = rays.finish();
+                    whole(&found);
+                    assert!(sorted(found.all()) == ours, "round {round}: helpers find others");
+                    shared += 1;
+                }
                 let plain = sorted(plain_positions(&world, center, power, &special, &mut plain_dice));
                 assert!(ours == plain, "round {round}: power {power} at {center:?}, {special:?}: {} blocks, vanilla's walk has {}", ours.len(), plain.len());
                 assert_eq!(dice.u64(..), plain_dice.u64(..), "round {round}");
@@ -988,6 +1011,7 @@ mod tests {
                 }
             }
         }
+        assert!(shared > 50 || crate::game::crew::crew().helpers() == 0, "helpers had {shared} blasts");
         assert!(seen.iter().all(|&n| n > 500), "{seen:?} bodies hidden, half hidden, seen");
         assert!(reached > 100_000 && outside > 1_000, "{reached} blocks, {outside} of them far away");
     }

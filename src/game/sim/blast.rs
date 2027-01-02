@@ -11,6 +11,8 @@
 //! - `Sight`: a bit for every place where something solid may be. Mostly there is none between a
 //!   body and the middle, which a few ands tell for all lines at once; else they walk as in vanilla,
 //!   but eight side by side, and look at a block's shape only where there is one.
+//! - `Desk`: in a tick with many blasts other cores walk the rays, while the game's own sees to the
+//!   bodies. What the rays go through has been read before, so nothing that happens meanwhile matters to them.
 
 use super::explosion::resistance;
 use super::update::P;
@@ -21,7 +23,11 @@ use crate::game::mob::view::{self, BlockView};
 use crate::game::physics::{Aabb, Whole};
 use crate::world::World;
 use crate::world::bulk::KEEP;
-use std::sync::OnceLock;
+use parking_lot::Mutex;
+use std::ops::Range;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
 /// So many rays go side by side.
 const LANES: usize = 8;
@@ -127,10 +133,38 @@ fn build(kinds: &[u8], state: u16) -> u8 {
 }
 
 /// The places a blast takes.
+#[derive(Default)]
 pub(super) struct Reached {
+    /// Those where something was, but maybe also some (if it is not a plain blast: all) where nothing was.
     pub places: Vec<P>,
-    /// Whether nothing was at each of them.
-    pub empty: Vec<bool>,
+    /// How many there are with all others.
+    pub many: usize,
+    /// All of them: where the cube begins that they lie in, how wide it is, and a 1 for each.
+    marks: (P, i32, Vec<u8>),
+}
+
+impl Reached {
+    /// Of all these places it is not known whether something is there.
+    pub fn of(places: Vec<P>) -> Reached {
+        Reached { many: places.len(), places, ..Reached::default() }
+    }
+
+    /// Whether the blast takes a place that `places` may not have.
+    pub fn takes(&self, p: P) -> bool {
+        let (lo, side, marks) = &self.marks;
+        let at: P = std::array::from_fn(|a| p[a] - lo[a]);
+        at.iter().all(|c| (0..*side).contains(c)) && marks[((at[1] * side + at[2]) * side + at[0]) as usize] != 0
+    }
+
+    /// All of them.
+    pub fn all(&self) -> Vec<P> {
+        let (lo, side, marks) = &self.marks;
+        if marks.is_empty() {
+            return self.places.clone();
+        }
+        let side = *side as usize;
+        marks.iter().enumerate().filter(|m| *m.1 != 0).map(|(i, _)| [lo[0] + (i % side) as i32, lo[1] + (i / (side * side)) as i32, lo[2] + (i / side % side) as i32]).collect()
+    }
 }
 
 /// So many steps rays of this power take at most, and how far they lead.
@@ -141,9 +175,24 @@ fn steps(power: f32) -> (usize, i32) {
 }
 
 /// `ServerExplosion.calculateExplodedPositions` of a plain blast, among what `Sight::around` has seen:
-/// every place it takes, by height, z and x (whoever goes through them shuffles them first).
+/// every place it takes.
 pub(super) fn reached(world: &World, sight: &Sight, center: [f64; 3], power: f32, dice: &mut fastrand::Rng) -> Reached {
     let steps = steps(power).0;
+    let costs = costs(world.dim, sight);
+    let left = left(power, dice);
+    let mut gone = vec![0u8; costs.len()];
+    let walk = Walk { lo: sight.lo, side: sight.wide, center, steps };
+    walk.go_all(&costs, &left, 0..RAYS / LANES, &mut gone);
+    walk.places(gone, sight)
+}
+
+/// What each ray starts with.
+fn left(power: f32, dice: &mut fastrand::Rng) -> [f32; RAYS] {
+    std::array::from_fn(|_| power * (0.7 + dice.f32() * 0.6))
+}
+
+/// What a step takes from a ray at each of the places `Sight::around` has seen.
+fn costs(dim: crate::world::dim::Dim, sight: &Sight) -> Vec<f32> {
     // (`around` has made it as wide as it is high and deep.)
     let side = sight.wide as usize;
     let (layer, all) = (side * side, side * side * side);
@@ -155,23 +204,186 @@ pub(super) fn reached(world: &World, sight: &Sight, center: [f64; 3], power: f32
         }
     }
     for (y, costs) in (sight.lo[1]..).zip(costs.chunks_exact_mut(layer)) {
-        if !world.dim.contains_y(y) {
+        if !dim.contains_y(y) {
             // (Rays end there.)
             costs.fill(f32::INFINITY);
         }
     }
-    let mut left = [0.0; RAYS];
-    left.iter_mut().for_each(|l| *l = power * (0.7 + dice.f32() * 0.6));
-    let mut gone = vec![0u8; all];
-    let walk = Walk { lo: sight.lo, side: side as i32, center, steps };
-    #[cfg(target_arch = "x86_64")]
-    if is_wide() {
-        // SAFETY: this processor can do it.
-        unsafe { walk.go_wide(&costs, &left, &mut gone) };
-        return walk.places(&gone, sight);
+    costs
+}
+
+/// So many of the rays that go side by side are one piece of work.
+const PIECE: usize = 13;
+const PIECES: usize = (RAYS / LANES).div_ceil(PIECE);
+
+/// The rays of one blast, walked by whoever has time.
+pub(super) struct Rays {
+    sight: Arc<Sight>,
+    dim: crate::world::dim::Dim,
+    walk: Walk,
+    left: [f32; RAYS],
+    costs: OnceLock<Vec<f32>>,
+    /// A byte for each place, eight to a number.
+    gone: Vec<AtomicU64>,
+    next: AtomicUsize,
+    done: AtomicUsize,
+}
+
+impl Rays {
+    /// The same as `reached`, which is to be had from `finish`.
+    fn new(world: &World, sight: Arc<Sight>, center: [f64; 3], power: f32, dice: &mut fastrand::Rng) -> Rays {
+        let walk = Walk { lo: sight.lo, side: sight.wide, center, steps: steps(power).0 };
+        let gone = (0..sight.states.len().div_ceil(8)).map(|_| AtomicU64::new(0)).collect();
+        Rays { dim: world.dim, walk, left: left(power, dice), costs: OnceLock::new(), gone, next: AtomicUsize::new(0), done: AtomicUsize::new(0), sight }
     }
-    walk.go::<{ cfg!(not(target_arch = "x86_64")) }>(&costs, &left, &mut gone);
-    walk.places(&gone, sight)
+
+    /// Take piece after piece, until none is left.
+    fn work(&self) {
+        let (mut gone, mut pieces) = (Vec::new(), 0);
+        loop {
+            let piece = self.next.fetch_add(1, Ordering::Relaxed);
+            if piece >= PIECES {
+                break;
+            }
+            pieces += 1;
+            let make = || costs(self.dim, &self.sight);
+            // (Who has the first piece makes it, in some microseconds: nobody goes to sleep for that.)
+            let costs = if piece == 0 {
+                self.costs.get_or_init(make)
+            } else {
+                let soon = (0..1 << 12).find_map(|_| {
+                    let there = self.costs.get();
+                    if there.is_none() {
+                        std::hint::spin_loop();
+                    }
+                    there
+                });
+                soon.unwrap_or_else(|| self.costs.get_or_init(make))
+            };
+            gone.resize(self.gone.len() * 8, 0);
+            self.walk.go_all(costs, &self.left, piece * PIECE..((piece + 1) * PIECE).min(RAYS / LANES), &mut gone);
+        }
+        if pieces == 0 {
+            return;
+        }
+        for (all, mine) in self.gone.iter().zip(gone.as_chunks::<8>().0) {
+            let mine = u64::from_ne_bytes(*mine);
+            if mine != 0 {
+                all.fetch_or(mine, Ordering::Relaxed);
+            }
+        }
+        self.done.fetch_add(pieces, Ordering::Release);
+    }
+
+    /// What they have reached. The caller does what nobody has begun with.
+    pub fn finish(&self) -> Reached {
+        self.work();
+        let mut asked = 0u64;
+        while self.done.load(Ordering::Acquire) < PIECES {
+            asked += 1;
+            // (A helper that the system has put aside is back in a moment.)
+            if asked < 1000 { std::hint::spin_loop() } else { std::thread::yield_now() }
+            assert!(asked < 1 << 32, "the rays of a blast never end");
+        }
+        let mut gone = vec![0u8; self.gone.len() * 8];
+        for (to, from) in gone.as_chunks_mut::<8>().0.iter_mut().zip(&self.gone) {
+            *to = from.load(Ordering::Relaxed).to_ne_bytes();
+        }
+        gone.truncate(self.sight.states.len());
+        self.walk.places(gone, &self.sight)
+    }
+}
+
+/// Where helpers wait for the next blast while there is one after the other. They go as soon as none has come
+/// for a while, or the game is through with them: a core that only waits is taken from others.
+#[derive(Default)]
+pub(super) struct Desk {
+    rays: Mutex<Option<Arc<Rays>>>,
+    /// How many there have been.
+    number: AtomicUsize,
+    /// How many helpers are on their way or here.
+    here: AtomicUsize,
+    closed: AtomicBool,
+}
+
+/// So many blasts in a tick are worth it.
+const MANY: u32 = 4;
+/// So many helpers at most: more hardly find a piece to do.
+const HELPERS: usize = 3;
+/// How long they wait.
+const PATIENCE: Duration = Duration::from_micros(400);
+
+impl Desk {
+    /// Lay out the rays of a blast.
+    fn put(self: &Arc<Self>, rays: Arc<Rays>) {
+        *self.rays.lock() = Some(rays);
+        self.number.fetch_add(1, Ordering::Release);
+        let crew = crate::game::crew::crew();
+        // (The others have work of their own.)
+        let most = crew.helpers().div_ceil(2).min(HELPERS);
+        let missing = most.saturating_sub(self.here.load(Ordering::Relaxed));
+        if missing > 0 {
+            self.here.fetch_add(missing, Ordering::Relaxed);
+            let desk = self.clone();
+            crew.soon(missing, move |_| {
+                desk.help();
+                desk.here.fetch_sub(1, Ordering::Relaxed);
+            });
+        }
+    }
+
+    fn help(&self) {
+        let (mut done, mut since) = (0, Instant::now());
+        while !self.closed.load(Ordering::Relaxed) {
+            let number = self.number.load(Ordering::Acquire);
+            if number == done {
+                (0..32).for_each(|_| std::hint::spin_loop());
+                if since.elapsed() > PATIENCE {
+                    return;
+                }
+                continue;
+            }
+            let rays = self.rays.lock().clone();
+            if let Some(rays) = rays {
+                rays.work();
+            }
+            (done, since) = (number, Instant::now());
+        }
+    }
+}
+
+/// The blasts of a tick.
+#[derive(Default)]
+pub(in crate::game) struct Blasts {
+    many: u32,
+    desk: Option<Arc<Desk>>,
+}
+
+impl Blasts {
+    /// Begin with the rays of a plain blast among what `Sight::around` has seen, if others can walk them.
+    pub(super) fn begin(&mut self, world: &World, sight: &Arc<Sight>, center: [f64; 3], power: f32, dice: &mut fastrand::Rng) -> Option<Arc<Rays>> {
+        self.many += 1;
+        if self.many < MANY || crate::game::crew::crew().helpers() == 0 {
+            return None;
+        }
+        let rays = Arc::new(Rays::new(world, sight.clone(), center, power, dice));
+        self.desk.get_or_insert_default().put(rays.clone());
+        Some(rays)
+    }
+
+    /// There are no more in this tick.
+    pub(super) fn end(&mut self) {
+        self.many = 0;
+        if let Some(d) = self.desk.take() {
+            d.closed.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Drop for Blasts {
+    fn drop(&mut self) {
+        self.end();
+    }
 }
 
 struct Walk {
@@ -184,20 +396,29 @@ struct Walk {
 }
 
 impl Walk {
-    #[cfg(target_arch = "x86_64")]
-    #[target_feature(enable = "avx2")]
-    fn go_wide(&self, costs: &[f32], left: &[f32; RAYS], gone: &mut [u8]) {
-        self.go::<true>(costs, left, gone);
+    /// Marks the places that these rays (by eights) get through with something left.
+    fn go_all(&self, costs: &[f32], left: &[f32; RAYS], rays: Range<usize>, gone: &mut [u8]) {
+        #[cfg(target_arch = "x86_64")]
+        if is_wide() {
+            // SAFETY: this processor can do it.
+            return unsafe { self.go_wide(costs, left, rays, gone) };
+        }
+        self.go::<{ cfg!(not(target_arch = "x86_64")) }>(costs, left, rays, gone);
     }
 
-    /// Marks the places that rays get through with something left. `ROUNDS`: the processor rounds
-    /// numbers down by itself.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn go_wide(&self, costs: &[f32], left: &[f32; RAYS], rays: Range<usize>, gone: &mut [u8]) {
+        self.go::<true>(costs, left, rays, gone);
+    }
+
+    /// `ROUNDS`: the processor rounds numbers down by itself.
     #[inline(always)]
-    fn go<const ROUNDS: bool>(&self, costs: &[f32], left: &[f32; RAYS], gone: &mut [u8]) {
+    fn go<const ROUNDS: bool>(&self, costs: &[f32], left: &[f32; RAYS], rays: Range<usize>, gone: &mut [u8]) {
         let (lo, side) = (self.lo.map(|l| l as f64), self.side as f64);
         let below = |c: f64| if ROUNDS { c.floor() } else { floor(c) };
         let mut way = [[0u32; LANES]; MOST_STEPS];
-        for (step, left) in lanes().iter().zip(left.as_chunks::<LANES>().0) {
+        for (step, left) in lanes()[rays.clone()].iter().zip(&left.as_chunks::<LANES>().0[rays]) {
             let [mut x, mut y, mut z] = self.center.map(|c| [c; LANES]);
             let mut left = *left;
             // Where they go, and how many steps each gets through with something left.
@@ -238,19 +459,23 @@ impl Walk {
     }
 
     /// The marked places.
-    fn places(&self, gone: &[u8], sight: &Sight) -> Reached {
+    fn places(&self, gone: Vec<u8>, sight: &Sight) -> Reached {
         let side = self.side as usize;
-        let mut out = Reached { places: Vec::with_capacity(512), empty: Vec::with_capacity(512) };
-        for (row, (gone, states)) in gone.chunks_exact(side).zip(sight.states.chunks_exact(side)).enumerate() {
-            if gone.iter().fold(0, |any, g| any | g) == 0 {
-                continue;
-            }
-            let (y, z) = (self.lo[1] + (row / side) as i32, self.lo[2] + (row % side) as i32);
-            for ((x, _), &state) in (self.lo[0]..).zip(gone).zip(states).filter(|((_, g), _)| **g != 0) {
-                out.places.push([x, y, z]);
-                out.empty.push(state == AIR);
+        let mut out = Reached { places: Vec::with_capacity(64), ..Reached::default() };
+        // (Eight at a time: to most places no ray comes, and mostly nothing is where one does.)
+        let (marks, rest) = gone.as_chunks::<8>();
+        let marks = marks.iter().map(|m| u64::from_le_bytes(*m)).chain([rest.iter().rev().fold(0, |all, &m| all << 8 | m as u64)]);
+        for (from, mut left) in (0..).step_by(8).zip(marks) {
+            out.many += left.count_ones() as usize;
+            while left != 0 {
+                let i: usize = from + left.trailing_zeros() as usize / 8;
+                left &= left - 1;
+                if sight.states[i] != AIR {
+                    out.places.push([self.lo[0] + (i % side) as i32, self.lo[1] + (i / (side * side)) as i32, self.lo[2] + (i / side % side) as i32]);
+                }
             }
         }
+        out.marks = (self.lo, self.side, gone);
         out
     }
 }
