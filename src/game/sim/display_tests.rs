@@ -217,3 +217,202 @@ fn a_text_that_comes_out_empty_is_the_one_a_display_has_anyway() {
     s.console_command("data merge entity @e[type=text_display,limit=1,sort=arbitrary,nbt={text:{color:\"red\"}}] {text:\"\"}", false);
     assert_eq!((told(&s, d), s.mobs.list[&d].data.dirty >> meta::TEXT_DISPLAY_TEXT & 1), (0, 1));
 }
+
+/// A Java client's displays, by the number it has for each: where, how it is turned, and its data. It lets
+/// one take over from another as `conn::shown` does, and keeps which number is whose.
+#[derive(Default)]
+struct Client {
+    bodies: HashMap<i32, Body>,
+    whose: HashMap<i32, i32>,
+    /// Those that are not drawn and wait for others to take over.
+    waiting: HashMap<i32, i32>,
+    took_over: usize,
+    after_a_wait: usize,
+}
+
+struct Body {
+    uuid: uuid::Uuid,
+    at: [i64; 3],
+    turn: [u8; 2],
+    vals: Vec<crate::game::mob::data::Value>,
+}
+
+/// As clients keep places that they are moved to (`VecDeltaCodec`).
+fn steps(at: [f64; 3]) -> [i64; 3] {
+    at.map(|v| (v * 4096.0 + 0.5).floor() as i64)
+}
+
+impl Client {
+    fn hears(&mut self, rx: &mut Rx) {
+        while let Ok(ev) = rx.try_recv() {
+            match &*ev {
+                Event::MobsShown(list) => {
+                    for m in list {
+                        if self.whose.contains_key(&m.id) {
+                            continue;
+                        }
+                        let waited = m.instead.and_then(|(old, _)| self.waiting.remove(&old));
+                        if let Some((old, at)) = m.instead
+                            && let Some(body) = waited.or_else(|| self.whose.remove(&old))
+                        {
+                            let b = self.bodies.get_mut(&body).unwrap();
+                            if waited.is_some() {
+                                b.vals[meta::DISPLAY_VIEW_RANGE as usize] = m.data.get(meta::DISPLAY_VIEW_RANGE).clone();
+                                self.after_a_wait += 1;
+                            }
+                            assert_eq!(b.at, steps(at), "it is moved from where it is");
+                            assert!((0..3).all(|k| (steps(m.pos)[k] - b.at[k]).abs() <= 32767), "a short way");
+                            b.at = steps(m.pos);
+                            self.whose.insert(m.id, body);
+                            self.took_over += 1;
+                            continue;
+                        }
+                        let turn = [m.yaw, m.pitch].map(crate::game::mob::track::pack_degrees);
+                        assert!(self.bodies.insert(m.id, Body { uuid: m.uuid, at: steps(m.pos), turn, vals: m.data.vals.iter().cloned().collect() }).is_none(), "two with one number");
+                        self.whose.insert(m.id, m.id);
+                    }
+                }
+                Event::MobsWait(list) => {
+                    for id in list {
+                        if let Some(body) = self.whose.remove(id) {
+                            self.waiting.insert(*id, body);
+                        }
+                    }
+                }
+                Event::MobsHidden(list) => {
+                    for body in list.iter().filter_map(|id| self.whose.remove(id)) {
+                        self.bodies.remove(&body).unwrap();
+                    }
+                }
+                Event::MobUpdates(list) => {
+                    for u in list.iter() {
+                        let Some(b) = self.whose.get(&u.id()).and_then(|b| self.bodies.get_mut(b)) else { continue };
+                        match u {
+                            MobUpdate::Move { to, pos, rot, sync, yaw, pitch, .. } => {
+                                if *pos || *sync {
+                                    b.at = steps(*to);
+                                }
+                                if *rot || *sync {
+                                    b.turn = [*yaw, *pitch].map(crate::game::mob::track::pack_degrees);
+                                }
+                            }
+                            MobUpdate::Data { data, dirty, .. } => (0..b.vals.len()).filter(|i| dirty >> i & 1 != 0).for_each(|i| b.vals[i] = data.get(i as u8).clone()),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Displays come and go by the dozen, move, change, get on things and into teams: a client to which some are
+/// old ones put elsewhere draws just what there is, each where it is.
+#[test]
+fn displays_that_take_over_look_like_new_ones() {
+    let (mut s, player, rx) = world("display_stand_in");
+    // (Who sees only some of them.)
+    let (other, rx2) = join(&mut s, [190.5, -60.0, 8.5]);
+    s.console_command("team add smoke", false);
+    let mut clients = [(player, rx, Client::default()), (other, rx2, Client::default())];
+    let mut rng = fastrand::Rng::with_seed(28);
+    let looks = [
+        "{item:{id:stone}}",
+        "{item:{id:stone},Rotation:[90f,0f]}",
+        "{item:{id:dirt},transformation:{left_rotation:[0f,1f,0f,0f],right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[3f,3f,3f]}}",
+        "{item:{id:stone},interpolation_duration:4}",
+        "{item:{id:stone},teleport_duration:2}",
+    ];
+    let mut live: Vec<i32> = Vec::new();
+    let mut apart = 0;
+    for tick in 0..400 {
+        for _ in 0..rng.usize(0..14) {
+            if !live.is_empty() {
+                let id = live.swap_remove(rng.usize(..live.len()));
+                // (Changed in the tick it goes: nobody heard.)
+                if rng.u8(..8) == 0 {
+                    s.mobs.list.get_mut(&id).unwrap().data.set_float(meta::DISPLAY_VIEW_RANGE, 5.0);
+                }
+                s.mobs.list.get_mut(&id).unwrap().removed = true;
+            }
+        }
+        for _ in 0..rng.usize(0..15) {
+            let at = [rng.f64() * 90.0 - 10.0, -60.0 + rng.f64() * 4.0, rng.f64() * 14.0];
+            let kind = if rng.u8(..6) == 0 { ("block_display", "{block_state:{Name:stone}}") } else { ("item_display", looks[rng.usize(..looks.len())]) };
+            live.push(s.summon_nbt(kind.0, at, &nbt(kind.1)).unwrap());
+        }
+        for &id in &live {
+            let m = s.mobs.list.get_mut(&id).unwrap();
+            match rng.u8(..40) {
+                0 => m.pos[0] += rng.f64() * 12.0,
+                1 => m.yaw = rng.f32() * 360.0,
+                2 => m.data.set_float(meta::DISPLAY_VIEW_RANGE, 1.0 + rng.u8(..2) as f32),
+                _ => {}
+            }
+        }
+        if live.len() > 3 && tick % 9 == 0 {
+            let (a, b) = (live[0], live[1]);
+            match tick % 27 {
+                0 => _ = s.start_riding(a, b, true),
+                9 => {
+                    let name = s.mobs.list[&a].uuid.to_string();
+                    s.join_team(&name, "smoke");
+                }
+                _ => _ = s.start_riding(player, b, true),
+            }
+        }
+        s.track_mobs();
+        for (p, rx, c) in &mut clients {
+            c.hears(rx);
+            let seen = &s.mobs.seen[p];
+            let has: std::collections::BTreeSet<i32> = c.whose.keys().copied().collect();
+            assert!(has.iter().eq(seen.iter()), "tick {tick}: {has:?} {seen:?}");
+            assert_eq!(c.bodies.len(), seen.len() + c.waiting.len(), "nobody stays behind");
+            for id in seen {
+                let (m, b) = (&s.mobs.list[id], &c.bodies[&c.whose[id]]);
+                // (Clients find out by themselves where a rider is.)
+                if m.vehicle.is_none() {
+                    assert_eq!(b.at, steps(m.tracker.base), "tick {tick}: {id}");
+                }
+                assert_eq!(b.turn, [m.tracker.yaw, m.tracker.pitch]);
+                let now = m.data.snapshot();
+                assert!(b.vals.iter().zip(now.vals.iter()).all(|(a, b)| a.same(b)), "tick {tick}: {id} looks like something else");
+                // Whoever is known by more than its looks has its own number.
+                if m.vehicle.is_some() || !m.passengers.is_empty() || m.team.is_some() {
+                    assert_eq!((c.whose[id], b.uuid), (*id, m.uuid));
+                    apart += 1;
+                }
+            }
+        }
+    }
+    assert!(s.mobs.seen[&other].len() < s.mobs.seen[&player].len());
+    let n = clients.iter().map(|c| [c.2.took_over - c.2.after_a_wait, c.2.after_a_wait]).collect::<Vec<_>>();
+    assert!(n.iter().flatten().all(|&n| n > 50) && apart > 50, "{n:?} took over at once and after a wait, {apart} by themselves");
+}
+
+/// Who comes where another just went has the other's place on the client, and where somebody sits down on it, its
+/// own again before that is told.
+#[test]
+fn one_to_sit_on_is_itself_again() {
+    let (mut s, player, mut rx) = world("display_itself");
+    let mut c = Client::default();
+    let old = summon(&mut s, "item_display", "{item:{id:stone}}");
+    step(&mut s, 2);
+    c.hears(&mut rx);
+    s.mobs.list.get_mut(&old).unwrap().removed = true;
+    let new = summon(&mut s, "item_display", "{item:{id:stone}}");
+    s.track_mobs();
+    c.hears(&mut rx);
+    assert_eq!(c.whose, HashMap::from([(new, old)]));
+    s.start_riding(player, new, true);
+    let mut itself = false;
+    while let Ok(ev) = rx.try_recv() {
+        match &*ev {
+            Event::MobsShown(l) => itself |= l.iter().any(|m| m.id == new && m.instead.is_none()),
+            Event::Riders { vehicle, .. } => assert!(itself || *vehicle != new, "it is told who sits there before it is itself"),
+            _ => {}
+        }
+    }
+    assert!(itself && !s.mobs.list[&new].tracker.stands_in);
+}

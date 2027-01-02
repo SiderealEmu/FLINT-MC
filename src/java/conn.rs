@@ -1834,6 +1834,8 @@ struct Play {
     looks: FxHashMap<i32, Arc<crate::game::effect::Look>>,
     /// Mobs this client was shown.
     mobs: shown::Ids,
+    /// Those of them that it has under another name.
+    bodies: shown::Bodies,
     sneaking: bool,
     /// The plugin block the server is digging for this player (`plugin_blocks`), the one
     /// it just broke that way, and the player's real block breaking speed (base and
@@ -2018,6 +2020,7 @@ impl Play {
             riders: Default::default(),
             looks: FxHashMap::from_iter([(join.id, Arc::new(crate::game::effect::Look { health: 20.0, ..Default::default() }))]),
             mobs: Default::default(),
+            bodies: Default::default(),
             scene: None,
             sneaking: false,
             slow_dig: None,
@@ -2321,6 +2324,7 @@ impl Play {
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
+        self.bodies.clear();
         self.on_bodies.clear();
         self.riders.clear();
         self.tune.throttle.clear();
@@ -5075,7 +5079,7 @@ impl Play {
             Event::MobsShown(list) => {
                 let last = crate::game::mob::track::last_riders(list.iter().filter(|m| !self.mobs.contains(&m.id)));
                 for m in list {
-                    if !self.mobs.insert(m.id) {
+                    if !self.mobs.insert(m.id) || self.stands_in(m) {
                         continue;
                     }
                     self.c.send(cb::ADD_ENTITY, |b| super::mobs::add_entity(b, m));
@@ -5088,11 +5092,13 @@ impl Play {
                 }
                 self.knows_mount();
             }
+            Event::MobsWait(list) => self.let_wait(list),
             Event::MobsHidden(list) => {
                 self.undress(list);
-                let gone: Vec<i32> = list.iter().copied().filter(|id| self.mobs.remove(id)).collect();
-                for id in &gone {
+                let mut gone: Vec<i32> = list.iter().copied().filter(|id| self.mobs.remove(id)).collect();
+                for id in &mut gone {
                     self.tune.throttle.forget(*id);
+                    *id = self.bodies.take(*id);
                 }
                 if !gone.is_empty() {
                     self.c.send(cb::REMOVE_ENTITIES, |b| {
@@ -5104,12 +5110,22 @@ impl Play {
                 }
             }
             Event::MobUpdates(list) => {
+                self.send_away();
                 let (full, threshold) = (self.tune.full_detail(), self.c.wr.threshold());
                 let wire = list.wire.get_or_init(|| super::mobs::updates(list, threshold));
                 let (mut run, mut shown) = (0..0, self.mobs.walk());
                 let (now, mut first) = (std::time::Instant::now(), Vec::new());
                 for (i, u) in list.iter().enumerate() {
                     if !shown(u.id()) {
+                        continue;
+                    }
+                    if self.bodies.has(u.id()) {
+                        let mut u = u.clone();
+                        *u.id_mut() = self.bodies.of(u.id());
+                        if let Some((pid, body)) = super::mobs::update(&u) {
+                            self.c.wr.end_shared(wire, &mut run);
+                            self.c.send(pid, |b| b.extend_from_slice(&body));
+                        }
                         continue;
                     }
                     let passes = full || self.tune.passes(u, self.pos, now, &mut first);
@@ -5139,7 +5155,7 @@ impl Play {
             Event::SoundFrom { id, java, volume, pitch, source, .. } => self.c.send(cb::SOUND_ENTITY, |b| {
                 sounds::put_sound(b, java);
                 b.var(*source as i32);
-                b.var(*id);
+                b.var(self.bodies.of(*id));
                 b.f32_be(*volume);
                 b.f32_be(*pitch);
                 b.i64_be(fastrand::i64(..));

@@ -1,6 +1,7 @@
 // The hearts of a mount on a Bedrock client's screen (SetHud, element 10): away while its player
 // sits on something that isn't alive (a display is an armor stand or a fox to it), there on a horse,
 // and never put back against /hud. Displays are what plugins let players sit on.
+// And how players get off: a plugin's seat is not left by the jump key, as on Java.
 // A scripted client reads the packets but draws nothing.
 // usage: node bseat.js <port> <rcon port> [rcon password]   (offline mode, flat world, operator rcon)
 const bedrock = require('bedrock-protocol')
@@ -107,6 +108,47 @@ async function main() {
   check('what /hud hid stays hidden after sitting', hidden, seen)
   await say('/hud @s reset horse_health')
   check('until /hud puts it back', !hidden, seen)
+
+  // The jump key is the plugin's on a seat (its game gets off boats by it); sneaking gets off, and
+  // so does a touch screen's button, which asks without a key.
+  let held = [], tick = 1n
+  const at0 = me.player_position, still = { x: 0, z: 0 }
+  setInterval(() => c.queue('player_auth_input', {
+    pitch: 0, yaw: 0, position: at0, move_vector: still, head_yaw: 0, input_data: held, input_mode: 'game_pad', play_mode: 'normal', interaction_model: 'crosshair',
+    interact_rotation: still, tick: tick++, delta: { x: 0, y: 0, z: 0 }, transaction: undefined, item_stack_request: undefined, block_action: undefined,
+    vehicle_rotation: undefined, predicted_vehicle: undefined, analogue_move_vector: still, camera_orientation: { x: 0, y: 0, z: 1 }, raw_move_vector: still
+  }), 50)
+  let free = false
+  c.on('packet', d => {
+    if (d.data.name !== 'set_entity_data') return
+    // (Bit 123 - 64: minecraft-data's names are one off, see bskeleton.js.)
+    if ((d.data.params.metadata || []).some(m => m.key === 'flags_extended' && m.value && m.value.body_rotation_always_follows_head)) free = true
+  })
+  const off = () => c.queue('interact', { action_id: 'leave_vehicle', target_entity_id: 0n, has_position: false })
+  const sits = async () => /\d/.test(await cmd(`execute as ${NAME} on vehicle run data get entity @s Pos`))
+  for (const kind of ['text_display', 'block_display', 'item_display', 'interaction']) {
+    const nbt = kind === 'block_display' ? '{Tags:["seat"],block_state:{Name:"minecraft:stone"}}' : undefined
+    free = false
+    await ride(kind, nbt); await sleep(200)
+    check(`${kind}: getting off is for the server to say`, free, free)
+    for (const [how, ahead] of [['before', 0], ['after', 120]]) {
+      seen = []
+      if (ahead) { held = ['jump_down', 'jumping']; await sleep(ahead) }
+      off(); held = ['jump_down', 'jumping']; await sleep(300)
+      held = []; await sleep(200)
+      check(`${kind}: jump stays seated (asked ${how} the key)`, await sits() && seen.join() === 'on', seen)
+    }
+    off(); await sleep(300)
+    check(`${kind}: a button to get off does`, !await sits(), seen)
+    await cmd('kill @e[tag=seat]'); await sleep(1200)
+    await ride(kind, nbt)
+    held = ['sneaking', 'sneak_down']; await sleep(300); held = []; await sleep(200)
+    check(`${kind}: sneaking gets off`, !await sits(), seen)
+    await cmd('kill @e[tag=seat]'); await sleep(1200)
+  }
+  await ride('minecart')
+  held = ['jump_down', 'jumping']; off(); await sleep(300); held = []
+  check('a minecart is left by the jump key as ever', !await sits(), seen)
 
   console.log(bad ? `${bad} FAILED` : 'ALL PASS')
   process.exit(bad ? 1 : 0)

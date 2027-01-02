@@ -89,6 +89,8 @@ pub(super) struct Mobs {
     /// The mobs with a shape of their own, and how many client entities each has beside its
     /// own on Java (`mob::body`).
     pub bodies: BTreeMap<i32, i32>,
+    /// The displays that went, for others to take over from them on Java clients.
+    stand_ins: mob::decor::stand_in::StandIns,
     /// Item frames by the block they hang in (`sim/decor.rs`: comparators look them up).
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The maps in frames, in the ticks in which players are told of them (`note_framed_maps`).
@@ -191,6 +193,9 @@ impl Mobs {
         deal.tree(&mut self.frames, to, |l| &mut l.mobs.frames);
         deal.ids(&mut self.unseated, |id| *id, to, |l| &mut l.mobs.unseated);
         deal.ids(&mut self.unheard, |id| *id, to, |l| &mut l.mobs.unheard);
+        let block = |at: [f64; 3]| at.map(|v| v.floor() as i32);
+        deal.list(&mut self.stand_ins.left, |l| block(l.at), to, |l| &mut l.mobs.stand_ins.left);
+        deal.list(&mut self.stand_ins.came, |c| block(c.at), to, |l| &mut l.mobs.stand_ins.came);
         deal.list(&mut self.changed, |c| c.at, to, |l| &mut l.mobs.changed);
         deal.list(&mut self.came_and_went, |c| [c.1.0 << 4, 0, c.1.1 << 4], to, |l| &mut l.mobs.came_and_went);
         deal.ids(&mut self.at_sight, whose, to, |l| &mut l.mobs.at_sight);
@@ -2962,6 +2967,10 @@ impl Sim {
             if let Some(m) = self.mobs.list.remove(id) {
                 // A destroyed mob's scores and team place go with it (commands/scores.rs).
                 let away = self.mobs.saved_away.contains(id);
+                // (Who looks through its eyes is not to go along with another.)
+                if self.cmd.cameras.values().all(|t| t != id) {
+                    self.mobs.stand_ins.leaves(&m, self.tick);
+                }
                 self.scores_mob_gone(*id, m.uuid, m.team.is_some());
                 if !away {
                     self.mobs.shades.gone(m.uuid);
@@ -2978,7 +2987,7 @@ impl Sim {
         let refused = std::mem::take(&mut self.mobs.list.rest.refused);
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_busy(|id, m, out: &mut Vec<_>| {
-            let stirs = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.unheard;
+            let stirs = m.tracker.stands_in && mob::decor::stand_in::wants_its_own(m) || m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.unheard;
             let odd = stirs || m.seen_by.is_some();
             out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !stirs && mob::at_rest::may_rest(m) && !refused.has(id)));
         });
@@ -3003,6 +3012,7 @@ impl Sim {
                 m.refresh_look();
             }
         }
+        odd.iter().for_each(|id| self.stand_for_itself(*id));
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
         let still = self.mobs.moving.is_empty();
@@ -3080,13 +3090,31 @@ impl Sim {
                 hidden.push((w.id, lost));
             }
         }
-        for (pid, list) in hidden {
-            self.hide_mobs(pid, list);
+        let pairs = if players.iter().any(|w| w.java) {
+            let came = shown.iter().filter(|s| s.1).flat_map(|s| &s.0).filter_map(|id| self.mobs.list.get(id));
+            self.mobs.stand_ins.pairs(self.tick, came.map(|m| &**m))
+        } else {
+            self.mobs.stand_ins.forget();
+            Default::default()
+        };
+        // (Who has lost one that another takes over from hears of that first.)
+        let mut later = Vec::new();
+        for (pid, mut list) in hidden {
+            if !pairs.freed.is_empty() && self.players.get(&pid).is_some_and(|p| p.snap.edition == Edition::Java) {
+                let late: Vec<i32> = list.extract_if(.., |id| pairs.freed.contains(id)).collect();
+                later.push((pid, late));
+            }
+            if !list.is_empty() {
+                self.hide_mobs(pid, list);
+            }
         }
         self.watch_bodies(&players);
         let mut mounts = Default::default();
         for (ids, java, to) in shown {
             let mut list: Vec<MobSpawn> = ids.iter().filter_map(|id| self.mobs.list.get(id)).map(|m| track::spawn(m)).collect();
+            if java && !pairs.by.is_empty() {
+                list.iter_mut().for_each(|s| s.instead = pairs.by.get(&s.id).copied());
+            }
             self.fill_riding(&mut list, &mut mounts);
             if !self.mobs.moving.is_empty() {
                 let mut parts = Vec::new();
@@ -3105,6 +3133,20 @@ impl Sim {
             let ev = Arc::new(Event::MobsShown(list));
             for p in to.iter().filter_map(|id| self.players.get(id)) {
                 p.send_shared(ev.clone());
+            }
+        }
+        for (pid, list) in later {
+            if let Some(p) = self.players.get(&pid).filter(|_| !list.is_empty()) {
+                let waiting: Vec<i32> = list.iter().copied().filter(|id| pairs.waiting.contains(id)).collect();
+                if !waiting.is_empty() {
+                    p.send(Event::MobsWait(waiting));
+                }
+                p.send(Event::MobsHidden(list));
+            }
+        }
+        for id in pairs.by.keys() {
+            if let Some(m) = self.mobs.list.get_mut(id) {
+                m.tracker.stands_in = true;
             }
         }
         for ev in std::mem::take(&mut self.mobs.at_sight) {
@@ -3311,6 +3353,25 @@ impl Sim {
     /// `bones_light` in the active level.
     pub(super) fn light_for_bones(&self, places: [[i32; 3]; 2]) -> i32 {
         bones_light(&self.world, places)
+    }
+
+    /// Java clients that have the body of another one for this display (`mob::decor::stand_in`) get its
+    /// own, with its own number and uuid.
+    pub(super) fn stand_for_itself(&mut self, id: i32) {
+        if !self.mobs.list.get(&id).is_some_and(|m| m.tracker.stands_in) {
+            return;
+        }
+        let Some(m) = self.mobs.list.get_mut(&id) else { return };
+        m.tracker.stands_in = false;
+        let (gone, new) = (Arc::new(Event::MobsHidden(vec![id])), Arc::new(Event::MobsShown(vec![track::spawn(m)])));
+        for (pid, seen) in &self.mobs.seen {
+            if seen.binary_search(&id).is_ok()
+                && let Some(p) = self.players.get(pid).filter(|p| p.snap.edition == Edition::Java)
+            {
+                p.send_shared(gone.clone());
+                p.send_shared(new.clone());
+            }
+        }
     }
 
     /// Take mobs off a player's client.

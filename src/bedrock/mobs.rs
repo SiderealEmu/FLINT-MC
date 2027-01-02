@@ -2625,6 +2625,31 @@ pub fn link(vehicle: i32, rider: i32, kind: u8) -> Vec<u8> {
     b
 }
 
+/// Whether plugins sit players on it (a display or an interaction), which Java's players leave by
+/// sneaking alone.
+pub fn is_plugin_seat(vehicle: u16) -> bool {
+    super::display::bedrock_type(vehicle).is_some()
+}
+
+/// SetActorData for who sits down on a plugin's seat: getting off is for the server to say, as on
+/// Mojang's cushions and happy ghasts (BDS 1.26.71). Without it the jump key takes them off, on
+/// the client's own word.
+pub fn server_says_off(id: i32, shown: &Shown) -> Vec<u8> {
+    let mut two = 1i64 << (bf::DOES_SERVER_AUTH_ONLY_DISMOUNT - 64);
+    if shown.display.as_ref().is_some_and(|d| tall(d) > 0.0) {
+        two |= 1 << (bf::COLLIDABLE - 64);
+    }
+    let mut meta = Meta::default();
+    meta.put(key::FLAGS_TWO, META_T_I64, |b| b.zz64(two));
+    let mut b = Vec::with_capacity(20);
+    b.uvar64(actor(id, shown) as u64);
+    meta.write(&mut b);
+    b.uvar(0);
+    b.uvar(0);
+    b.uvar64(0);
+    b
+}
+
 /// Whether a rider sees the hearts of what they ride: only of what is alive, which displays, boats,
 /// minecarts and armor stands are not.
 pub fn has_hearts(vehicle: u16) -> bool {
@@ -3036,6 +3061,7 @@ fn spawned(id: i32, data: std::sync::Arc<Synced>, pos: [f64; 3], [yaw, pitch]: [
         baby: false,
         spawn_data: 0,
         leash: None,
+        instead: None,
     }
 }
 
@@ -3892,6 +3918,7 @@ mod tests {
             baby: false,
             spawn_data: 0,
             leash: None,
+            instead: None,
         }
     }
 
