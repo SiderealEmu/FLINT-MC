@@ -320,7 +320,7 @@ fn its_blocks_chunks_and_entities_go_with_it() {
         block: Some("minecraft:glass".into()),
     };
     let (hers, his) = ([3, -58, 3], [4, -58, 3]);
-    s.plug_show_blocks(id, &[glass(hers), glass(his)]).unwrap();
+    s.plug_show_blocks(id, &[glass(hers), glass(his)], false).unwrap();
     let dim = s.dim();
     s.plugin_did("showcase", Deed::Block(id, dim, hers), true);
     s.plugin_did("bank", Deed::Block(id, dim, his), true);

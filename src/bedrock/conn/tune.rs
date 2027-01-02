@@ -62,8 +62,12 @@ impl Tune {
     /// How many cubes of 16 blocks the client may be asked to draw at once. One that is told of what
     /// changes once in some ticks, because it is weak or does not keep up, hears of more of them in one go
     /// (40 of a sea with waves), and would stand still for them.
-    fn at_once(&self) -> usize {
+    /// (`hurry`: where a plugin has chosen speed over that.)
+    fn at_once(&self, hurry: bool) -> usize {
         let most = if self.tuner.class() == Class::High { 48 } else { 24 };
+        if hurry {
+            return most;
+        }
         (most / self.tuner.profile().entity_every.max(1) as usize).max(8)
     }
 
@@ -339,13 +343,19 @@ impl Conn {
         let (share, rest) = if self.tune.blocked { (2, WITH_CHUNKS) } else { (1, 1) };
         let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
         let every = self.tune.tuner.profile().entity_every.max(rest);
+        let hurry = self.mirages.late.hurries();
         let late = self.mirages.late.take(now, every, room, self.center.unwrap_or(ChunkPos { x: 0, z: 0 }));
-        self.tell_late(late);
+        self.tell_places(late, hurry);
     }
 
     /// Tell of these places as they are to look now.
     pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
-        let prompt = self.center.map(|c| self.mirages.prompt(&late, self.tune.at_once(), c)).unwrap_or_default();
+        self.tell_places(late, false);
+    }
+
+    /// `hurry`: with those near the player to be drawn at once (`Late::hurry`).
+    fn tell_places(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>, hurry: bool) {
+        let prompt = self.center.map(|c| self.mirages.prompt(&late, self.tune.at_once(hurry), c, hurry)).unwrap_or_default();
         let mut list = self.mirages.told(late, true, &self.world);
         self.mirages.tells(list.iter().map(|b| b.0));
         self.show_mirages(&mut list, &prompt);

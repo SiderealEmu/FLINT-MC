@@ -48,7 +48,7 @@ pub mod bindings {
         additional_derives: [PartialEq],
         // (One player is equal to another record of the same one: below.)
         additional_derives_ignore: ["player", "entity"],
-        with: { "flint:plugin/types@0.162.0/error": crate::Error },
+        with: { "flint:plugin/types@0.163.0/error": crate::Error },
     });
 }
 
@@ -2394,6 +2394,11 @@ impl Player {
     pub fn show_blocks(&self, places: impl IntoIterator<Item = BlockPos>, block: Option<&str>) -> Result<(), Error> {
         let list: Vec<ShownBlock> = places.into_iter().map(|pos| ShownBlock { pos, block: block.map(Into::into) }).collect();
         server::show_blocks(self.id, &list)
+    }
+    /// Blocks that have to be on their screen at once, whatever it costs their game, such as a view through a
+    /// portal that follows each of their steps. For a few hundred that change, and rarely: see `show-blocks-now`.
+    pub fn show_blocks_now(&self, blocks: &[ShownBlock]) -> Result<(), Error> {
+        server::show_blocks_now(self.id, blocks)
     }
     /// The sea higher and lower than it is, chunk by chunk (`ShownSea`), for waves: as far as they see,
     /// at little cost.

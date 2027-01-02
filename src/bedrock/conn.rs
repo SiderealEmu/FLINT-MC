@@ -524,6 +524,7 @@ struct Conn {
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
+    look_kept: Option<survival::LookKept>,
     /// The latency questions on their way, oldest first: the anti-cheat's with their stamp
     /// (`Event::Fence`), None for the others.
     pings: std::collections::VecDeque<Asked>,
@@ -905,6 +906,7 @@ impl Conn {
             digging: Default::default(),
             half_broken: None,
             tp_wait: None,
+            look_kept: None,
             pings: Default::default(),
             clock: Default::default(),
             placed: 0,
@@ -1843,6 +1845,9 @@ impl Conn {
                 if kind == 2 && screen == Some(self.loading_screen) {
                     self.own_body.due = None;
                     self.helmet_view.due = None;
+                    if let Some(l) = &mut self.look_kept {
+                        l.arrive();
+                    }
                     let tick = self.clock.moves();
                     self.tell_clock(tick);
                     self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns: false });
@@ -3319,6 +3324,10 @@ impl Conn {
             }
             None => false,
         };
+        let mut pos = pos;
+        if !stale {
+            self.look_as_before(&mut pos);
+        }
         let moved = (pos.x - self.pos.x).abs() > 1e-4 || (pos.y - self.pos.y).abs() > 1e-4 || (pos.z - self.pos.z).abs() > 1e-4;
         let turned = (pos.yaw - self.pos.yaw).abs() > 0.01 || (pos.pitch - self.pos.pitch).abs() > 0.01;
         // The first input without a step goes on too: the game knows from it that the player
@@ -3605,7 +3614,12 @@ impl Conn {
         if Dim::all().any(|d| !d.is_vanilla()) {
             self.tell_last_death(); // it may not count where two are one to the client
         }
-        self.teleport(p);
+        if respawn {
+            self.put_again(p);
+        } else {
+            self.teleport(p);
+            self.look_kept = Some(survival::LookKept::new(p.pitch));
+        }
         self.update_chunks();
         if self.stage == Stage::Playing {
             let (me, mine, pos) = (self.id, self.my_shoulders, self.pos);
@@ -4050,6 +4064,25 @@ impl Conn {
                         self.center = None;
                         self.update_chunks();
                     }
+                }
+            }
+            Event::MiragesNow(list) => {
+                let mut again = false;
+                for &(pos, state, layer) in list.iter() {
+                    self.mirages.set(pos, state);
+                    let chunk = ChunkPos::of_block(pos[0], pos[2]);
+                    // (As above, but that the real ones are told of in the same way.)
+                    if self.mirages.at(pos).is_some() || self.world.is_loaded(chunk) {
+                        self.mirages.late.add(pos, layer);
+                    } else {
+                        self.mirages.late.drop(pos);
+                        again |= self.chunk_again(&chunk);
+                    }
+                }
+                self.mirages.late.hurry();
+                if again {
+                    self.center = None;
+                    self.update_chunks();
                 }
             }
             Event::StormLeaves(chunks) => {

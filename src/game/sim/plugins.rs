@@ -3037,7 +3037,10 @@ impl pl::Host for Sim {
     }
 
     fn show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
-        self.plug_show_blocks(id, blocks)
+        self.plug_show_blocks(id, blocks, false)
+    }
+    fn show_blocks_now(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
+        self.plug_show_blocks(id, blocks, true)
     }
 
     fn show_sea(&mut self, id: i32, chunks: &[pl::ShownSea]) -> Result<(), String> {

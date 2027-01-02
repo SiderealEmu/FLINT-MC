@@ -16,6 +16,32 @@ pub(super) const TRACKED: usize = inventory::SIZE + 1;
 /// Screen slots tracked for stack ids (a double chest has 54, plus the player's 36).
 pub(super) const MENU_SLOTS: usize = 96;
 
+/// What a MovePlayer does to the client's own player.
+const MOVE_RESET: u8 = 1;
+const MOVE_TELEPORT: u8 = 2;
+const MOVE_ROTATION: u8 = 3;
+
+/// How steeply somebody looked who goes to another dimension (`Conn::look_as_before`).
+pub(super) struct LookKept {
+    pitch: f32,
+    /// The loading screen is gone.
+    arrived: bool,
+    /// For so many more of the client's inputs.
+    inputs: u16,
+}
+
+const LOOK_AGAIN: u16 = 8;
+
+impl LookKept {
+    pub(super) fn new(pitch: f32) -> Self {
+        Self { pitch, arrived: false, inputs: 1200 }
+    }
+
+    pub(super) fn arrive(&mut self) {
+        (self.arrived, self.inputs) = (true, LOOK_AGAIN * 3);
+    }
+}
+
 /// Bedrock `ContainerType` of a screen.
 pub(super) fn container_type(kind: MenuKind) -> u8 {
     match kind {
@@ -2052,15 +2078,49 @@ impl Conn {
         });
         self.own_data();
         self.own_new_body();
-        self.teleport(pos);
+        self.put_again(pos);
         self.center = None;
         self.update_chunks();
     }
 
+    /// Take the client's player somewhere else, as Mojang's server does for /tp. It keeps the look it is told.
     pub(super) fn teleport(&mut self, pos: Pos) {
+        self.place(pos, MOVE_TELEPORT);
+    }
+
+    /// The same for one who starts anew there: back from the dead, or whoever only watches.
+    pub(super) fn put_again(&mut self, pos: Pos) {
+        self.place(pos, MOVE_RESET);
+    }
+
+    fn place(&mut self, pos: Pos, mode: u8) {
         if self.stage == Stage::Playing {
             self.tp_wait = Some((pos, 0));
         }
+        self.move_self(pos, mode);
+    }
+
+    /// The client has come out of a dimension change and looks straight ahead, though it was told to look up or
+    /// down as before (seen on an Xbox). `pos`: from the input it sent just now. It is told once more, now that
+    /// it is there; where it stands and which way it faces stay its own.
+    pub(super) fn look_as_before(&mut self, pos: &mut Pos) {
+        let Some(l) = &mut self.look_kept else { return };
+        let (left, pitch) = (l.inputs, l.pitch);
+        let level = l.arrived && pos.pitch.abs() < 0.01 && pitch.abs() > 1.0;
+        l.inputs -= 1;
+        if l.inputs == 0 {
+            self.look_kept = None;
+        }
+        if level {
+            pos.pitch = pitch;
+            // (Its answer takes a while.)
+            if left.is_multiple_of(LOOK_AGAIN) {
+                self.move_self(*pos, MOVE_ROTATION);
+            }
+        }
+    }
+
+    fn move_self(&mut self, pos: Pos, mode: u8) {
         let id = self.id;
         self.send(MOVE_PLAYER, |b| {
             b.uvar64(id as u64);
@@ -2068,10 +2128,14 @@ impl Conn {
             b.f32_le(pos.pitch);
             b.f32_le(pos.yaw);
             b.f32_le(pos.yaw);
-            b.u8(1); // reset
+            b.u8(mode);
             b.bool(pos.on_ground);
             b.uvar64(0);
-            b.bool(false); // no teleport data
+            b.bool(mode == MOVE_TELEPORT);
+            if mode == MOVE_TELEPORT {
+                b.i32_le(3); // why: a command
+                b.i32_le(0); // no entity did it
+            }
             b.uvar64(0);
         });
     }

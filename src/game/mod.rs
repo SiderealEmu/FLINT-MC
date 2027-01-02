@@ -589,6 +589,10 @@ pub enum Event {
     /// dimension they are in.
     #[serde(skip)]
     Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
+    /// The same for a plugin that needs them there at once (`show-blocks-now`). None: the real one, which the
+    /// connection tells of itself.
+    #[serde(skip)]
+    MiragesNow(Arc<[([i32; 3], Option<u16>, bool)]>),
     /// The sea as this player is shown it from now on in these chunks of their dimension (None: as
     /// it is). The connection finds out what is different.
     #[serde(skip)]
