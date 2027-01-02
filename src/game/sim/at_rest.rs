@@ -20,11 +20,25 @@ use super::mobs::Mark;
 use crate::game::mob::at_rest::Missed;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
+use std::sync::Arc;
+use uuid::Uuid;
+
+/// One that lies down.
+pub struct Lying {
+    /// Where players see it, and the only ones who do (`Mob::seen_by`).
+    pub mark: Mark,
+    pub only: Option<Arc<[Uuid]>>,
+    /// How much of what comes it can miss.
+    pub can: Missed,
+    /// It is where things tick.
+    pub ticks: bool,
+}
 
 /// One at rest.
 pub struct Asleep {
-    /// Where players see it.
+    /// Where players see it, and the only ones who do.
     pub mark: Mark,
+    only: Option<Arc<[Uuid]>>,
     /// It is awake again. (Its place in the list is kept: most are back soon.)
     up: bool,
     /// Its chunk ticks.
@@ -169,6 +183,11 @@ impl Rest {
         self.list.iter().filter(|a| !a.up).map(|a| &a.mark)
     }
 
+    /// Those of them that only some players are shown, and who these are.
+    pub fn private(&self) -> impl Iterator<Item = (i32, &Arc<[Uuid]>)> {
+        self.list.iter().filter(|a| !a.up).filter_map(|a| Some((a.mark.id, a.only.as_ref()?)))
+    }
+
     pub fn chunks(&self) -> impl Iterator<Item = (i32, i32)> {
         self.chunks.keys().copied()
     }
@@ -277,19 +296,18 @@ impl Rest {
         self.now.rounds += 1;
     }
 
-    /// These lie down, in the order of their ids: where they are, how much of what comes they can miss,
-    /// and whether they are where things tick. `all`: whoever is here.
-    pub fn lie_down(&mut self, who: Vec<(Mark, Missed, bool)>, all: impl Iterator<Item = i32>) {
+    /// These lie down, in the order of their ids. `all`: whoever is here.
+    pub fn lie_down(&mut self, who: Vec<Lying>, all: impl Iterator<Item = i32>) {
         let had = self.list.len();
         if had == 0 {
             self.others = all.collect();
         }
-        let mut lying = who.iter().map(|w| w.0.id).peekable();
+        let mut lying = who.iter().map(|w| w.mark.id).peekable();
         self.others.retain(|&id| {
             while lying.next_if(|&l| l < id).is_some() {}
             lying.next_if_eq(&id).is_none()
         });
-        for (mark, can, ticks) in who {
+        for Lying { mark, only, can, ticks } in who {
             let due = Missed { turns: if ticks { after(self.now.turns, can.turns) } else { u32::MAX }, rounds: after(self.now.rounds, can.rounds) };
             for (at, when) in [(&mut self.turns, due.turns), (&mut self.rounds, due.rounds)] {
                 if when != u32::MAX {
@@ -299,7 +317,7 @@ impl Rest {
             let c = self.chunks.entry(mark.chunk).or_insert((0, ticks));
             c.0 += 1;
             self.unlike |= c.1 != ticks;
-            let a = Asleep { up: false, ticks, since: self.now, due, mark };
+            let a = Asleep { up: false, ticks, since: self.now, due, mark, only };
             match self.list[..had].binary_search_by_key(&a.mark.id, |a| a.mark.id) {
                 Ok(i) => {
                     debug_assert!(self.list[i].up);

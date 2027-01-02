@@ -5,14 +5,12 @@
 //! (`sections.rs`).
 
 use super::Entity;
-use super::at_rest::{Either, Rest, Up};
+use super::at_rest::{Either, Lying, Rest, Up};
 use super::sections::{Entry, Lives, Reach, Sections, turn};
 use super::tagged::{MOST, Tagged};
 use crate::game::crew::{Shares, crew};
 use crate::game::mob::Mob;
-use crate::game::mob::at_rest::Missed;
 use super::meanwhile::{Loans, back};
-use super::mobs::Mark as Seen;
 use crate::game::physics::Aabb;
 use crate::memory::slim;
 use parking_lot::Mutex;
@@ -751,10 +749,10 @@ impl MobList {
         Up { all: back(&mut self.map, &self.loans).range_mut((after(last, newest), Bound::Included(newest))), rest: self.rest.from(last.min(newest)) }
     }
 
-    /// These may miss so much of what comes, and are where things tick or not.
-    pub fn lie_down(&mut self, who: Vec<(Seen, Missed, bool)>) {
-        for (m, ..) in &who {
-            if let Some(m) = self.own().get_mut(&m.id) {
+    /// These may miss much of what comes.
+    pub fn lie_down(&mut self, who: Vec<Lying>) {
+        for l in &who {
+            if let Some(m) = self.own().get_mut(&l.mark.id) {
                 m.listed.asleep = true;
             }
         }

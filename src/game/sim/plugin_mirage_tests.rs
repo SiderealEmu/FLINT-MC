@@ -405,6 +405,34 @@ fn entities_only_some_players_see() {
     assert!(s.plug_set_seen_by(a, None).is_err() && s.plug_set_seen_by(cow, Some(vec!["Steve".into()])).is_err() && s.plug_set_seen_by(-5, None).is_err());
 }
 
+/// What stands still for one player only rests as all others do, unseen by the rest: also for who comes
+/// later, and until it is for somebody else.
+#[test]
+fn what_one_player_sees_rests() {
+    let mut s = sim("mirage-rest");
+    s.rules.set("spawn_mobs", 0);
+    let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, _rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    let [mine, other] = [a, b].map(|id| s.players[&id].snap.uuid.to_string());
+    let mut signs = [0; 3].map(|_| s.summon_nbt("item_display", [4.5, -60.0, 0.5], &crate::nbt::Compound::new()).unwrap());
+    signs.sort_unstable();
+    for (sign, by) in signs.iter().zip([Some(vec![mine.clone()]), None, Some(vec![other.clone()])]) {
+        s.plug_set_seen_by(*sign, by).unwrap();
+    }
+    let turns = |s: &mut Sim| (0..5).for_each(|_| s.run_tick());
+    turns(&mut s);
+    assert_eq!(s.mobs.list.rest.len(), 3);
+    let sees = |s: &Sim, id: i32| s.mobs.seen.get(&id).cloned().unwrap_or_default();
+    assert_eq!((sees(&s, a), sees(&s, b)), (vec![signs[0], signs[1]], vec![signs[1], signs[2]]));
+    let (c, _rc) = join(&mut s, [1.5, -60.0, 0.5]);
+    turns(&mut s);
+    assert_eq!((s.mobs.list.rest.len(), sees(&s, c)), (3, vec![signs[1]]));
+    // Now the other one is shown it.
+    s.plug_set_seen_by(signs[0], Some(vec![other])).unwrap();
+    turns(&mut s);
+    assert_eq!((s.mobs.list.rest.len(), sees(&s, a), sees(&s, b)), (3, vec![signs[1]], signs.to_vec()));
+}
+
 /// The lights a client is told of, by place.
 fn lights(rx: &mut Rx) -> Vec<Vec<([i32; 3], u8)>> {
     std::iter::from_fn(|| rx.try_recv().ok())

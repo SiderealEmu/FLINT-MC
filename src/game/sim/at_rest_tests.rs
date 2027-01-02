@@ -89,6 +89,17 @@ fn course(seed: u64, never: bool, stands: bool) -> (Vec<String>, usize) {
     for _ in 0..50 {
         come(s, r);
     }
+    // (As plugins have it: only these see it, or everybody.)
+    let for_some = |s: &mut Sim, r: &mut fastrand::Rng, id: i32| {
+        let [a, b] = [java, bedrock].map(|p| s.players[&p].snap.uuid.to_string());
+        let who = [None, Some(vec![]), Some(vec![a.clone()]), Some(vec![b.clone()]), Some(vec![a, b])][r.usize(..5)].clone();
+        s.plug_set_seen_by(id, who).unwrap();
+    };
+    for id in s.mobs.list.keys().copied().collect::<Vec<i32>>() {
+        if r.u8(..3) == 0 {
+            for_some(s, r, id);
+        }
+    }
     for tick in 0..420 {
         fastrand::seed(seed * 1000 + tick);
         lines.push(format!("tick {tick}"));
@@ -144,6 +155,10 @@ fn course(seed: u64, never: bool, stands: bool) -> (Vec<String>, usize) {
                 22 => {
                     let m = s.mobs.list.get_mut(&id).unwrap();
                     lines.push(all_of(m));
+                    String::new()
+                }
+                23 if r.bool() => {
+                    for_some(s, r, id);
                     String::new()
                 }
                 _ => {
