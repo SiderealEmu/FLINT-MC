@@ -1029,6 +1029,9 @@ pub enum Event {
     MobsShown(Vec<mob::track::MobSpawn>),
     /// Mobs that left this player's range or the world.
     MobsHidden(Vec<i32>),
+    /// Of those that `MobsHidden` is about to name the displays that others may soon take over from (for
+    /// Java, `mob::decor::stand_in`).
+    MobsWait(Vec<i32>),
 
     // ----- signs, books and other block interactions -----
     /// Something only those features cause (the sign editor, a book screen...), see `blockfx`.

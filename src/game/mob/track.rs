@@ -47,6 +47,11 @@ pub struct MobSpawn {
     pub spawn_data: i32,
     /// Who holds its lead (the pairing's `SET_ENTITY_LINK`).
     pub leash: Option<i32>,
+    /// One that went in the same tick, looked just the same, and stood here: Java clients that have it
+    /// may move it instead of getting this one (`stand_in.rs`). Its viewers are told that it went only
+    /// after this.
+    #[serde(default)]
+    pub instead: Option<(i32, [f64; 3])>,
 }
 
 /// Who of those that are shown together says who sits on their mount: the last one on each, as
@@ -365,6 +370,40 @@ impl MobUpdate {
             | MobUpdate::Unfelt { id, .. } => *id,
         }
     }
+
+    pub fn id_mut(&mut self) -> &mut i32 {
+        match self {
+            MobUpdate::Move { id, .. }
+            | MobUpdate::Exact { id, .. }
+            | MobUpdate::Far { id, .. }
+            | MobUpdate::Head { id, .. }
+            | MobUpdate::Motion { id, .. }
+            | MobUpdate::Power { id, .. }
+            | MobUpdate::Data { id, .. }
+            | MobUpdate::Attributes { id, .. }
+            | MobUpdate::Equipment { id, .. }
+            | MobUpdate::OnShape { id, .. }
+            | MobUpdate::Event { id, .. }
+            | MobUpdate::JavaEvent { id, .. }
+            | MobUpdate::Drank { id, .. }
+            | MobUpdate::BedrockAttack { id }
+            | MobUpdate::LandingDust { id }
+            | MobUpdate::Shrugged { id, .. }
+            | MobUpdate::Damage { id, .. }
+            | MobUpdate::Swing { id, .. }
+            | MobUpdate::Passengers { id, .. }
+            | MobUpdate::Flight { id, .. }
+            | MobUpdate::Leash { id, .. }
+            | MobUpdate::Fed { id, .. }
+            | MobUpdate::Hearts { id }
+            | MobUpdate::BedrockEvent { id, .. }
+            | MobUpdate::Fish { id, .. }
+            | MobUpdate::CartSteps { id, .. }
+            | MobUpdate::Piece { id, .. }
+            | MobUpdate::Air { id, .. }
+            | MobUpdate::Unfelt { id, .. } => id,
+        }
+    }
 }
 
 /// `Mth.packDegrees`.
@@ -470,11 +509,13 @@ pub struct Tracker {
     pub felt: super::felt::Felt,
     /// What Bedrock players far away were told.
     pub far: super::far::Told,
+    /// Some Java clients may have the body of another one for it (`decor::stand_in`).
+    pub stands_in: bool,
 }
 
 crate::clone_fields!(Tracker {
     base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, early,
-    equipment, worn, leash, steered, last, bounced, steps, owed, felt, far,
+    equipment, worn, leash, steered, last, bounced, steps, owed, felt, far, stands_in,
 });
 
 /// The ticks at which clients hear where mobs and players are. Every kind has its rhythm (most mobs
@@ -536,6 +577,7 @@ impl Tracker {
             owed: Owed::default(),
             felt: Default::default(),
             far: Default::default(),
+            stands_in: false,
         }
     }
 }
@@ -613,6 +655,7 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         baby: !person && m.is_baby(),
         spawn_data: m.b.spawn_data(m),
         leash: m.leash.as_ref().and_then(|l| l.holder()),
+        instead: None,
     }
 }
 
@@ -775,7 +818,9 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
             let d = [cur[0] - m.tracker.base[0], cur[1] - m.tracker.base[1], cur[2] - m.tracker.base[2]];
             let moved = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] >= 7.6293945E-6f32 as f64;
             let arrow = m.t.is_a(super::types_gen::base::ABSTRACTARROW);
-            let send_pos = moved || m.tracker.ticks % 60 == 0 || arrow;
+            // (Vanilla says again where it is right after its spawn. For a display that is no news.)
+            let again = m.tracker.ticks % 60 == 0 && !(first && m.t.is_a(super::types_gen::base::DISPLAY));
+            let send_pos = moved || again || arrow;
             let path = if living { m.tracker.steps.take(m.tracker.force, super::types::get(m.shown_type()).interval) } else { Path::default() };
             let pkt = move_packet(m, cur, path, send_pos, rot || arrow);
             let gliding = m.data.flag(super::types_gen::meta::ENTITY_SHARED_FLAGS, super::data::flag::FALL_FLYING);
@@ -945,7 +990,7 @@ fn is_near(from: [f64; 3], to: [f64; 3], path: &Path) -> bool {
 }
 
 /// `VecDeltaCodec.isDeltaTooBig` for any stretch of the way.
-fn too_far(from: [f64; 3], to: [f64; 3], path: &Path) -> bool {
+pub(super) fn too_far(from: [f64; 3], to: [f64; 3], path: &Path) -> bool {
     let enc = |v: f64| (v * 4096.0 + 0.5).floor() as i64;
     let far = |a: [f64; 3], b: [f64; 3]| (0..3).any(|k| !(-32768..=32767).contains(&(enc(b[k]) - enc(a[k]))));
     let mut at = from;

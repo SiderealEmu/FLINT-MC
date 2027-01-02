@@ -19,6 +19,7 @@ pub mod moving;
 pub mod plates;
 pub mod solid;
 pub mod stand;
+pub mod stand_in;
 pub mod transform;
 
 use super::kinds::{Behavior, Interact, Kind};

@@ -56,7 +56,8 @@ impl Stage {
                 }
             }
             Event::PlayersHidden(list) => list.iter().for_each(|id| drop(self.bodies.remove(id))),
-            Event::MobsShown(list) => list.iter().for_each(|m| drop(self.mobs.insert(m.id, m.clone()))),
+            // (Who takes over from whom is between the game and who saw both.)
+            Event::MobsShown(list) => list.iter().for_each(|m| drop(self.mobs.insert(m.id, MobSpawn { instead: None, ..m.clone() }))),
             Event::MobsHidden(list) => list.iter().for_each(|id| drop(self.mobs.remove(id))),
             Event::EntitySpawned(e) | Event::EntityFlags(e) | Event::EntityHeld(e) | Event::EntityChanged { now: e, .. } => {
                 self.things.insert(e.id, e.clone());
@@ -454,6 +455,7 @@ pub fn set_apart(ev: &mut Event) {
         Event::MobsShown(l) => l.iter_mut().for_each(|m| {
             id(&mut m.id);
             m.uuid = other(m.uuid);
+            m.instead = None;
             m.vehicle.iter_mut().chain(&mut m.leash).chain(&mut m.passengers).chain(Arc::make_mut(&mut m.vehicle_passengers)).for_each(id);
             // (What shot it: other types say something else by it.)
             if crate::game::mob::projectile::class(m.ty).is_some() {

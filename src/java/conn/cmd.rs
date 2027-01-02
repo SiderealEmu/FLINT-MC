@@ -436,7 +436,7 @@ impl Play {
                         b.f32_be(*r);
                     }
                     b.var(*category as i32);
-                    b.var(*entity);
+                    b.var(self.bodies.of(*entity));
                     b.f32_be(*volume);
                     b.f32_be(*pitch);
                     b.i64_be(*seed);
@@ -534,7 +534,7 @@ impl Play {
                 b.bool(*frozen);
             }),
             CmdEvent::TickingStep(n) => self.c.send(cb::TICKING_STEP, |b| b.var(*n)),
-            CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(*id)),
+            CmdEvent::Camera(id) => self.c.send(cb::SET_CAMERA, |b| b.var(self.bodies.of(*id))),
             CmdEvent::TestInstanceStatus { status, size } => self.c.send(cb::TEST_INSTANCE_BLOCK_STATUS, |b| {
                 put_text(b, status);
                 b.bool(size.is_some());
