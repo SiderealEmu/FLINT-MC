@@ -393,7 +393,7 @@ fn the_short_way_misses_nothing() {
             if let Some(e) = s.entities.get_mut(&id) {
                 swam += e.wet.in_water() as u32;
                 // (It goes on as it was.)
-                short += e.clone().plain_effects(&Live(&world, &near)) as u32;
+                short += e.clone().plain_effects(&Live(&world, &near)).is_some() as u32;
             }
         }
         s.entities.clear();

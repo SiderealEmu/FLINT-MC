@@ -306,6 +306,7 @@ impl Sim {
             self.asked_in_turn(id, &mut t);
         }
         self.mobs.list.rest.turns_end();
+        self.eng.blasts.end();
         if mobs {
             self.riders_over();
             if who != Who::Carrying {

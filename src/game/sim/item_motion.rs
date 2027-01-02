@@ -575,20 +575,21 @@ impl Entity {
     }
 
     /// `Sim::light_block_effects` for one that is not burning and has only met air, water and blocks
-    /// that do nothing to it: nobody has to hear of it. False if that is not so, and nothing has
-    /// changed yet.
-    pub(super) fn plain_effects(&mut self, v: &Live) -> bool {
+    /// that do nothing to it: nobody has to hear of it, but for what it fell onto and how far (0.0: it did
+    /// not), if that is anything (`Sim::light_lands`). None if that is not so, and nothing has changed yet.
+    pub(super) fn plain_effects(&mut self, v: &Live) -> Option<(u16, f64)> {
         if self.no_physics {
             self.felt_nothing = false;
-            return true;
+            return Some((0, 0.0));
         }
         if self.fire > 0 {
-            return false;
+            return None;
         }
+        let mut on = 0;
         if self.on_ground {
-            let on = state_at(v, self.on_pos(v, 0.2));
+            on = state_at(v, self.on_pos(v, 0.2));
             if mblocks::special(on) != Special::None || super::redstone_ore::is_redstone_ore(on) {
-                return false;
+                return None;
             }
         }
         let way = plain_way(v, &self.moves, self.size());
@@ -596,17 +597,14 @@ impl Entity {
         if let Some(touched) = way {
             self.assert_plain(v, touched);
         }
-        let Some(touched) = way else { return false };
+        let touched = way?;
         let dy: f64 = self.moves.iter().map(|m| m.to[1] - m.from[1]).sum();
         let fell = self.fallen_by(dy, self.wet.1 || touched);
-        if self.on_ground && fell > 0.0 {
-            return false;
-        }
         self.fall = if self.on_ground { 0.0 } else { fell };
         self.wet.1 |= touched;
         self.felt_nothing = !touched;
         self.fire = 0;
-        true
+        Some((on, if self.on_ground { fell.max(0.0) } else { 0.0 }))
     }
 
     /// The long way round finds the same as `plain_way`.
@@ -705,16 +703,18 @@ impl Sim {
         let h2 = e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2];
         if e.on_ground && !(h2 > 1.0e-5_f32 as f64) && (e.ticks as i64 + id as i64) % 4 != 0 {
             // A resting item feels the blocks of its last move again.
-            if shown || !e.plain_effects(&room.v) {
-                self.light_felt_on_way(id, &room.v);
+            let plain = if shown { None } else { e.plain_effects(&room.v) };
+            if !matches!(plain, Some((_, 0.0))) {
+                self.light_felt(id, &room.v, plain);
                 let Some(again) = self.entities.get_mut(&id) else { return };
                 e = again;
             }
         } else {
             let bounced = e.goes(old, room).bounced;
-            if bounced.is_some() || shown || !e.plain_effects(&room.v) {
+            let plain = if bounced.is_some() || shown { None } else { e.plain_effects(&room.v) };
+            if !matches!(plain, Some((_, 0.0))) {
                 self.item_bounced(id, bounced);
-                self.light_felt_on_way(id, &room.v);
+                self.light_felt(id, &room.v, plain);
                 let Some(again) = self.entities.get_mut(&id) else { return };
                 e = again;
             }
@@ -967,11 +967,12 @@ impl Sim {
         let shown = self.passes_are_watched();
         let e = self.entities.get_mut(&id)?;
         let hit = e.goes(old, room);
-        if hit.bounced.is_none() && !shown && e.plain_effects(&room.v) {
+        let plain = if hit.bounced.is_some() || shown { None } else { e.plain_effects(&room.v) };
+        if matches!(plain, Some((_, 0.0))) {
             return Some(hit);
         }
         self.item_bounced(id, hit.bounced);
-        self.light_felt_on_way(id, &room.v);
+        self.light_felt(id, &room.v, plain);
         self.entities.contains_key(&id).then_some(hit)
     }
 
@@ -1036,8 +1037,15 @@ impl Sim {
     fn light_block_effects(&mut self, id: i32, v: &Live) {
         let shown = self.passes_are_watched();
         let Some(e) = self.entities.get_mut(&id) else { return };
-        if shown || !e.plain_effects(v) {
-            self.light_felt_on_way(id, v);
+        let plain = if shown { None } else { e.plain_effects(v) };
+        self.light_felt(id, v, plain);
+    }
+
+    /// What is left of it after `Entity::plain_effects`.
+    fn light_felt(&mut self, id: i32, v: &Live, plain: Option<(u16, f64)>) {
+        match plain {
+            Some((on, fell)) => self.light_lands(id, on, fell),
+            None => self.light_felt_on_way(id, v),
         }
     }
 
@@ -1092,9 +1100,15 @@ impl Sim {
             return;
         }
         e.fall = 0.0;
+        self.light_lands(id, on, fell);
+    }
+
+    /// It has fallen so far onto `on`.
+    fn light_lands(&mut self, id: i32, on: u16, fell: f64) {
         if fell <= 0.0 {
             return;
         }
+        let Some(e) = self.entities.get(&id) else { return };
         let (pos, support, thing) = (e.pos, e.support, matches!(e.body, Body::Item { .. } | Body::Xp { .. }));
         // `HoneyBlock.fallOn`.
         if mblocks::special(on) == Special::Honey {

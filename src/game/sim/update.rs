@@ -233,6 +233,8 @@ pub struct Engine {
     pub none_quiet: u32,
     /// In which tick `quiet_turns` looked last, and whose turn had ended then.
     pub ended: (u64, Vec<i32>),
+    /// The blasts of this tick, whose rays others may walk.
+    pub(super) blasts: super::blast::Blasts,
     /// What changed lately, for the anti-cheat.
     pub recent: crate::game::guard::Recent,
     pub pending_set: super::marked::Marked,
