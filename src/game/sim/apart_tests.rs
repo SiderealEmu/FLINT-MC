@@ -282,6 +282,15 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
                 m.owner = Some(players[rng.int(who) as usize].1);
             }
         }
+        // What a plugin shows to everybody, to nobody, or to one player, wherever they are.
+        for i in 0..12 {
+            let at = [mx as f64 - 17.5 + 3.0 * i as f64, FLOOR as f64 + 3.0, mz as f64 + 9.5];
+            let id = s.summon_nbt("item_display", at, &Default::default()).unwrap();
+            let only = players.get(i % (players.len() + 1)).map(|p| p.1).filter(|_| i != 3);
+            if i > 0 {
+                s.mobs.list.get_mut(&id).unwrap().seen_by = Some(only.into_iter().collect());
+            }
+        }
     }
     if seed % 2 == 1 {
         // A floor that comes up under whoever is there, with one that nobody can stand on.
