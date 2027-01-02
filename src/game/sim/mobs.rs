@@ -746,6 +746,7 @@ impl Sim {
         if mob::sleep::sleeping(&m) {
             mob::sleep::face(&mut m, &Region::new(&self.world));
         }
+        mob::body::show_bedrock(&mut m);
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.

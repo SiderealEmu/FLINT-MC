@@ -539,7 +539,9 @@ pub fn give(m: &mut Mob, own: &'static OwnMob) {
     show_bedrock(m);
 }
 
-fn show_bedrock(m: &mut Mob) {
+/// Tell Bedrock players what it does and how large it is. (Who was just read has its age and scale only now, and is
+/// shown before its first tick where mobs stand still.)
+pub fn show_bedrock(m: &mut Mob) {
     let shown = match (&m.body, m.own) {
         (Some(b), Some(own)) => {
             let plays = b.act.map_or(0, |a| shapes::playing(a.animation, b.odd));

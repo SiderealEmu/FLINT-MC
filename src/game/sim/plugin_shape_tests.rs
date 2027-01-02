@@ -695,18 +695,18 @@ fn a_sleeper_with_a_shape_lies_in_its_bed() {
             let data = if k == 1 { "{NoAI:1b,Age:-24000}" } else { "{NoAI:1b}" };
             let id = new(&mut s, "zoo:elder", at[0] as f64 + 0.5, at[2] as f64 + 1.5, Some(data));
             step(&mut s, &mut c, 2);
-            let told = |s: &Sim| {
+            let told = |s: &Sim, id: i32| {
                 let mut b = Vec::new();
                 crate::bedrock::properties::write(&mut b, &s.mobs.list[&id].data.snapshot());
                 b
             };
-            let stands = told(&s);
+            let stands = told(&s, id);
             assert!(s.mob_start_sleeping(id, at));
             let sleeps = shape(&s, id).own.shape.as_ref().unwrap().sleeps().unwrap();
             // (Before its next tick: whoever is shown one that is far from everybody sees no other.)
             let mut lies = stands.clone();
             lies[2] = (sleeps * 2) as u8;
-            assert_eq!(told(&s), lies);
+            assert_eq!(told(&s, id), lies);
             step(&mut s, &mut c, 8);
 
             let m = &s.mobs.list[&id];
@@ -741,10 +741,18 @@ fn a_sleeper_with_a_shape_lies_in_its_bed() {
                 assert_eq!(on(toes), [at[0] - dx, at[2] - dz], "{facing}: {toes:?}");
             }
 
+            // Read from a save it lies there before its first tick, as large as it is.
+            let read_size = shape(&s, id).size;
+            let (was, saved) = (crate::bedrock::mobs::in_bed(&m.data.snapshot()), save::save(m));
+            s.mobs.list.remove(&id);
+            let id = s.load_with_passengers(&saved).unwrap();
+            assert_eq!((shape(&s, id).size, crate::bedrock::mobs::in_bed(&s.mobs.list[&id].data.snapshot())), (read_size, was));
+            step(&mut s, &mut c, 8);
+
             // It gets up again.
             s.mob_stop_sleeping(id);
             step(&mut s, &mut c, 8);
-            assert_eq!(told(&s), stands);
+            assert_eq!(told(&s, id), stands);
             let m = &s.mobs.list[&id];
             let b = c.bone(id + 2);
             assert!((crate::plugin::shapes::turned(b.turn, [0.0, 1.0, 0.0])[1] - 1.0).abs() < 1e-3, "{b:?}");
