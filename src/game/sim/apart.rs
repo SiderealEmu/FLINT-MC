@@ -1140,6 +1140,19 @@ impl Sim {
         }
     }
 
+    /// Something for certain players, wherever they are: who has just left for another level or area hears of it
+    /// when those are through. (Apart from a `Sim`, for whoever has borrowed the rest of that.)
+    pub(super) fn tell_wherever(players: &levels::Players, apart: &Option<Box<Apart>>, whom: &[i32], ev: Event) {
+        let ev = Arc::new(ev);
+        let (near, far): (Vec<i32>, Vec<i32>) = whom.iter().partition(|id| players.get_near(id).is_some());
+        for p in near.iter().filter_map(|id| players.get_near(id)) {
+            let _ = p.tx.send(ev.clone());
+        }
+        if let Some(a) = apart.as_ref().filter(|_| !far.is_empty()) {
+            a.told.borrow_mut().push((ev, Whom::These(far.into(), None)));
+        }
+    }
+
     /// Something that players see of a chunk they have: those in other areas who have it hear of it
     /// when all are through.
     /// (`only`: those who play that edition.)

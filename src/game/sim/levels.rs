@@ -558,15 +558,6 @@ impl Sim {
         d != self.dim() && self.levels[d.index()].as_ref().is_some_and(|l| empty(l)) && !self.players.all().any(|p| p.snap.dim == d)
     }
 
-    /// The levels where players see the bar of a dragon fight.
-    pub(super) fn levels_with_fighters(&self) -> Vec<Dim> {
-        let fought = |f: &Option<Box<super::dragon_fight::Fight>>| f.as_ref().is_some_and(|f| !f.bar_players.is_empty());
-        let stored = self.others_stored().filter(|(_, l)| fought(&l.fight)).map(|(d, _)| d.index());
-        let here = fought(&self.fight).then(|| self.dim().index());
-        let on: Vec<usize> = stored.chain(here).collect();
-        if on.is_empty() { Vec::new() } else { Dim::all().filter(|d| on.contains(&d.index())).collect() }
-    }
-
     /// The level entity `id` is in: a player's dimension, or the open level holding this
     /// non-player entity (`None`: no such entity anywhere).
     pub(super) fn ent_level(&self, id: i32) -> Option<Dim> {

@@ -656,6 +656,74 @@ fn sleepers_are_counted_over_all_areas() {
     }
 }
 
+/// Whoever goes to another level, or far away in the same one, is rid of the bar of what is fought where they
+/// were. `waits`: how many ticks after it came they leave.
+fn bar_goes_from_who_leaves(mut s: TestSim, what: &str, d: Dim, at: [f64; 3], join_in: impl FnOnce(&mut Sim) -> (i32, Rx), waits: std::ops::Range<usize>) {
+    use crate::game::command_out::{BossOp, CmdEvent};
+    (s.sides.split_small, s.sides.restless) = (true, true);
+    (s.s.simulation_distance, s.s.view_distance, s.s.difficulty) = (3, 5, 2);
+    s.rules.set("spawn_mobs", 0);
+    // (Somebody stays.)
+    join(&mut s, d, [at[0] + 4.0, at[1], at[2]]);
+    let (id, mut rx) = join_in(&mut s);
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    let mut shown = Vec::new();
+    let mut ticks = |s: &mut Sim, n: usize| {
+        for _ in 0..n {
+            s.run_tick();
+        }
+        for ev in std::iter::from_fn(|| rx.try_recv().ok()) {
+            let Event::Cmd(c) = &*ev else { continue };
+            match &**c {
+                CmdEvent::BossBar { uuid, op: BossOp::Add { .. } } => shown.push(*uuid),
+                CmdEvent::BossBar { uuid, op: BossOp::Remove } => shown.retain(|u| u != uuid),
+                _ => {}
+            }
+        }
+        shown.len()
+    };
+    let [x, y, z] = at;
+    let home = d.key();
+    for wait in waits {
+        for (there, to) in [("the_nether", "0 90 0".to_string()), (home, format!("1200 {y} 0"))] {
+            assert!((0..60).any(|_| ticks(&mut s, 1) == 1), "{what}: no bar");
+            ticks(&mut s, wait);
+            let before = s.sides.ticks;
+            s.console_command(&format!("execute in {there} run tp p{id} {to}"), false);
+            assert_eq!(ticks(&mut s, 22), 0, "the bar of {what} stays, {wait} ticks later, in {there} at {to}");
+            assert!(s.sides.ticks > before, "{what}: not side by side");
+            s.console_command(&format!("execute in {home} run tp p{id} {x} {y} {z}"), false);
+        }
+    }
+}
+
+#[test]
+fn a_withers_bar_goes_from_who_leaves() {
+    let at = [0.5, -60.0, 0.5];
+    let come = |s: &mut Sim| {
+        s.console_command("summon wither 0 -58 9 {NoAI:1b}", false);
+        join(s, Dim::Overworld, at)
+    };
+    bar_goes_from_who_leaves(sim("bars-wither"), "a wither", Dim::Overworld, at, come, 0..1);
+}
+
+#[test]
+fn a_raids_bar_goes_from_who_leaves() {
+    let s = super::raid_tests::village("bars-raid");
+    let start = |s: &mut Sim| {
+        let (id, rx, _) = super::raid_tests::start_raid(s, 0);
+        (id, rx)
+    };
+    bar_goes_from_who_leaves(s, "a raid", Dim::Overworld, [0.5, -60.0, 2.5], start, 0..1);
+}
+
+/// (Whether somebody is still in the level is looked at in every tick, who is near in every twentieth.)
+#[test]
+fn the_dragons_bar_goes_from_who_leaves() {
+    let at = [0.5, 70.0, 0.5];
+    bar_goes_from_who_leaves(sim("bars-dragon"), "the dragon", Dim::End, at, |s| join(s, Dim::End, at), 0..20);
+}
+
 /// A plugin that moves something a few steps leaves the areas as they are, and what it moves into the
 /// land of others gets there too.
 #[test]

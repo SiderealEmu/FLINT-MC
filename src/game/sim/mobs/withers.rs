@@ -32,11 +32,8 @@ impl Bar {
         Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: self.uuid, op }))
     }
 
-    fn tell(&self, players: &super::levels::Players, op: BossOp) {
-        let ev = Arc::new(self.event(op));
-        for p in self.players.iter().filter_map(|id| players.get(id)) {
-            let _ = p.tx.send(ev.clone());
-        }
+    fn tell(&self, players: &super::levels::Players, apart: &Option<Box<super::apart::Apart>>, op: BossOp) {
+        Sim::tell_wherever(players, apart, &self.players, self.event(op));
     }
 }
 
@@ -74,14 +71,14 @@ impl Sim {
         bar.called = called;
         if bar.name != name {
             bar.name = name.clone();
-            bar.tell(&self.players, BossOp::Name(name));
+            bar.tell(&self.players, &self.apart, BossOp::Name(name));
         }
     }
 
     /// The active level goes for good: its bars go from every screen.
     pub(in crate::game::sim) fn level_bars_go(&mut self) {
         for bar in std::mem::take(&mut self.mobs.bars).into_values() {
-            bar.tell(&self.players, BossOp::Remove);
+            bar.tell(&self.players, &self.apart, BossOp::Remove);
         }
         self.raid_bars_go();
     }
@@ -97,22 +94,20 @@ impl Sim {
         let Mobs { bars, list, seen, .. } = &mut self.mobs;
         bars.retain(|id, bar| {
             let Some(m) = list.get(id) else {
-                bar.tell(&self.players, BossOp::Remove);
+                bar.tell(&self.players, &self.apart, BossOp::Remove);
                 return false;
             };
             let progress = wither::progress(m);
             if bar.progress != progress {
                 bar.progress = progress;
-                bar.tell(&self.players, BossOp::Progress(progress));
+                bar.tell(&self.players, &self.apart, BossOp::Progress(progress));
             }
             let sees = |p: i32| seen.get(&p).is_some_and(|s| s.contains(id));
-            bar.players.retain(|&p| {
-                let keep = sees(p);
-                if !keep && let Some(p) = self.players.get(&p) {
-                    p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: bar.uuid, op: BossOp::Remove })));
-                }
-                keep
-            });
+            if !bar.players.iter().all(|&p| sees(p)) {
+                let (stay, gone): (Vec<i32>, Vec<i32>) = bar.players.iter().partition(|&&p| sees(p));
+                Sim::tell_wherever(&self.players, &self.apart, &gone, bar.event(BossOp::Remove));
+                bar.players = stay;
+            }
             let mut new: Vec<i32> = self.players.keys().copied().filter(|&p| sees(p) && !bar.players.contains(&p)).collect();
             new.sort_unstable();
             for id in new {
