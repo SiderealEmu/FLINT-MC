@@ -55,7 +55,8 @@ struct Layers {
     /// Those a search may begin at, from the lowest layer to the highest that has any, as long as
     /// `Odds::open` is known.
     open: Vec<u16>,
-    /// No column is lower than that.
+    /// How high the lowest column is. (Exactly: dice are thrown by it, and the same land has to come to the same
+    /// places however it came to be.)
     lowest: u16,
     /// Those that tick, of the sections that were asked for.
     ticking: Vec<(u32, [u16; 16])>,
@@ -172,6 +173,11 @@ fn count_open(c: &Chunk) -> (u64, Vec<u16>) {
     (odds.sum(), layers)
 }
 
+/// How high the lowest column is.
+fn lowest(c: &Chunk) -> u16 {
+    c.heightmaps.of(HM_WORLD_SURFACE).into_iter().min().unwrap_or(0)
+}
+
 /// How likely each of the dice of a place comes upon something: the sky's (0), and those of each
 /// section from the lowest one up. None: there are no more.
 fn chance(c: &Chunk, place: usize) -> Option<f64> {
@@ -253,7 +259,7 @@ impl LiveChunk {
         let mut layers = self.odds.layers.lock();
         let open;
         (open, layers.open) = count_open(&c);
-        layers.lowest = c.heightmaps.of(HM_WORLD_SURFACE).into_iter().min().unwrap_or(0);
+        layers.lowest = lowest(&c);
         self.odds.open.store(open, Ordering::Release);
         open
     }
@@ -363,7 +369,11 @@ impl LiveChunk {
             if layers.open.len() <= now as usize {
                 layers.open.resize(now as usize + 1, 0);
             }
-            layers.lowest = layers.lowest.min(now);
+            if before == layers.lowest && now > before {
+                layers.lowest = lowest(c);
+            } else {
+                layers.lowest = layers.lowest.min(now);
+            }
             let (mut had, mut has) = (0, 0);
             for at in *new.start()..=before.max(now) as i32 {
                 let is_open = open(at);
@@ -528,6 +538,27 @@ mod tests {
         registry().state(name, |_| None).unwrap()
     }
 
+    /// How high the lowest column is, is known exactly, also once it is no longer as low as it was.
+    #[test]
+    fn a_column_that_was_the_lowest_is_forgotten() {
+        let (w, dir) = world("lowest");
+        let live = w.live(ChunkPos { x: 0, z: 0 });
+        let (stone, mut lows) = (state("stone"), Vec::new());
+        let dug = [-61, -62, -63, -64].map(|y| (y, ids::AIR));
+        for (y, to) in dug.into_iter().chain([-64, -63, -62, -61, -60, -59].map(|y| (y, stone))) {
+            live.open();
+            w.set_block(8, y, 8, to);
+            assert_ne!(live.odds.open.load(Ordering::Relaxed), UNKNOWN);
+            let low = live.odds.layers.lock().lowest;
+            assert_eq!(low, lowest(&live.read()), "{y}");
+            lows.push(low);
+        }
+        // (Then the others are the lowest.)
+        assert_eq!(lows, [3, 2, 1, 0, 1, 2, 3, 4, 4, 4]);
+        drop(live);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Whatever is built, the odds are those that counting all blocks anew gives.
     #[test]
     fn odds_follow_every_change() {
@@ -554,6 +585,7 @@ mod tests {
                 let known = live.odds.layers.lock();
                 layers.resize(known.open.len(), 0);
                 assert_eq!(known.open, layers, "seed {seed}, step {step}");
+                assert_eq!(known.lowest, lowest(&live.read()), "seed {seed}, step {step}");
                 drop(known);
                 let c = live.read();
                 assert_eq!(live.growing(&c), c.sections.iter().enumerate().filter(|(_, s)| s.ticking > 0).fold(0, |all, (i, _)| all | 1 << i));
@@ -583,8 +615,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A chunk that leaves memory and comes back is counted anew, and searches may begin elsewhere in
-    /// it: whoever has looked ahead is told.
+    /// A chunk that leaves memory and comes back is counted anew, and searches begin where they did. But who
+    /// looked ahead may have found nothing there just then, and is told.
     #[test]
     fn who_listens_hears_of_chunks_that_go_and_come() {
         let (w, dir) = world("come");
@@ -606,7 +638,7 @@ mod tests {
         assert!(w.in_memory(at).is_none());
         assert!(w.heard(Ear::Spawning, &mut 0).contains(&at), "it has gone");
         w.listen(Ear::Spawning);
-        assert!(begins(&w) != before, "nothing to tell of");
+        assert!(begins(&w) == before, "the same land, and other places");
         assert_eq!(w.heard(Ear::Spawning, &mut 0), [at], "it has come");
         drop(w);
         let _ = std::fs::remove_dir_all(dir);
