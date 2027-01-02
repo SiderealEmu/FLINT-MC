@@ -514,6 +514,12 @@ impl Tuner {
         scaled.max(self.limits.min_view).min(base)
     }
 
+    /// How many times less this game is asked to draw at once than one that keeps up. (Whether it is the line or
+    /// the game that does not: both would stand still for it.)
+    pub fn draws_less(&self) -> usize {
+        LEVELS[self.level()].1.max(1) as usize
+    }
+
     pub fn profile(&self) -> Profile {
         let particles = LEVELS[self.level()].2;
         // (How often things move costs the line, not the game.)

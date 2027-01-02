@@ -63,7 +63,7 @@ impl Conn {
     pub(super) fn draw_churned(&mut self, m: &crate::game::ManyBlocks) {
         let tuner = &self.tune.tuner;
         let most = if tuner.class() == Class::High { STRONG } else { OTHERS };
-        let most = (most / tuner.profile().entity_every.max(1) as usize).max(1);
+        let most = (most / tuner.draws_less()).max(2);
         let eye = [self.pos.x, self.pos.y + EYE, self.pos.z].map(|v| (v / 16.0).floor() as i32);
         let seen = || m.sections.iter().filter(|s| self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }));
         let due = self.churn.changed(Instant::now(), seen().map(|s| s.section), eye, most);
