@@ -12,7 +12,7 @@ Built from scratch in Rust, Flint lets Java and Bedrock players join the same wo
 Website: **[flintmc.app](https://flintmc.app)**
 
 > [!WARNING]
-> **Flint is an early public beta under heavy development.** Expect bugs and occasional differences from vanilla. Back up any world you care about before opening it with Flint. See the [0.9 release notes](docs/releases/0.9-notes.md#known-gaps) for known gaps and the [to-do list](docs/TODO.md) for remaining work.
+> **Flint is an early public beta under heavy development.** Expect bugs and occasional differences from vanilla. Back up any world you care about before opening it with Flint. See the [0.10 release notes](docs/releases/0.10-notes.md#known-gaps) for known gaps and the [to-do list](docs/TODO.md) for remaining work.
 
 Flint compiles to a single native binary (under 100 MB) for Windows, macOS, and Linux — no JVM required. Java Edition and Bedrock Edition clients connect directly to the same world without Geyser, Floodgate, or any proxy layer.
 
@@ -152,7 +152,7 @@ Planned major features, roughly in order:
 - [Benchmarks](docs/benchmarks.md) & [stress scenes](docs/stress.md) — weekly automated comparisons against vanilla, Fabric, Paper, Purpur, Canvas, and Pumpkin.
 - [Multi-core ticking](docs/multicore-ticking.md) — how Flint parallelizes ticks deterministically without breaking vanilla behavior.
 - [Vanilla parity](docs/vanilla-parity.md) — everything compared with Mojang's servers: worlds, redstone and contraptions, mobs, loot, commands, with the results and the known differences.
-- [0.9 release notes](docs/releases/0.9-notes.md) & [to-do list](docs/TODO.md) — known gaps and remaining work.
+- [0.10 release notes](docs/releases/0.10-notes.md) & [to-do list](docs/TODO.md) — known gaps and remaining work.
 - **Guides:** [Getting started](docs/getting-started.md), [Java vs. Bedrock differences](docs/java-and-bedrock.md), [Older Java versions](docs/older-java.md), [Skins](docs/skins.md), [Cross-save (`/link`)](docs/cross-save.md), [Combat & reach](docs/combat.md), [Anti-cheat](docs/anti-cheat.md), [Replays & spectating](docs/replays.md), [Joining from consoles](docs/consoles.md), [Behind Velocity or WaterdogPE](docs/proxies.md), [Live updates](docs/live-updates.md), [Backups](docs/backups.md), [History & rollbacks](docs/rollbacks.md), [Plugin SDK](plugin-sdk/README.md), and the [optional Java companion mod](companion/README.md).
 
 ## License
