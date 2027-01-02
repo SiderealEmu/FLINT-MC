@@ -472,6 +472,8 @@ mod tests {
         // It does not grow while it goes.
         assert!(o.ask(1, &square(0, 4, 0), None).is_empty());
         let land = all[0].land.clone();
+        // (As `World::land_leaves` does.)
+        o.never_mind(1, &all[0].wished);
         assert_eq!(o.moved(1, 2, &land), land);
         assert!(land.iter().all(|t| o.owner(*t) == Some(2)));
         assert!(o.decide().is_empty() && o.wishes.len() == 1, "only what was asked for at last is open: {}", o.wishes.len());
