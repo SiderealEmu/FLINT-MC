@@ -356,7 +356,7 @@ impl World {
 }
 
 impl Tracks {
-    /// Blocks or biomes of a chunk have changed.
+    /// Blocks or biomes of a chunk have changed, or it has come or gone.
     #[inline]
     pub(super) fn touch(&self, pos: ChunkPos, live: &LiveChunk) {
         for (l, mine) in self.listeners.iter().zip(&live.touched) {

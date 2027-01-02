@@ -707,13 +707,13 @@ impl MobList {
 
     /// What `f` finds of each mob that is not at rest, in the order of their ids, worked out on every
     /// core. What it changes nobody else can tell (`secretly_mut`).
-    pub fn of_busy<R: Send>(&mut self, f: impl Fn(i32, &mut Box<Mob>, &mut Vec<R>) + Sync) -> Vec<R> {
+    pub fn of_busy<O: Found>(&mut self, f: impl Fn(i32, &mut Box<Mob>, &mut O) + Sync) -> O {
         let map = back(&mut self.map, &self.loans);
         if self.rest.many_gone(map.len()) {
             self.rest.forget_gone(|id| map.contains_key(id));
         }
         if let Some(up) = self.rest.few_up(map.len()).filter(|up| up.len() < FEW) {
-            let mut out = Vec::new();
+            let mut out = O::default();
             for id in up {
                 if let Some(m) = map.get_mut(id) {
                     f(*id, m, &mut out);
@@ -725,7 +725,7 @@ impl MobList {
     }
 
     /// The same without changing any.
-    pub fn seen_of_busy<R: Send>(&self, f: impl Fn(i32, &Mob, &mut Vec<R>) + Sync) -> Vec<R> {
+    pub fn seen_of_busy<O: Found>(&self, f: impl Fn(i32, &Mob, &mut O) + Sync) -> O {
         shared_out(self.busy().collect(), |id, m, out| f(id, m, out))
     }
 
@@ -790,9 +790,35 @@ impl Turns<'_> {
     }
 }
 
+/// What is found of mobs when all are looked at: one list, or two.
+pub trait Found: Default + Send {
+    fn nothing(&self) -> bool;
+    /// What was found of those that come after.
+    fn and(&mut self, more: &mut Self);
+}
+
+impl<A: Send> Found for Vec<A> {
+    fn nothing(&self) -> bool {
+        self.is_empty()
+    }
+    fn and(&mut self, more: &mut Self) {
+        self.append(more);
+    }
+}
+
+impl<A: Send, B: Send> Found for (Vec<A>, Vec<B>) {
+    fn nothing(&self) -> bool {
+        self.0.is_empty() && self.1.is_empty()
+    }
+    fn and(&mut self, more: &mut Self) {
+        self.0.append(&mut more.0);
+        self.1.append(&mut more.1);
+    }
+}
+
 /// What `f` finds of each, in the order of their ids, worked out on every core.
-fn shared_out<T: Send, R: Send>(mut all: Vec<(i32, T)>, f: impl Fn(i32, &mut T, &mut Vec<R>) + Sync) -> Vec<R> {
-    let mut out = Vec::new();
+fn shared_out<T: Send, O: Found>(mut all: Vec<(i32, T)>, f: impl Fn(i32, &mut T, &mut O) + Sync) -> O {
+    let mut out = O::default();
     if all.len() < FEW || crew().helpers() == 0 {
         all.iter_mut().for_each(|(id, m)| f(*id, m, &mut out));
         return out;
@@ -802,9 +828,9 @@ fn shared_out<T: Send, R: Send>(mut all: Vec<(i32, T)>, f: impl Fn(i32, &mut T, 
     crew().run(&|me| {
         let mut mine = Vec::new();
         shares.work(me, |_, piece| {
-            let (first, mut list) = (piece[0].0, Vec::new());
+            let (first, mut list) = (piece[0].0, O::default());
             piece.iter_mut().for_each(|(id, m)| f(*id, m, &mut list));
-            if !list.is_empty() {
+            if !list.nothing() {
                 mine.push((first, list));
             }
         });
@@ -812,8 +838,7 @@ fn shared_out<T: Send, R: Send>(mut all: Vec<(i32, T)>, f: impl Fn(i32, &mut T, 
     });
     let mut found = found.into_inner();
     found.sort_unstable_by_key(|f| f.0);
-    out.reserve(found.iter().map(|f| f.1.len()).sum());
-    found.iter_mut().for_each(|f| out.append(&mut f.1));
+    found.iter_mut().for_each(|f| out.and(&mut f.1));
     out
 }
 
