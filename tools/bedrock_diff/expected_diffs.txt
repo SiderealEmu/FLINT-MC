@@ -96,7 +96,7 @@ join/join/AvailableCommands:* (*)  # Flint offers its own (Java) commands, Mojan
 */UpdateAttributes[self*]:Attributes.@* (missing)  # as above: the same attributes arrive in Flint's other packets
 */UpdateAttributes[self*]:Attributes.@* (extra)  # as above
 */MovePlayer[self]:Mode (value)  # a /tp is a "teleport" on both; a respawn is a "reset" on Flint; the player ends in the same place
-*/MovePlayer[self]:TeleportData (value)  # Flint gives a command as the cause of all of them
+*/MovePlayer[self]:TeleportData (value)  # a respawn is a "reset" on Flint and has none
 */MovePlayer[self]:Tick (value)  # Flint does not stamp it with the client's tick
 */MovePlayer[self]:OnGround (value)  # the player ends in the same place
 */CorrectPlayerMovePrediction (never-sent)  # Flint trusts the client's movement and never rewinds it

@@ -2134,7 +2134,7 @@ impl Conn {
             b.bool(mode == MOVE_TELEPORT);
             if mode == MOVE_TELEPORT {
                 b.i32_le(3); // why: a command
-                b.i32_le(0); // no entity did it
+                b.i32_le(1); // what did it, as Mojang says it of a command
             }
             b.uvar64(0);
         });
