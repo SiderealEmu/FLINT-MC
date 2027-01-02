@@ -267,6 +267,7 @@ mod tests {
                 id => {
                     assert_eq!(id, BLOCK_ACTOR_DATA);
                     found.entry(place(&mut r)).or_default().push(one.to_vec());
+                    continue;
                 }
             }
             assert_eq!(r.remaining(), 0);
