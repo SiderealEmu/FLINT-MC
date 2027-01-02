@@ -653,7 +653,7 @@ impl Shown {
         }
         let (at, head_yaw, placed) = match *u {
             MobUpdate::Move { head_yaw, .. } | MobUpdate::Head { head_yaw, .. } => (u.stance(), head_yaw, true),
-            MobUpdate::Far { at, head_yaw, placed, .. } => (Some(at), head_yaw, placed),
+            MobUpdate::Far { at, head_yaw, placed, .. } | MobUpdate::Near { at, head_yaw, placed, .. } => (Some(at), head_yaw, placed),
             _ => return true,
         };
         let Some(at) = at else { return true };
@@ -673,6 +673,17 @@ impl Shown {
         turns | place | bit(told_often(self.ty) && !self.faces(head_yaw), far::HEAD)
     }
 
+    /// Whether this only says again where the mob is, which the client has just heard (`MobUpdate::Near`).
+    pub fn knows(&self, u: &MobUpdate) -> bool {
+        match u {
+            _ if !self.is_plain() => false,
+            MobUpdate::Move { sync: true, near: false, .. } => false,
+            MobUpdate::Move { head_yaw, .. } => u.stance().is_some_and(|at| self.lacks(&at, *head_yaw, true) == 0),
+            MobUpdate::Head { head_yaw, .. } => self.faces(*head_yaw),
+            _ => false,
+        }
+    }
+
     /// Whether the client is not told of this at all, or not yet. `eye`: where its player is, if
     /// `Far` follows for those who are far away.
     pub fn skips(&self, u: &MobUpdate, eye: Option<[f64; 3]>) -> bool {
@@ -681,7 +692,7 @@ impl Shown {
             // A shot is where its last flight brought it.
             MobUpdate::Move { head_yaw, pos, sync, near, .. } if !told_often(self.ty) && self.is_plain() => (!*sync || *near) && u.stance().is_some_and(|at| self.lacks(&at, *head_yaw, *pos || *sync) == 0),
             MobUpdate::Head { .. } if !told_often(self.ty) => true,
-            MobUpdate::Far { at, head_yaw, placed, .. } => !self.is_plain() || self.lacks(at, *head_yaw, *placed) == 0,
+            MobUpdate::Far { at, head_yaw, placed, .. } | MobUpdate::Near { at, head_yaw, placed, .. } => !self.is_plain() || self.lacks(at, *head_yaw, *placed) == 0,
             _ => eye.is_some_and(|eye| self.is_plain() && far::waits(u, eye)),
         }
     }
@@ -3481,8 +3492,12 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             let at = if *placed { *at } else { Stance { pos: shown.pos, on_ground: shown.on_ground, ..*at } };
             out.extend(moved(*id, shown, &at, *head_yaw, shown.lacks(&at, *head_yaw, true), false, far::EVERY));
         }
+        MobUpdate::Near { id, head_yaw, at, placed, .. } if shown.is_plain() => {
+            let at = if *placed { *at } else { Stance { pos: shown.pos, on_ground: shown.on_ground, ..*at } };
+            out.extend(moved(*id, shown, &at, *head_yaw, shown.lacks(&at, *head_yaw, true), false, 1));
+        }
         // (Who is shown in another way hears of each move.)
-        MobUpdate::Far { .. } => {}
+        MobUpdate::Far { .. } | MobUpdate::Near { .. } => {}
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
             let was = shown.stands();
             if *pos || *sync {

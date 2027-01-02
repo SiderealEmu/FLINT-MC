@@ -6,13 +6,16 @@ use crate::game::post::sent_here;
 use crate::world::EDITS_HERE;
 
 thread_local! {
-    /// How many turns were foreseen.
+    /// How many turns were foreseen, and how many of them ended quietly as well.
     static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ENDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// What a quiet turn would have left, and what this thread had done until then. (Other areas have their turns meanwhile.)
 pub(super) struct Foreseen {
     left: String,
+    /// The same after the end of the turn, if nothing is to come of that either.
+    ended: Option<String>,
     sent: u64,
     edits: u64,
     mobs: super::moblist::Mark,
@@ -20,7 +23,7 @@ pub(super) struct Foreseen {
 
 /// All there is to know of a player. (A new field has to be thought of here, and in `Round::foresee`.)
 fn all_of(p: &Player) -> String {
-    let Player { snap, listed: _, place, tx: _, placed: _, placed_facing: _, stale_moves, has_pack, has_look, moved, move_tick, nook: _, tracker, doing_told, inv, menu: _, book: _, limited_crafting, window, ender, ender_version, gamemode, team, previous_gamemode, last_death, health, absorption, food, saturation, exhaustion, food_timer, fall_distance, fell, smash_landing, boots, fx, spear, vehicle, mount_news, boarding_cooldown, ride_keys, ride_stick, server_steers, root_vehicle, pearls, impulse_at, impulse_grace, maps_due, dead, death_ticks, hurt_time, invulnerable, rest_after_hurt, last_hurt, last_damage, hurt_by, hurt_by_player, hurt_mob, combat, spawn_protection, sprinting, stance, stance_shown, fall_flying, fall_fly_ticks, dig, dug, late_dig, answered: _, main_did, resting, using, meal, attack_ticker, swinging, struck, missed, melee, last_held, xp_level, xp_progress, xp_total, score, skin_parts, left_handed, text_filter, xp_delay, guess, health_dirty, xp_dirty, ack, post_effects_dirty, level_up_age, level_up, level_told, effects, effects_dirty, flags_again, effects_again, attrs, worn, attr_values, bonuses, scale_now, attrs_sent, attrs_changed, attrs_used, age, view, chunk_radius, sees, env, shoulder, shoulder_since, flying, portal, sleep, warden, stats, stats_later, newcomer, scores_seen, scores_of_dead, turn_ended, counted, carried, wear_later, began, wear_asks, wear_asked, broke_later, emit, touch, fly_allowed, fly_speed, held_still, flat, lid, in_scene, tape: _, area, watching, hidden, out_of_view_of, wears, unnoticed_by, kicked, language, played_on, has_menu, cannot_see, carried_over, told_anew, mirages, seas, storm_leaves, at_mirage, lights, drawings: _, mod_channels, own_time, own_clocks, own_weather, sky: _, own_view, zoom, name_tag, ping, guard: _, extra, all_ears: _ } = p;
+    let Player { snap, listed: _, place, tx: _, placed: _, placed_facing: _, stale_moves, has_pack, has_look, moved, move_tick, nook: _, tracker, doing_told, inv, menu: _, book: _, limited_crafting, window, ender, ender_version, gamemode, team, previous_gamemode, last_death, health, absorption, food, saturation, exhaustion, food_timer, fall_distance, fell, smash_landing, boots, fx, spear, vehicle, mount_news, boarding_cooldown, ride_keys, ride_stick, server_steers, root_vehicle, pearls, impulse_at, impulse_grace, maps_due, dead, death_ticks, hurt_time, invulnerable, rest_after_hurt, last_hurt, last_damage, hurt_by, hurt_by_player, hurt_mob, combat, spawn_protection, sprinting, stance, stance_shown, fall_flying, fall_fly_ticks, dig, dug, late_dig, answered: _, main_did, resting, using, meal, attack_ticker, swinging, struck, missed, melee, last_held, xp_level, xp_progress, xp_total, score, skin_parts, left_handed, text_filter, xp_delay, guess, health_dirty, xp_dirty, ack, post_effects_dirty, level_up_age, level_up, level_told, effects, effects_dirty, flags_again, effects_again, attrs, worn, attr_values, bonuses, scale_now, attrs_sent, attrs_changed, attrs_used, age, view, chunk_radius, plenty, sees, env, shoulder, shoulder_since, flying, portal, sleep, warden, stats, stats_later, newcomer, scores_seen, scores_of_dead, turn_ended, counted, carried, wear_later, began, wear_asks, wear_asked, broke_later, emit, touch, fly_allowed, fly_speed, held_still, flat, lid, in_scene, tape: _, area, watching, hidden, out_of_view_of, wears, unnoticed_by, kicked, language, played_on, has_menu, cannot_see, carried_over, told_anew, mirages, seas, storm_leaves, at_mirage, lights, drawings: _, mod_channels, own_time, own_clocks, own_weather, sky: _, own_view, zoom, name_tag, ping, guard: _, extra, all_ears: _ } = p;
     [
         format!("snap {snap:?}"),
         format!("place {place:?}"),
@@ -124,6 +127,7 @@ fn all_of(p: &Player) -> String {
         format!("age {age:?}"),
         format!("view {view:?}"),
         format!("chunk_radius {chunk_radius:?}"),
+        format!("plenty {plenty:?}"),
         format!("sees {sees:?}"),
         format!("env {env:?}"),
         format!("shoulder {shoulder:?}"),
@@ -197,16 +201,31 @@ impl Sim {
         let counts = (p.hurt_time, p.attack_ticker, p.spawn_protection, p.xp_delay, p.impulse_grace, p.fall_fly_ticks, p.food_timer);
         p.counts_on(&q);
         let left = all_of(p);
+        let (turn, climbable) = (p.turn_ended, p.combat.last_climbable);
+        let ended = round.ends_quietly(p).then(|| all_of(p));
+        (p.turn_ended, p.combat.last_climbable) = (turn, climbable);
         (p.env, p.stats, p.melee, p.stance, p.tracker, p.portal, p.warden, p.emit) = was;
         (p.hurt_time, p.attack_ticker, p.spawn_protection, p.xp_delay, p.impulse_grace, p.fall_fly_ticks, p.food_timer) = counts;
-        Some(Foreseen { left, sent: sent_here(), edits: EDITS_HERE.get(), mobs: self.mobs.list.touched.mark() })
+        Some(Foreseen { left, ended, sent: sent_here(), edits: EDITS_HERE.get(), mobs: self.mobs.list.touched.mark() })
     }
 
-    /// After it: nothing happened, and it left the same.
-    pub(super) fn turn_was(&self, id: i32, foreseen: &Foreseen) {
+    /// After it: nothing happened, and it left the same. So does what comes after the turns of all, if that was foreseen.
+    pub(super) fn turn_was(&mut self, id: i32, foreseen: &Foreseen) {
         SEEN.set(SEEN.get() + 1);
+        self.is_as_foreseen(id, &foreseen.left, foreseen);
+        if let Some(left) = foreseen.ended.as_ref().filter(|_| !self.turns_are_noticed()) {
+            ENDED.set(ENDED.get() + 1);
+            self.pickups(Some(id));
+            self.projectile_pickups(Some(id));
+            self.turn_ends(id);
+            self.adv_new_recipes(id);
+            self.is_as_foreseen(id, left, foreseen);
+        }
+    }
+
+    fn is_as_foreseen(&self, id: i32, left: &str, foreseen: &Foreseen) {
         let came = all_of(&self.players[&id]);
-        let other: Vec<_> = foreseen.left.lines().zip(came.lines()).filter(|(a, b)| a != b).collect();
+        let other: Vec<_> = left.lines().zip(came.lines()).filter(|(a, b)| a != b).collect();
         assert!(other.is_empty(), "foreseen and come of a quiet turn in tick {}: {other:#?}", self.tick);
         let (sent, edits, mobs) = (sent_here() - foreseen.sent, EDITS_HERE.get() - foreseen.edits, self.mobs.list.touched.since(foreseen.mobs));
         assert!(sent == 0 && edits == 0 && mobs.is_some_and(<[i32]>::is_empty), "a quiet turn in tick {}: {sent} events, {edits} blocks, mobs {mobs:?}", self.tick);
@@ -279,6 +298,7 @@ mod tests {
             let mut s = sim("quiet-random");
             floor(&mut s);
             let all: Vec<_> = (0..8).map(|_| join(&mut s, [r.f64() * 20.0 - 10.0, G, r.f64() * 20.0 - 10.0])).collect();
+            all.iter().for_each(|p| s.adv_join(p.0));
             let before = SEEN.get();
             for tick in 0..600 {
                 let id = all[r.usize(..all.len())].0;
@@ -328,6 +348,7 @@ mod tests {
                 s.run_tick();
             }
             assert!(SEEN.get() - before > 200, "hardly any quiet turn: {}", SEEN.get() - before);
+            assert!(ENDED.get() > 0, "none of them ended quietly");
         }
     }
 
@@ -350,6 +371,7 @@ mod tests {
             // (Mobs come between the players' numbers and after them.)
             s.next_id = 100_000;
             let all: Vec<_> = (0..r.usize(3..14)).map(|_| join(&mut s, [r.f64() * 30.0 - 15.0, G, r.f64() * 30.0 - 15.0])).collect();
+            all.iter().for_each(|p| s.adv_join(p.0));
             for tick in 0..1200 {
                 let id = all[r.usize(..all.len())].0;
                 let who = format!("p{id}");
@@ -390,6 +412,9 @@ mod tests {
                          execute in overworld run tp {who} {x:.3} {G} {z:.3}",
                         ["survival", "creative"][r.usize(..2)]
                     ),
+                    22 => format!("summon item {x:.1} {G} {z:.1} {{Item:{{id:stone}}}}"),
+                    23 => format!("recipe give {who} *"),
+                    24 => format!("summon arrow {x:.1} {G} {z:.1} {{pickup:1b,inGround:1b}}"),
                     _ => String::new(),
                 };
                 lines.lines().for_each(|l| _ = s.console_command(l, false));

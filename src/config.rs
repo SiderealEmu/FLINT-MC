@@ -544,6 +544,7 @@ impl Default for SkinsConfig {
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct TuningConfig {
+    /// false: everybody is always sent everything.
     pub enabled: bool,
     /// Keep adjusting while a player plays, from their latency and chunk speed.
     pub adaptive: bool,
@@ -1317,11 +1318,14 @@ downloads = "console"
 # Bedrock clients say what they run on (platform, model, memory, the view distance the
 # device supports); for every player Flint also measures latency and how fast chunks are
 # taken in. Nobody ever gets more than their client asks for or supports.
+# false: everybody is always sent everything, whatever their device and connection. Players on
+# a weak connection then see the world later and later, and may be disconnected.
 [tuning]
 enabled = true
-# Keep adjusting while a player plays: a client or connection that can't keep up gets a
-# smaller view distance, fewer updates for far-away mobs and fewer particles, and gets
-# them back once it copes.
+# Keep adjusting while a player plays: a good connection gets more updates, a client or
+# connection that can't keep up gets a smaller view distance, fewer updates for far-away
+# mobs and fewer particles, and gets them back once it copes. false: connections don't
+# count, only weak devices get less.
 adaptive = true
 # Optional limits for weak devices (under 2 GB of memory) and mid-range ones (most phones
 # and tablets); 0 = no limit of their own, they get what their game asks for like

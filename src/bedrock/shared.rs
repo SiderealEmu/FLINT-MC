@@ -71,6 +71,7 @@ impl Shared {
                 MobUpdate::Head { id, head_yaw, .. } if moved == Some((*id, *head_yaw)) => Entry::Along,
                 MobUpdate::Head { id, head_yaw, at } if !mobs::own_way(at.ty) => s.add(MOVE_ACTOR_DELTA, HEAD, |b| mobs::put_move(b, *id, at, *head_yaw, HEAD, false, mobs::glide(at.ty, &Path::default()))),
                 MobUpdate::Far { id, head_yaw, at, news, .. } if *news != 0 && !mobs::own_way(at.ty) => s.add(MOVE_ACTOR_DELTA, *news, |b| mobs::put_move(b, *id, at, *head_yaw, *news, false, far::EVERY)),
+                MobUpdate::Near { id, head_yaw, at, news, .. } if !mobs::own_way(at.ty) => s.add(MOVE_ACTOR_DELTA, *news, |b| mobs::put_move(b, *id, at, *head_yaw, *news, false, 1)),
                 _ => Entry::Own,
             };
             s.entries.push(entry);
@@ -111,7 +112,7 @@ pub fn put_packet(b: &mut Vec<u8>, id: u32, write: impl FnOnce(&mut Vec<u8>)) {
 mod tests {
     use super::*;
     use crate::game::mob::types_gen::id as ty;
-    use crate::game::mob::{Mob, SpawnReason, track};
+    use crate::game::mob::{Mob, SpawnReason, near_by, track};
     use std::collections::HashMap;
 
     /// Where a client has a mob: MoveActorDelta's x, y, z and its three angles, and the ground.
@@ -143,12 +144,13 @@ mod tests {
     }
 
     /// Players run to and fro among mobs that wander, turn, jump, are thrown about and ride each other.
-    /// Whoever is near one has it where it was last told, whoever is far away six ticks later at most.
+    /// Whoever is near one has it where it was last told, whoever is far away six ticks later at most, and
+    /// who is near with a good line in the tick in which it goes there.
     #[test]
     fn near_and_far_end_up_with_the_same() {
         let mut rng = fastrand::Rng::with_seed(11);
         let angle = |a: f32| (a.rem_euclid(360.0) / (360.0 / 256.0)) as u8;
-        let mut waited = 0;
+        let (mut waited, mut prompt) = (0, 0);
         for _ in 0..40 {
             let kinds = [ty::COW, ty::ZOMBIE, ty::ALLAY, ty::BAT, ty::HORSE];
             let mut mobs: Vec<Mob> = (1..6).map(|id| Mob::new(kinds[id as usize - 1], id, [rng.f64() * 9.0, 64.0, 0.3], SpawnReason::Command)).collect();
@@ -181,6 +183,7 @@ mod tests {
                     let first = list.len();
                     track::changes(m, &mut list);
                     far::tick(m, &mut list, first);
+                    near_by::tick(m, &mut list, first);
                 }
                 let shared = Shared::new(&list);
                 for (n, (eye, has)) in players.iter_mut().enumerate() {
@@ -191,9 +194,20 @@ mod tests {
                         let m = rng.choice(&mobs).unwrap();
                         has.insert(m.id, new(m));
                     }
+                    // (Half of the lines are good ones, and busy now and then.)
+                    let (close, mut heard) = (n % 2 == 0 && rng.u8(..5) > 0, None);
                     let mut own = None;
                     for (i, u) in list.iter().enumerate() {
                         let (shown, at) = has.get_mut(&u.id()).unwrap();
+                        if let MobUpdate::Near { at, .. } = u {
+                            if !close || !near_by::is_near(at.pos, *eye) {
+                                continue;
+                            }
+                            heard = Some(u.id());
+                        }
+                        if heard == Some(u.id()) && shown.knows(u) {
+                            continue;
+                        }
                         if shown.skips(u, Some(*eye)) {
                             waited += matches!(u, MobUpdate::Move { .. }) as u32;
                             continue;
@@ -224,6 +238,11 @@ mod tests {
                         if tick >= quiet + 6 {
                             assert_eq!(at.1, turned, "{tick} of {quiet}: {}", m.id);
                         }
+                        if heard == Some(m.id) {
+                            prompt += 1;
+                            assert_eq!(at.1, [m.pitch, m.yaw, m.head_yaw].map(angle), "{tick}: {} for {n}", m.id);
+                            assert!(m.vehicle.is_some() || at.0 == m.pos.map(|c| c as f32), "{tick}: {} for {n}", m.id);
+                        }
                         // (Who rides is where its seat is.)
                         if m.vehicle.is_none() && !t.was_riding && (tick >= quiet + 6 || t.far_now() && gap < 200.0) {
                             assert_eq!(*at, Has(t.base.map(|c| c as f32), turned, m.on_ground), "{tick} of {quiet}: {} for {n}", m.id);
@@ -232,7 +251,7 @@ mod tests {
                 }
             }
         }
-        assert!(waited > 1000, "{waited}");
+        assert!(waited > 1000 && prompt > 300, "{waited} {prompt}");
     }
     use crate::game::mob::track::Stance;
 

@@ -644,7 +644,10 @@ func (c *Client) handle(p packet.Packet) {
 		}
 	case *packet.NetworkStackLatency:
 		if pk.NeedsResponse {
-			go c.write(&packet.NetworkStackLatency{Timestamp: pk.Timestamp})
+			go func() {
+				time.Sleep(slowGame(time.Since(c.start)))
+				c.write(&packet.NetworkStackLatency{Timestamp: pk.Timestamp})
+			}()
 		}
 	case *packet.Text:
 		c.Texts = append(c.Texts, pk.Message+" "+strings.Join(pk.Parameters, " "))
