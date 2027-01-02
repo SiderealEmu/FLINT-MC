@@ -220,6 +220,22 @@ pub(crate) static ELSEWHERE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock:
 /// The lists that are in `admin_dir`.
 pub(crate) const LISTS: [&str; 6] = ["ops.json", "whitelist.json", "banned-players.json", "banned-ips.json", "usercache.json", crate::game::links::FILE];
 
+/// The name of a file that is one of them, where they are.
+pub(crate) fn server_list(path: &Path) -> Option<&'static str> {
+    let name = LISTS.into_iter().find(|n| path.file_name().is_some_and(|f| f == *n))?;
+    let dir = match ELSEWHERE.get() {
+        Some(d) => d.clone(),
+        None => std::env::current_dir().ok()?,
+    };
+    (path.parent() == Some(&dir) || path.parent() == Some(Path::new(""))).then_some(name)
+}
+
+/// What they say.
+pub(crate) fn server_lists(world: &Path) -> Vec<(String, Vec<u8>)> {
+    let dir = admin_dir(world);
+    LISTS.iter().filter_map(|n| Some((n.to_string(), crate::files::read(&dir.join(n)).ok()?))).collect()
+}
+
 impl Admin {
     /// Read the lists from `dir` (the server's working directory), creating empty files
     /// like vanilla does.

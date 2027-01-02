@@ -70,6 +70,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Who stops a helper, if nobody does here.
+/// What `run` returns when the program is to start once more (`Welcome::goes_on`).
+const AGAIN: i32 = i32::MIN;
 const LEADS: &str = "the machine with the world";
 /// So long a helper waits until everybody has gone on there.
 const RETIRES: std::time::Duration = std::time::Duration::from_secs(60);
@@ -209,12 +211,24 @@ fn main() {
     }
     start.settle(&mut cfg);
     // (What the lead says holds from here on, and its files have to be there before anything looks for them.)
-    let helps = start.join.as_ref().map(|to| {
-        cluster::helper::start(to, &mut cfg).unwrap_or_else(|e| {
-            log::error!("cannot help with the world at {to}: {e}");
-            std::process::exit(1)
-        })
-    });
+    let cannot = |e: String| -> ! {
+        log::error!("{e}");
+        std::process::exit(1)
+    };
+    let goes_on = start.join.as_ref().and_then(|_| cluster::twin::goes_on(&cluster::twin::folder(), &cfg).unwrap_or_else(|e| cannot(format!("cannot go on with the copy of the world: {e}"))));
+    let helps = match (goes_on, &start.join) {
+        (Some(c), _) => {
+            cfg = c;
+            let _ = game::LISTS_ELSEWHERE.set(cluster::twin::folder().join("server"));
+            log::warn!("This machine took over from the first one, and goes on with its copy of the world ({}). To have it help again: docs/elastic-scaling.md", cfg.world);
+            None
+        }
+        (None, Some(to)) => {
+            let to = std::env::var(cluster::helper::JOIN).unwrap_or(to.clone());
+            Some(cluster::helper::start(&to, &mut cfg).unwrap_or_else(|e| cannot(format!("cannot help with the world at {to}: {e}"))))
+        }
+        (None, None) => None,
+    };
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
             Ok(said) => {
@@ -260,6 +274,9 @@ fn main() {
     }
     if start.measure {
         std::process::exit(machine::measure_again(&cfg));
+    }
+    if start.join.is_none() && start.door.is_none() && again.is_none() && !upgrade::taking_over() {
+        cluster::twin::at_start(&cfg).unwrap_or_else(|e| cannot(e));
     }
     // (Players wait during a live update, and a server for a test lives for a moment.)
     if again.is_none() {
@@ -344,6 +361,14 @@ fn main() {
     }
     let code = rt.block_on(run(cfg, start, plugins, test.map(|(part, _)| Arc::new(part)), again, helps));
     logger::finish();
+    if code == AGAIN {
+        rt.shutdown_background();
+        let code = upgrade::sockets::once_more(cluster::helper::JOINS.get().map(String::as_str)).unwrap_or_else(|e| {
+            eprintln!("cannot start again: {e}");
+            1
+        });
+        std::process::exit(code);
+    }
     if code != 0 {
         std::process::exit(code);
     }
@@ -680,11 +705,16 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         }
     }
     if !cfg.link.bind.is_empty() {
-        match link::program::listen(&cfg, game.clone(), seat.as_ref().and_then(|s| s.lead().cloned())).await {
+        match link::program::listen(&cfg, game.clone(), seat.as_ref().and_then(|s| s.lead().cloned()), helps.is_some()).await {
             Ok(addr) => {
                 log::info!("Doors to this world can be opened through {addr} (an experiment)");
                 if let Some(h) = seat.as_ref().and_then(|s| s.helper()) {
                     h.lets_doors_in(addr.port());
+                }
+                if let Some(w) = helps.as_ref().filter(|_| cfg.link.stands_in)
+                    && let Err(e) = w.stands_in()
+                {
+                    log::error!("This machine cannot stand in for the first one: {e}");
                 }
             }
             Err(e) => log::error!("No door can be opened to this world: {e}"),
@@ -855,7 +885,14 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         _ = game.control.stop.notified() => Some(upgrade::stopped_by()),
         _ = upgrade::handed_over() => None,
         _ = async { helps.as_ref().expect("it helps").ends().await }, if helps.is_some() => Some(LEADS),
+        _ = async { seat.as_ref().and_then(|s| s.lead()).expect("it leads").yields().await }, if seat.as_ref().is_some_and(|s| s.lead().is_some()) => Some("the one that took over"),
     };
+    if stop == Some(LEADS)
+        && let Some(w) = &helps
+        && w.goes_on(&cfg).await
+    {
+        return AGAIN;
+    }
     // (A stop in the middle of an update ends that first.)
     let handed = match stop {
         Some(by) => upgrade::call_off(by).await,

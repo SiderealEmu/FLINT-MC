@@ -6,8 +6,11 @@
 
 pub mod depot;
 pub mod helper;
+pub mod keeper;
 pub mod lead;
 pub mod owners;
+pub mod shelf;
+pub mod twin;
 pub mod words;
 
 #[cfg(test)]
@@ -42,8 +45,8 @@ pub enum Order {
     Run(Box<words::Typed>),
     /// The scoreboard of another machine has changed.
     Scores(Box<crate::game::ScoresTold>),
-    /// Everything is saved now (helpers only).
-    Save,
+    /// Everything is saved now (helpers only). `tell`: the lead waits until it is.
+    Save { tell: bool },
     /// This machine hears who is in the game (the lead only).
     Everyone(Machine),
     /// Who sleeps on this machine.
@@ -149,6 +152,9 @@ impl Seat {
             Side::Helper(h) => &h.worlds,
         };
         let _ = all.set(worlds.clone());
+        if let Side::Lead(l) = &self.side {
+            depot::shelves_of(&worlds.overworld.dir, l);
+        }
     }
 
     fn office(&self) -> Arc<dyn Office> {

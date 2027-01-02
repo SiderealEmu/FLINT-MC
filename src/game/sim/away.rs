@@ -85,7 +85,7 @@ impl Files {
     }
 
     /// Write all that waits: nobody else may get to it when the server stops.
-    fn finish(&self) {
+    pub(super) fn finish(&self) {
         let all: Vec<Uuid> = self.waiting.lock().keys().copied().collect();
         for uuid in all {
             self.write(uuid);

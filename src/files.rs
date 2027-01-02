@@ -126,6 +126,14 @@ fn put_keeping(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io:
     if let Some((d, there)) = crate::cluster::depot::of_file(path) {
         return d.put_file(&there, bytes);
     }
+    if let Some((t, there)) = crate::cluster::depot::twin_of_file(path) {
+        t.put(there, bytes);
+    }
+    put_here(path, bytes, sync, old)
+}
+
+/// The same, and the machine that stands in for this one hears of it in some other way.
+pub fn put_here(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io::Result<()> {
     // (The file a link leads to, not the link.)
     let real = if path.is_symlink() { std::fs::canonicalize(path)? } else { path.to_path_buf() };
     let (tmp, before) = (beside(&real, PASSING), beside(&real, BEFORE));
@@ -261,6 +269,7 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     if let Some((d, there)) = crate::cluster::depot::of_file(path) {
         return d.file(&there);
     }
+    crate::cluster::depot::settled(path);
     match std::fs::read(path) {
         Ok(b) if blank(&b) => match std::fs::read(beside(path, BEFORE)) {
             Ok(before) => {

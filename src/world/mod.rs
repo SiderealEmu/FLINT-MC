@@ -195,7 +195,7 @@ pub struct LiveChunk {
     edits: AtomicU32,
     /// Shares the template's encodings (never modified since it was generated).
     generated: AtomicBool,
-    dirty: AtomicBool,
+    dirty: held::Dirty,
     last_used: AtomicU32,
     /// The worldgen heightmaps (WORLD_SURFACE_WG, OCEAN_FLOOR_WG) as vanilla's live chunk
     /// has them: made when first asked for and never updated, gone when the chunk unloads.
@@ -289,7 +289,7 @@ impl LiveChunk {
             bedrock_uses: AtomicU32::new(MANY_USES),
             edits: AtomicU32::new(0),
             generated: AtomicBool::new(false),
-            dirty: AtomicBool::new(false),
+            dirty: held::Dirty::new(false),
             last_used: AtomicU32::new(now),
             wg_heights: Mutex::new([None, None]),
             sites: Default::default(),
@@ -1680,7 +1680,7 @@ impl World {
             unseen: AtomicBool::new(chunk.extra.see().get(ahead::UNSEEN).is_some()),
             inhabited: AtomicU64::new(inhabited),
             generated: AtomicBool::new(generated),
-            dirty: AtomicBool::new(dirty),
+            dirty: held::Dirty::new(dirty),
             edit: AtomicU64::new(came),
             relit: relight::Relit::from(came),
             ..LiveChunk::new(chunk, self.look_at_clock())

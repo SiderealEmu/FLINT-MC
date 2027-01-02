@@ -8,6 +8,7 @@ use crate::link::frames::{Frame, Pipe, messages};
 use crate::link::wire::End;
 use crate::replay::codec::Bytes;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::net::SocketAddr;
 use std::sync::Arc;
 use tokio::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -26,10 +27,15 @@ pub enum Up {
     /// Where its players are, one for each, and which of them have to be with the lead.
     Players(Vec<Tile>, Vec<Tile>),
     Chunk { n: u64, folder: String, x: i32, z: i32 },
-    PutChunk { folder: String, x: i32, z: i32, kind: u8, data: Bytes },
+    /// `late`: it is newer than the moment that is being handed over.
+    PutChunk { folder: String, x: i32, z: i32, kind: u8, data: Bytes, late: bool },
     Flush { n: u64 },
     File { n: u64, path: String },
-    PutFile { path: String, data: Bytes },
+    PutFile { path: String, data: Bytes, late: bool },
+    /// From here on comes everything as it is at one moment (`shelf`).
+    Moment,
+    /// That was all of it.
+    Whole,
     /// Whether it has anything to do at all.
     Awake(bool),
     /// Its players were told this, and those of other machines are to hear it as well.
@@ -42,8 +48,14 @@ pub enum Up {
     Run(Box<Typed>),
     /// Its scoreboard has changed.
     Scores(Box<crate::game::ScoresTold>),
-    /// What it had when it was told `Down::Save` is saved.
+    /// What it had when it was told `Down::Save` is with the lead.
     Saved,
+    /// It could go on with the world if the lead dies, and wants to have a copy of all of it.
+    StandsIn,
+    /// A part of that has come,
+    Copied,
+    /// and now all of it.
+    HasAll,
     /// It is about to go, once all it has is somewhere else.
     Leave,
     /// It lets doors in at this port.
@@ -74,8 +86,12 @@ pub enum Down {
     Flushed { n: u64, is: Result<(), String> },
     /// None: there is no such file.
     File { n: u64, is: Result<Option<Bytes>, String> },
-    /// Everything is to be saved now.
-    Save,
+    /// Everything is to be saved now. `tell`: and somebody waits for that.
+    Save { tell: bool },
+    /// For the one that stands in.
+    Copy(super::twin::Copy),
+    /// Where the one is that goes on with the world if the lead dies.
+    Twin(Option<SocketAddr>),
     /// The world is about to be saved, and to end.
     Stop,
 }

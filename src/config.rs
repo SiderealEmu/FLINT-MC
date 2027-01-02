@@ -724,6 +724,8 @@ pub struct LinkConfig {
     pub secret: String,
     /// Other machines may run a part of this world (`flint --join`).
     pub machines: bool,
+    /// For a machine that joined: it keeps a copy of the world, and goes on with it if the first machine dies.
+    pub stands_in: bool,
 }
 
 /// Behind a proxy (net/proxy.rs).
@@ -1567,6 +1569,16 @@ impl Config {
     pub fn without_secrets(&self) -> Result<String, String> {
         let text = file::READ.get().map_or_else(|| Ok(String::new()), std::fs::read_to_string).map_err(|e| e.to_string())?;
         blank_secrets(&text)
+    }
+
+    /// What is about the machine and not about the world comes from `own`.
+    pub fn its_own(&mut self, own: &Config) {
+        self.link = own.link.clone();
+        self.log = own.log.clone();
+        self.console_editing = own.console_editing;
+        self.worker_threads = own.worker_threads;
+        self.generation_threads = own.generation_threads;
+        (self.multi_core_ticking, self.tick_threads) = (own.multi_core_ticking, own.tick_threads);
     }
 
     /// What a settings file says.

@@ -48,6 +48,27 @@ pub unsafe fn from_raw(raw: Raw) -> socket2::Socket {
     unsafe { socket2::Socket::from_raw_socket(raw as std::os::windows::io::RawSocket) }
 }
 
+/// This program once more, in place of this process where there is such a thing. Returns what it ended with.
+pub fn once_more(joins: Option<&str>) -> io::Result<i32> {
+    let exe = if cfg!(target_os = "linux") { std::path::PathBuf::from("/proc/self/exe") } else { std::env::current_exe()? };
+    let mut c = std::process::Command::new(exe);
+    c.args(std::env::args_os().skip(1)).env_remove(super::ENV).env_remove(crate::cluster::helper::JOIN);
+    if let Some(at) = joins {
+        c.env(crate::cluster::helper::JOIN, at);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(c.exec())
+    }
+    #[cfg(not(unix))]
+    {
+        // (Its ports are to be free.)
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        Ok(c.status()?.code().unwrap_or(1))
+    }
+}
+
 /// Start the next server process with this one's arguments, console and working folder.
 pub fn spawn(exe: &Path, args: &[std::ffi::OsString], env: &str) -> io::Result<std::process::Child> {
     std::process::Command::new(exe).args(args).env(super::ENV, env).spawn()

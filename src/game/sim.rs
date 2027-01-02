@@ -22,7 +22,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::{Clock, Containers};
-pub(crate) use commands::admin::{ELSEWHERE as LISTS_ELSEWHERE, admin_dir};
+pub(crate) use commands::admin::{ELSEWHERE as LISTS_ELSEWHERE, admin_dir, server_list, server_lists};
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -97,6 +97,7 @@ mod interact;
 pub(super) mod equip;
 mod mace;
 mod many;
+mod moments;
 mod marked;
 pub mod meal;
 #[cfg(test)]
@@ -1183,6 +1184,7 @@ struct Sim {
     /// Those who wait for land that is not there yet (land.rs).
     land: land::Waiting,
     cluster: cluster::State,
+    moments: moments::State,
 }
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
@@ -1392,6 +1394,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             if let Some(s) = seat.as_ref().filter(|_| ticks) {
                 sim.look_after_land(s);
                 sim.go_on_leaving();
+                sim.look_for_moment(s);
                 if let Some(h) = s.helper() {
                     h.done(sim.tick);
                 }
@@ -1559,7 +1562,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), cluster: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), cluster: Default::default(), moments: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 

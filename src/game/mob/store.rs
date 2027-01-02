@@ -35,6 +35,8 @@ enum Job {
     /// What is there now stays readable for a backup (`RegionStore::freeze`). The sender is only
     /// dropped.
     Freeze(#[allow(dead_code)] mpsc::Sender<()>),
+    /// What is written after this is newer than the moment (`RegionStore::is_late`).
+    Late(#[allow(dead_code)] mpsc::Sender<()>),
     /// A slow disk: nothing more is done until the other end is dropped.
     #[cfg(test)]
     Stall(mpsc::Receiver<()>),
@@ -167,6 +169,10 @@ impl Store {
                             regions.lock().freeze();
                             pois.lock().freeze();
                         }
+                        Job::Late(_) => {
+                            regions.lock().is_late(true);
+                            pois.lock().is_late(true);
+                        }
                         #[cfg(test)]
                         Job::Stall(until) => {
                             let _ = until.recv();
@@ -229,6 +235,11 @@ impl Store {
     /// Freeze both stores once what was asked before is done, then let go of `done`.
     pub fn freeze(&self, done: mpsc::Sender<()>) {
         let _ = self.jobs.send(Job::Freeze(done));
+    }
+
+    /// What is written from now on is newer than the moment another machine is told of.
+    pub fn is_late(&self, done: mpsc::Sender<()>) {
+        let _ = self.jobs.send(Job::Late(done));
     }
 
     /// Nothing is read or written until what this returns is dropped.

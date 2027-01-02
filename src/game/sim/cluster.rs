@@ -197,6 +197,7 @@ impl Sim {
         {
             if matches!(**ev, Event::PlayerLeft { .. }) {
                 // (Whoever lets them in again there finds what was saved of them here.)
+                self.aways.files.finish();
                 crate::files::settle(false);
             }
             s.tell(ev);
@@ -438,16 +439,9 @@ impl Sim {
                 // (Who comes here is here as soon as they have joined.)
                 self.cluster.sent.extend(all.into_iter().map(|id| (id, now)));
             }
-            Order::Save => {
-                self.save_all_blocking();
-                let (seat, worlds) = (self.s.seat.clone(), self.worlds.clone());
-                // (What is land of ours is saved beside the game, as ever.)
-                let save = move || {
-                    worlds.open().iter().for_each(|w| _ = w.save_all());
-                    crate::files::settle(true);
-                    seat.iter().filter_map(|s| s.helper()).for_each(|h| h.saved());
-                };
-                std::thread::Builder::new().name("flint-saves".into()).spawn(save).expect("a thread that saves");
+            Order::Save { tell } => {
+                self.wants_moment(tell);
+                self.look_for_moment_now();
             }
             Order::Go { tick, shared } => self.agree(tick, &shared),
             Order::Give(v) => {
@@ -477,7 +471,7 @@ impl Sim {
 
     /// Whether anything goes on here. (Land stays awake until it has been given back.)
     pub(super) fn has_anything(&self) -> bool {
-        !self.players.nobody() || self.land.at_the_door() || self.worlds.open().iter().any(|w| w.has_land())
+        !self.players.nobody() || self.land.at_the_door() || !self.moments.parting.is_empty() || self.worlds.open().iter().any(|w| w.has_land())
     }
 
     /// The lead ticks, and so does this.
@@ -492,12 +486,12 @@ impl Sim {
 
     /// Whether some land is on its way to another machine.
     pub(super) fn is_leaving(&self) -> bool {
-        !self.cluster.leaving.is_empty()
+        !self.cluster.leaving.is_empty() || !self.moments.parting.is_empty()
     }
 
     /// Goes on with what is on its way.
     pub(super) fn go_on_leaving(&mut self) {
-        if self.cluster.leaving.is_empty() {
+        if !self.is_leaving() {
             return;
         }
         let Some(seat) = self.s.seat.clone() else { return };
@@ -526,9 +520,16 @@ impl Sim {
             if !l.v.land.is_empty() || !players.is_empty() {
                 log::info!("A patch of {} tile(s) has gone to machine {}, and {} player(s) with it", l.v.land.len(), l.v.to, players.len());
             }
-            seat.left(l.v, players);
+            match seat.helper() {
+                // (The lead has to have it on its disk.)
+                Some(_) => self.moments.parting.push((l.v, players)),
+                None => seat.left(l.v, players),
+            }
         }
         self.go_back(here);
+        if !self.moments.parting.is_empty() {
+            self.look_for_moment(&seat);
+        }
     }
 
     fn players_in(&self, all: &BTreeSet<Tile>) -> BTreeSet<i32> {

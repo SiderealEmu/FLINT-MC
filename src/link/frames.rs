@@ -5,6 +5,7 @@
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
 use std::io::{Error, ErrorKind, Result};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::mpsc;
 
@@ -16,7 +17,12 @@ const SMALL: usize = 256;
 /// So many frames wait to be sent before whoever makes them has to wait.
 const WAITING: usize = 16;
 /// Who has not said who it is by then is nobody.
-const PATIENCE: std::time::Duration = std::time::Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// An end with nothing to say lets the other know this often that it is there.
+const BEAT: Duration = Duration::from_millis(250);
+/// A machine of which nothing is heard for so long is gone: its power, or its network.
+const SILENCE: Duration = Duration::from_secs(2);
 
 /// Which end this is.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -171,13 +177,29 @@ pub fn messages(frame: &[u8]) -> impl Iterator<Item = Option<&[u8]>> {
     })
 }
 
-async fn read_frame(s: &mut (impl AsyncRead + Unpin)) -> Result<Vec<u8>> {
-    let (len, raw) = (s.read_u32_le().await? as usize, s.read_u32_le().await? as usize);
+/// Fills `b`, as long as something comes now and then.
+async fn read_all(s: &mut (impl AsyncRead + Unpin), b: &mut [u8], silence: Duration) -> Result<()> {
+    let mut at = 0;
+    while at < b.len() {
+        match tokio::time::timeout(silence, s.read(&mut b[at..])).await {
+            Ok(Ok(0)) => return Err(ErrorKind::UnexpectedEof.into()),
+            Ok(n) => at += n?,
+            Err(_) => return Err(Error::new(ErrorKind::TimedOut, format!("nothing was heard for {} s", silence.as_secs_f32()))),
+        }
+    }
+    Ok(())
+}
+
+async fn read_frame(s: &mut (impl AsyncRead + Unpin), silence: Duration) -> Result<Vec<u8>> {
+    let mut head = [0; 8];
+    read_all(s, &mut head, silence).await?;
+    let of = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("four bytes")) as usize;
+    let (len, raw) = (of(&head[..4]), of(&head[4..]));
     if len > MOST || raw > MOST {
         return Err(Error::new(ErrorKind::InvalidData, "no frame is that long"));
     }
     let mut body = vec![0; len];
-    s.read_exact(&mut body).await?;
+    read_all(s, &mut body, silence).await?;
     if raw == 0 {
         return Ok(body);
     }
@@ -192,20 +214,28 @@ pub struct Pipe {
 }
 
 pub fn pipe(s: impl AsyncRead + AsyncWrite + Send + 'static) -> Pipe {
+    pipe_with(s, SILENCE)
+}
+
+fn pipe_with(s: impl AsyncRead + AsyncWrite + Send + 'static, silence: Duration) -> Pipe {
     let (mut r, mut w) = tokio::io::split(s);
     let (out, mut to_send) = mpsc::channel::<Vec<u8>>(WAITING);
     let (came, frames) = mpsc::unbounded_channel();
     let reads = tokio::spawn(async move {
         loop {
-            match read_frame(&mut r).await {
+            match read_frame(&mut r, silence).await {
+                // (Only to say that the other end is there.)
+                Ok(f) if f.is_empty() => {}
                 Ok(f) => {
                     if came.send(f).is_err() {
                         break;
                     }
                 }
                 Err(e) => {
-                    if e.kind() != ErrorKind::UnexpectedEof {
-                        log::debug!("a link broke off: {e}");
+                    match e.kind() {
+                        ErrorKind::UnexpectedEof => {}
+                        ErrorKind::TimedOut => log::warn!("A link is given up: {e}"),
+                        _ => log::debug!("a link broke off: {e}"),
                     }
                     break;
                 }
@@ -213,7 +243,12 @@ pub fn pipe(s: impl AsyncRead + AsyncWrite + Send + 'static) -> Pipe {
         }
     });
     tokio::spawn(async move {
-        while let Some(f) = to_send.recv().await {
+        loop {
+            let f = match tokio::time::timeout(BEAT, to_send.recv()).await {
+                Ok(Some(f)) => f,
+                Ok(None) => break,
+                Err(_) => vec![0; 8],
+            };
             if w.write_all(&f).await.is_err() {
                 break;
             }
@@ -286,5 +321,18 @@ mod tests {
         assert!(messages(&[9, 0, 0, 0, 1]).eq([None]) && messages(&[1]).eq([None]));
         drop(a);
         assert!(b.frames.recv().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn who_falls_silent_is_gone() {
+        let silence = BEAT * 3;
+        let (x, y) = tokio::io::duplex(999);
+        let (_a, mut b) = (pipe_with(x, silence), pipe_with(y, silence));
+        // Having nothing to say is fine.
+        assert!(tokio::time::timeout(silence * 3, b.frames.recv()).await.is_err());
+        // (Its network is still there, and it is not.)
+        let (_x, y) = tokio::io::duplex(999);
+        let mut b = pipe_with(y, silence);
+        assert!(tokio::time::timeout(silence * 20, b.frames.recv()).await.unwrap().is_none());
     }
 }

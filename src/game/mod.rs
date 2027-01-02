@@ -83,7 +83,7 @@ pub(crate) mod sim;
 pub use sim::cluster::Shared;
 pub use sim::commands::board_told::Told as ScoresTold;
 pub use sim::journaled;
-pub(crate) use sim::LISTS_ELSEWHERE;
+pub(crate) use sim::{LISTS_ELSEWHERE, server_list, server_lists};
 pub mod command_out;
 pub mod skies;
 pub mod time;

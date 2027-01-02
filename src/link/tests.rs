@@ -147,6 +147,7 @@ fn a_player_behind_a_door_is_in_the_same_game() {
         // The door closes: whoever came through it is gone.
         drop(far);
         line.shut();
+        assert!(matches!(line.signs.recv().await, Some(Sign::Machines(w)) if w == Default::default()));
         assert!(matches!(line.signs.recv().await, Some(Sign::Gone(_))));
         let till = Instant::now() + Duration::from_secs(10);
         while game.online() > 1 {

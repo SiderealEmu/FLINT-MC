@@ -57,7 +57,7 @@ impl Two {
     async fn start(name: &str) -> Two {
         let dir = std::env::temp_dir().join(format!("flint-two-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let basis = Basis { settings: String::new(), view_distance: 6, difficulty: "normal".into(), hardcore: false };
+        let basis = Basis { settings: String::new(), view_distance: 6, difficulty: "normal".into(), hardcore: false, secret: String::new() };
         let lead = Machine::start(Lead::seat(basis), &dir.join("lead"), 0);
         let (a, b) = tokio::io::duplex(1 << 16);
         lead.seat.lead().unwrap().serve(pipe(a), "a test".into(), None).unwrap();
@@ -218,5 +218,53 @@ fn two_machines_run_one_world() {
         soon("the block is there", async || lead.run("execute if block 2003 -60 2004 gold_block").await.contains("passed")).await;
         soon("the pig as well", async || lead.run("execute if entity @e[type=pig,name=Grunt]").await.contains("passed")).await;
         two.end().await;
+    });
+}
+
+/// A helper whose power is cut takes at most the last moments with it, and what it had goes on from one moment.
+#[test]
+fn a_lost_helper_goes_back_to_one_moment() {
+    let _ = log::set_logger(&Said).map(|()| log::set_max_level(log::LevelFilter::Info));
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    rt.block_on(async {
+        let two = Two::start("lost").await;
+        let (lead, helper) = (&two.lead, &two.helper);
+        let all = lead.seat.lead().unwrap().clone();
+        let _home = join(lead, "home", 1).await;
+        let far = join(lead, "far", 2).await;
+        lead.run("tp far 2000 -60 2000").await;
+        soon("they are there", async || lead.run("execute at far run setblock 2003 -60 2003 chest").await.contains("Changed")).await;
+        far.leaves();
+        soon("it is known that they are gone", async || all.load(0) == 1).await;
+        let far = join(helper, "far", 2).await;
+        soon("the chest is there", async || helper.run("execute if block 2003 -60 2003 chest").await.contains("passed")).await;
+        // One after the other, the same number in the chest and in their hand.
+        let began = Instant::now();
+        let mut n = 0;
+        while began.elapsed() < Duration::from_secs(4) && n < 64 {
+            n += 1;
+            helper.game.server_command(format!("data merge block 2003 -60 2003 {{Items:[{{Slot:0b,id:\"minecraft:dirt\",count:{n}}}]}}"), true).await;
+            helper.game.server_command(format!("item replace entity far hotbar.0 with dirt {n}"), true).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let pace = began.elapsed() / n;
+        helper.seat.helper().unwrap().dies();
+        drop(far);
+        soon("it is gone", async || all.is_alone()).await;
+        let _far = join(lead, "far", 2).await;
+        let number = |s: String| s.trim().rsplit(' ').next().and_then(|w| w.trim_end_matches('b').parse::<u32>().ok());
+        let mut found = (None, None);
+        soon("the chest is there as well", async || {
+            found.0 = number(lead.run("data get block 2003 -60 2003 Items[0].count").await);
+            found.1 = number(lead.run("data get entity far Inventory[0].count").await);
+            found.0.is_some() && found.1.is_some()
+        })
+        .await;
+        let (chest, hand) = (found.0.unwrap(), found.1.unwrap());
+        assert!(chest.abs_diff(hand) <= 1, "of {n}: {chest} in the chest, {hand} in the hand");
+        assert!(pace * (n - chest) < Duration::from_secs(3), "of {n}, {chest} are left: {:?} are lost", pace * (n - chest));
+        helper.game.stop().await;
+        lead.game.stop().await;
+        let _ = std::fs::remove_dir_all(&two.dir);
     });
 }

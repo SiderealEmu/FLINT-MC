@@ -6,10 +6,13 @@
 use super::depot::{is_land, is_players};
 use super::owners::{LEAD, Machine, Move, Owners, Tile};
 use super::words::{Typed, Begin, Down, Out, Up, ends, hear};
+use super::shelf::{Batch, Shelf};
+use super::twin::{Successor, Twin};
 use super::{Carried, Files, Note, Order, Seat, Side};
 use crate::game::{Event, Shared};
 use crate::link::frames::Pipe;
 use crate::link::machines::Machines;
+use crate::link::words::Ways;
 use crate::replay::codec::Bytes;
 use crate::world::deeds::Office;
 use crate::world::dim::Dim;
@@ -21,7 +24,7 @@ use std::io::{Error, ErrorKind, Result};
 use std::net::{IpAddr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, OnceLock, Weak, mpsc as std_mpsc};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::{Acquire, Relaxed, Release}};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
@@ -30,9 +33,12 @@ use uuid::Uuid;
 const LOOKS: Duration = Duration::from_secs(2);
 /// So long helpers may take to save all they have when the world ends.
 const FAREWELL: Duration = Duration::from_secs(30);
+/// So long somebody waits for what a helper has saved of a player.
+const SETTLES: Duration = Duration::from_secs(3);
+/// How often a lead looks whether the one that stood in for it leads now.
+const ASKS: Duration = Duration::from_secs(2);
 /// So long a helper may take for a tick before it is given up.
 const PATIENCE: Duration = Duration::from_secs(20);
-
 /// Who wants land of somebody else is heard of first, and where they are right after that.
 const A_MOMENT: Duration = Duration::from_millis(60);
 
@@ -56,6 +62,7 @@ pub struct Basis {
     pub view_distance: u32,
     pub difficulty: String,
     pub hardcore: bool,
+    pub secret: String,
 }
 
 impl Basis {
@@ -63,7 +70,8 @@ impl Basis {
         if plugins {
             return Err("plugins see one machine only, so a world with plugins stays on one for now".into());
         }
-        Ok(Basis { settings: cfg.without_secrets()?, view_distance: cfg.view_distance, difficulty: cfg.difficulty.clone(), hardcore: cfg.hardcore })
+        let settings = super::twin::SETTINGS_OF_COPY.get().cloned().map_or_else(|| cfg.without_secrets(), Ok)?;
+        Ok(Basis { settings, secret: cfg.link.secret.clone(), view_distance: cfg.view_distance, difficulty: cfg.difficulty.clone(), hardcore: cfg.hardcore })
     }
 }
 
@@ -78,14 +86,42 @@ pub struct Lead {
     notes: std_mpsc::Sender<Note>,
     orders: mpsc::UnboundedSender<Order>,
     basis: Basis,
+    /// What helpers have saved that is not whole yet.
+    shelves: Mutex<BTreeMap<Machine, Arc<Shelf>>>,
+    /// Who goes on with the world if this machine dies.
+    twin: Mutex<Option<Arc<Twin>>>,
     /// Those helpers have asked for, by their folders.
     stores: Mutex<BTreeMap<String, Arc<Mutex<RegionStore>>>>,
     /// Somebody wants land of somebody else.
     wishes: Notify,
     /// A helper has done its tick, or is gone.
     bell: Notify,
+    /// The world goes on elsewhere.
+    yields: Notify,
+    yielded: AtomicBool,
     /// The ways to the helpers, for the players who are connected to this machine.
     ways: OnceLock<Arc<Machines>>,
+}
+
+/// Looks whether the one that stood in has taken over, until there is another one or this world ends. Both would go
+/// on with it otherwise, each in its own way.
+async fn watch(lead: Weak<Lead>, other: Successor) {
+    loop {
+        let secret = {
+            let Some(l) = lead.upgrade() else { return };
+            if l.twin().is_some() {
+                return;
+            }
+            l.basis.secret.clone()
+        };
+        if crate::link::program::leads(&other.address, &secret).await == Some(true) {
+            let Some(l) = lead.upgrade() else { return };
+            log::error!("This machine was not heard for a while, and the world goes on at {0}. It stops here: what happened here since is not in that world. To help there: flint --join {0}", other.address);
+            l.yielded.store(true, Release);
+            return l.yields.notify_one();
+        }
+        tokio::time::sleep(ASKS).await;
+    }
 }
 
 impl Lead {
@@ -96,7 +132,7 @@ impl Lead {
         let notes = super::mailman(worlds.clone(), orders.clone());
         let mut owners = Owners::default();
         owners.join(LEAD);
-        let lead = Arc::new(Lead { owners: Mutex::new(owners), peers: Default::default(), next: Mutex::new(LEAD), went: AtomicU64::new(0), worlds, notes, orders, basis, stores: Default::default(), wishes: Notify::new(), bell: Notify::new(), ways: OnceLock::new() });
+        let lead = Arc::new(Lead { owners: Mutex::new(owners), peers: Default::default(), next: Mutex::new(LEAD), went: AtomicU64::new(0), worlds, notes, orders, basis, shelves: Default::default(), twin: Mutex::new(None), stores: Default::default(), wishes: Notify::new(), bell: Notify::new(), yields: Notify::new(), yielded: AtomicBool::new(false), ways: OnceLock::new() });
         tokio::spawn(clerk(Arc::downgrade(&lead)));
         Arc::new(Seat::new(Side::Lead(lead), ordered))
     }
@@ -168,10 +204,13 @@ impl Lead {
     /// All doors hear which helpers there are.
     fn tell_doors(&self) {
         let all: BTreeMap<Machine, SocketAddr> = self.peers.lock().iter().filter_map(|(m, p)| Some((*m, p.doors?))).collect();
+        let twin = self.twin().filter(|t| t.ready.load(Acquire)).and_then(|t| all.get(&t.machine).copied());
+        let all = Ways { helpers: all, twin };
         if let Some(w) = self.ways.get() {
             w.know(all.clone());
         }
         crate::link::machine::machines(&all);
+        self.peers.lock().values().for_each(|p| _ = p.out.send(Down::Twin(twin)));
     }
 
     pub(super) fn about(&self, m: Machine, players: Vec<Tile>, pinned: Vec<Tile>) {
@@ -298,7 +337,7 @@ impl Lead {
         let (tx, rx) = std_mpsc::channel::<()>();
         for p in self.peers.lock().values_mut().filter(|p| p.ready) {
             p.saves = Some(tx.clone());
-            let _ = p.out.send(Down::Save);
+            let _ = p.out.send(Down::Save { tell: true });
         }
         drop(tx);
         // (Nobody says anything: the last one lets go of it.)
@@ -310,6 +349,9 @@ impl Lead {
     /// The world ends: the helpers save what they have, and go.
     pub async fn farewell(&self) {
         self.peers.lock().values().for_each(|p| _ = p.out.send(Down::Stop));
+        if !self.yielded.load(Acquire) {
+            Successor::forget(self.dir());
+        }
         let since = Instant::now();
         while !self.is_alone() && since.elapsed() < FAREWELL {
             let _ = tokio::time::timeout(Duration::from_millis(100), self.bell.notified()).await;
@@ -332,6 +374,10 @@ impl Lead {
             rt.block_on(hear(&mut frames, |u| lead.hears(&mut said, from, u)));
             log::info!("Machine {m} ({name}) is gone");
             lead.peers.lock().remove(&m);
+            if let Some(s) = lead.shelves.lock().remove(&m) {
+                s.lost();
+            }
+            lead.no_twin(m, false);
             {
                 let mut o = lead.owners.lock();
                 let all = o.gone(m);
@@ -367,17 +413,24 @@ impl Lead {
             files: files.into_iter().map(|(p, d)| (p, Bytes(d))).collect(),
         };
         let _ = out.send(Down::Begin(begin.into()));
+        self.shelves.lock().insert(m, Arc::default());
         self.peers.lock().insert(m, Peer { out: out.clone(), ready: false, done: 0, awake: false, doors: None, saves: None });
         Ok((m, out))
     }
 
     /// False: it is not worth listening to any more.
-    fn hears(&self, (m, out): &mut (Machine, Out<Down>), from: Option<IpAddr>, said: Up) -> bool {
+    fn hears(self: &Arc<Self>, (m, out): &mut (Machine, Out<Down>), from: Option<IpAddr>, said: Up) -> bool {
         let m = *m;
+        let Some(shelf) = self.shelves.lock().get(&m).cloned() else { return false };
         match said {
-            Up::Ask { tiles, from, .. } => _ = self.ask(m, &tiles, from, true),
+            Up::Ask { tiles, from, .. } => {
+                shelf.wanted(&tiles);
+                self.ask(m, &tiles, from, true);
+            }
             Up::NeverMind(tiles) => self.owners.lock().never_mind(m, &tiles),
-            Up::Back(tiles) => self.back(m, &tiles),
+            Up::Back(tiles) => shelf.back(tiles),
+            Up::Moment => shelf.begins(),
+            Up::Whole => shelf.whole(|b| self.whole(m, b)),
             Up::Left(v, players) => self.left(m, &v, players),
             Up::Tell(e) => _ = self.orders.send(Order::Tell(m, e)),
             Up::To(id, e) => _ = self.orders.send(Order::To(id, e)),
@@ -386,12 +439,19 @@ impl Lead {
             // (It may say that it is somebody else.)
             Up::Scores(t) => _ = self.orders.send(Order::Scores(crate::game::ScoresTold { from: m, whole: false, ..*t }.into())),
             Up::Saved => {
+                if let Err(e) = self.flush() {
+                    log::error!("saving what machine {m} has failed: {e}");
+                }
                 if let Some(p) = self.peers.lock().get_mut(&m) {
                     p.saves = None;
                 }
             }
+            Up::StandsIn => self.twin_comes(m, out),
+            Up::Copied => self.twin().into_iter().for_each(|t| t.came()),
+            Up::HasAll => self.twin_has_all(m),
             Up::Leave => {
                 log::info!("Machine {m} is about to leave");
+                self.no_twin(m, true);
                 self.owners.lock().retires(m);
                 self.wishes.notify_one();
             }
@@ -403,15 +463,20 @@ impl Lead {
             }
             Up::Players(at, home) => self.about(m, at, home),
             Up::Chunk { n, folder, x, z } => {
-                let is = self.store(&folder).and_then(|s| s.lock().read_raw(x, z));
-                let is = is.map(|r| r.map(|r| (r.parts().0, Bytes(r.parts().1.to_vec())))).map_err(|e| e.to_string());
+                let is = match shelf.chunk(&folder, (x, z)) {
+                    Some(c) => Ok(Some(c)),
+                    None => {
+                        let is = self.store(&folder).and_then(|s| s.lock().read_raw(x, z));
+                        is.map(|r| r.map(|r| (r.parts().0, Bytes(r.parts().1.to_vec())))).map_err(|e| e.to_string())
+                    }
+                };
                 let _ = out.send(Down::Chunk { n, is });
             }
-            Up::PutChunk { folder, x, z, kind, data } => {
+            Up::PutChunk { folder, x, z, kind, data, late } => {
                 if !self.owns(m, &folder, x, z) {
                     log::error!("Machine {m} wanted to save the chunk {x} {z} in {folder}, which is not in its land");
-                } else if let Err(e) = self.store(&folder).and_then(|s| s.lock().write_raw(x, z, Raw::of(kind, data.0, 0))) {
-                    log::error!("The chunk {x} {z} in {folder} could not be saved: {e}");
+                } else {
+                    shelf.put_chunk(late, folder, (x, z), (kind, data));
                 }
             }
             Up::Flush { n } => {
@@ -419,22 +484,26 @@ impl Lead {
                 let _ = out.send(Down::Flushed { n, is });
             }
             Up::File { n, path } => {
-                let is = match self.file(&path).map(|p| crate::files::read(&p)) {
-                    Ok(Ok(b)) => Ok(Some(Bytes(b))),
-                    Ok(Err(e)) if e.kind() == ErrorKind::NotFound => Ok(None),
-                    Ok(Err(e)) | Err(e) => Err(e.to_string()),
-                };
-                let _ = out.send(Down::File { n, is });
-            }
-            Up::PutFile { path, data } => {
-                let put = self.file(&path).and_then(|p| {
-                    p.parent().map_or(Ok(()), std::fs::create_dir_all)?;
-                    crate::files::put(&p, &data.0, false)
-                });
-                if let Err(e) = put {
-                    log::error!("{path} could not be saved: {e}");
+                if let Some(b) = shelf.file(&path) {
+                    let _ = out.send(Down::File { n, is: Ok(Some(b)) });
+                    return true;
                 }
+                // (Another helper may have to be waited for, and that one for this: not here.)
+                let (this, out) = (self.clone(), out.clone());
+                tokio::task::spawn_blocking(move || {
+                    this.settled(Some(m), &path);
+                    let is = match this.file(&path).map(|p| crate::files::read(&p)) {
+                        Ok(Ok(b)) => Ok(Some(Bytes(b))),
+                        Ok(Err(e)) if e.kind() == ErrorKind::NotFound => Ok(None),
+                        Ok(Err(e)) | Err(e) => Err(e.to_string()),
+                    };
+                    let _ = out.send(Down::File { n, is });
+                });
             }
+            Up::PutFile { path, data, late } => match self.file(&path) {
+                Ok(_) => shelf.put_file(late, path, data),
+                Err(e) => log::error!("{path} could not be saved: {e}"),
+            },
             Up::Awake(is) => {
                 if let Some(p) = self.peers.lock().get_mut(&m) {
                     p.awake = is;
@@ -458,6 +527,113 @@ impl Lead {
             }
         }
         true
+    }
+
+    /// The machine that stands in for this one.
+    pub fn twin(&self) -> Option<Arc<Twin>> {
+        self.twin.lock().clone()
+    }
+
+    /// `asked`: it has said so itself, and does not go on with the world.
+    fn no_twin(self: &Arc<Self>, m: Machine, asked: bool) {
+        let Some(t) = self.twin.lock().take_if(|t| t.machine == m) else { return };
+        t.gone.store(true, Release);
+        t.came();
+        log::warn!("Nobody stands in for this machine any more");
+        if asked || !t.ready.load(Acquire) {
+            return Successor::forget(self.dir());
+        }
+        // (It may be this machine that the others don't hear any more.)
+        if let Some(s) = Successor::read(self.dir()) {
+            tokio::runtime::Handle::current().spawn(watch(Arc::downgrade(self), s));
+        }
+    }
+
+    /// Returns when somebody else has gone on with the world.
+    pub async fn yields(&self) {
+        self.yields.notified().await;
+    }
+
+    /// A helper wants to have a copy of the world.
+    fn twin_comes(self: &Arc<Self>, m: Machine, out: &Out<Down>) {
+        {
+            let mut t = self.twin.lock();
+            if let Some(t) = &*t {
+                return log::warn!("Machine {m} wants to stand in for this one, but machine {} does already", t.machine);
+            }
+            let twin = Arc::new(Twin::new(m, out.clone()));
+            *t = Some(twin);
+        }
+        super::depot::there_are_twins();
+        let lead = self.clone();
+        let run = move || {
+            let Some(t) = lead.twin().filter(|t| t.machine == m) else { return };
+            let began = Instant::now();
+            log::info!("Machine {m} gets a copy of the world");
+            let lists = crate::game::server_lists(lead.dir());
+            match t.all(lead.dir(), lists, |folder| lead.store(folder)) {
+                Ok((n, bytes)) => log::info!("The copy has {n} chunks and is {} MB large ({:.1} s)", bytes >> 20, began.elapsed().as_secs_f32()),
+                Err(e) => log::error!("Machine {m} did not get a copy of the whole world: {e}"),
+            }
+        };
+        if let Err(e) = std::thread::Builder::new().name("flint-copies".into()).spawn(run) {
+            log::error!("Machine {m} cannot get a copy of the world: {e}");
+        }
+    }
+
+    /// It has one.
+    fn twin_has_all(&self, m: Machine) {
+        let Some(t) = self.twin().filter(|t| t.machine == m) else { return };
+        t.ready.store(true, Release);
+        if let Some(at) = self.peers.lock().get(&m).and_then(|p| p.doors) {
+            Successor { address: at.to_string() }.write(self.dir());
+        }
+        log::info!("Machine {m} has a copy of the whole world, and goes on with it if this machine dies");
+        self.tell_doors();
+    }
+
+    /// What a helper had at one moment goes to the disk.
+    fn whole(&self, m: Machine, b: Batch) {
+        if let Some(t) = self.twin() {
+            t.batch(&b);
+        }
+        for (folder, all) in b.chunks {
+            let store = match self.store(&folder) {
+                Ok(s) => s,
+                Err(e) => {
+                    log::error!("{} chunks in {folder} could not be saved: {e}", all.len());
+                    continue;
+                }
+            };
+            for ((x, z), (kind, data)) in all {
+                if let Err(e) = store.lock().write_here(x, z, Raw::of(kind, data.0, 0)) {
+                    log::error!("The chunk {x} {z} in {folder} could not be saved: {e}");
+                }
+            }
+        }
+        for (path, data) in b.files {
+            let put = self.file(&path).and_then(|p| {
+                p.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+                crate::files::put_here(&p, &data.0, false, None)
+            });
+            if let Err(e) = put {
+                log::error!("{path} could not be saved: {e}");
+            }
+        }
+        if !b.back.is_empty() {
+            self.back(m, &b.back.into_iter().collect::<Vec<_>>());
+        }
+    }
+
+    /// Returns once no machine (but `me`) has something of this file that is not on the disk.
+    pub(super) fn settled(&self, me: Option<Machine>, path: &str) {
+        let until = Instant::now() + SETTLES;
+        let all: Vec<_> = self.shelves.lock().iter().filter(|(m, _)| Some(**m) != me).map(|(m, s)| (*m, s.clone())).collect();
+        for (m, s) in all {
+            if !s.without(path, until, || self.put(m, Down::Save { tell: false })) {
+                log::warn!("Machine {m} took too long to save {path}: what was saved before is used");
+            }
+        }
     }
 
     fn dir(&self) -> &Path {

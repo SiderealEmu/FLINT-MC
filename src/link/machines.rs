@@ -7,7 +7,7 @@
 use super::door::{Line, Sign};
 use super::frames::Side;
 use super::program::find;
-use super::words::Home;
+use super::words::{Home, Ways};
 use crate::cluster::Carried;
 use crate::cluster::owners::{LEAD, Machine};
 use crate::config::Config;
@@ -41,7 +41,7 @@ struct Means {
 pub struct Machines {
     means: OnceLock<Means>,
     /// Where the helpers let doors in.
-    known: Mutex<BTreeMap<Machine, SocketAddr>>,
+    known: Mutex<Ways>,
     open: Mutex<BTreeMap<Machine, GameHandle>>,
     /// One more is open.
     opened: Notify,
@@ -60,15 +60,33 @@ impl Machines {
         self.means.get().is_none_or(|m| Arc::ptr_eq(&m.lead.worlds, &game.worlds))
     }
 
-    pub fn known(&self) -> BTreeMap<Machine, SocketAddr> {
+    pub fn known(&self) -> Ways {
         self.known.lock().clone()
     }
 
+    /// Who goes on with the world if the lead dies.
+    pub fn twin(&self) -> Option<SocketAddr> {
+        self.known.lock().twin.map(|at| self.seen_from_here(at))
+    }
+
+    /// (What is beside the lead is not beside this door.)
+    fn seen_from_here(&self, at: SocketAddr) -> SocketAddr {
+        match self.means.get().and_then(|m| m.beside) {
+            Some(ip) if at.ip().is_loopback() => SocketAddr::new(ip, at.port()),
+            _ => at,
+        }
+    }
+
+    /// The helpers hear whether the lead is gone for this door as well.
+    pub fn leadless(&self, is: bool) {
+        self.open.lock().values().filter_map(|g| g.desk()).for_each(|d| d.leadless(is));
+    }
+
     /// These are all helpers there are.
-    pub fn know(self: &Arc<Self>, all: BTreeMap<Machine, SocketAddr>) {
+    pub fn know(self: &Arc<Self>, all: Ways) {
         let before = std::mem::replace(&mut *self.known.lock(), all.clone());
         if self.means.get().is_some() {
-            for (m, at) in all.into_iter().filter(|(m, _)| !before.contains_key(m)) {
+            for (m, at) in all.helpers.into_iter().filter(|(m, at)| before.helpers.get(m) != Some(at)) {
                 tokio::spawn(self.clone().keep(m, at));
             }
         }
@@ -93,16 +111,12 @@ impl Machines {
     /// The way to one of them, for as long as it is there.
     async fn keep(self: Arc<Self>, m: Machine, at: SocketAddr) {
         let Some(means) = self.means.get() else { return };
-        // (What is beside the lead is not beside this door.)
-        let at = match means.beside {
-            Some(ip) if at.ip().is_loopback() => SocketAddr::new(ip, at.port()),
-            _ => at,
-        };
-        let known = || self.known.lock().contains_key(&m);
+        let known = || self.known.lock().helpers.get(&m) == Some(&at);
+        let seen = self.seen_from_here(at);
         let cfg = &means.cfg;
         let packs = Packs { compression_level: cfg.compression_level, java_threshold: cfg.java.compression_threshold };
         let like = |h: &Home| if h.like(&means.home) { Ok(()) } else { Err(Error::new(ErrorKind::InvalidData, "its world is not made like this one")) };
-        let address = at.to_string();
+        let address = seen.to_string();
         while known() {
             let opening = async { Line::open(find(&address, &cfg.link.secret, Side::Door).await?, packs.clone(), self.clone(), like).await };
             let forgotten = async {

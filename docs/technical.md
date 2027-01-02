@@ -213,6 +213,8 @@ java_pack_address = ""    # where games behind Velocity download this server's p
 [link]                    # an experiment: doors on other machines (docs/elastic-scaling.md)
 bind = ""                 # where they reach this server; empty: none
 secret = ""               # the same text at both ends
+machines = false          # other machines may run a part of this world (flint --join)
+stands_in = false         # with --join: keep a copy of the world, and go on with it if the first machine dies
 
 [replays]                 # /replay and /watch (docs/replays.md)
 folder = "replays"

@@ -20,6 +20,8 @@ const HOLDS: Duration = Duration::from_secs(20);
 /// How often a door looks for it meanwhile, and later.
 const SOON: Duration = Duration::from_millis(50);
 const LATER: Duration = Duration::from_secs(1);
+/// So long a machine has to say whether it leads.
+const ANSWERS: Duration = Duration::from_secs(3);
 /// So long players who were told to leave have for it.
 const FAREWELL: Duration = Duration::from_millis(50);
 
@@ -35,15 +37,17 @@ fn build() -> String {
 }
 
 /// Lets doors in, from now on.
-/// `seat`: also other machines.
-pub async fn listen(cfg: &Config, game: crate::game::GameHandle, seat: Option<Arc<crate::cluster::lead::Lead>>) -> Result<SocketAddr> {
+/// `seat`: also other machines. `helps`: this one runs a part of a world that is somewhere else.
+pub async fn listen(cfg: &Config, game: crate::game::GameHandle, seat: Option<Arc<crate::cluster::lead::Lead>>, helps: bool) -> Result<SocketAddr> {
     let secret: Arc<str> = cfg.link.secret.as_str().into();
     if secret.is_empty() {
         return Err(Error::new(ErrorKind::InvalidInput, "[link] has no secret: doors have to prove that they know it"));
     }
     let listener = crate::upgrade::tcp_listener("link", &cfg.link.bind).await?;
     let addr = listener.local_addr()?;
-    let (build, home) = (build(), Arc::new(Home::of(cfg)?));
+    let mut home = Home::of(cfg)?;
+    home.leads = !helps;
+    let (build, home) = (build(), Arc::new(home));
     if let Some(s) = &seat {
         // (Players who are connected to this machine may have to go to others, too.)
         Machines::begin(&game, Arc::new(cfg.clone()), (*home).clone(), None);
@@ -110,6 +114,12 @@ pub async fn find(address: &str, secret: &str, side: Side) -> Result<Pipe> {
     }
 }
 
+/// Whether whoever is at this address has the world (and does not only help with it). None: nobody says.
+pub async fn leads(address: &str, secret: &str) -> Option<bool> {
+    let ask = async { super::door::leads(call(address, secret, Side::Door).await?).await };
+    tokio::time::timeout(ANSWERS, ask).await.ok()?.ok()
+}
+
 /// Runs a door to the world at `address` until somebody stops it.
 pub async fn run(mut cfg: Config, address: &str) -> i32 {
     let started = Instant::now();
@@ -173,9 +183,44 @@ pub async fn run(mut cfg: Config, address: &str) -> i32 {
     code
 }
 
+/// Has the line lead to the world again, wherever that is now: where it was, or at the one that stood in for that
+/// machine.
+async fn back(line: &mut Line, address: &mut String, twin: Option<String>, secret: &str) -> Result<()> {
+    let machines = line.game.machines.clone();
+    loop {
+        let (at, pipe) = {
+            let there = find(address, secret, Side::Door);
+            let other = async {
+                match &twin {
+                    Some(t) => find(t, secret, Side::Door).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                p = there => (address.clone(), p?),
+                p = other => (twin.clone().unwrap_or_default(), p?),
+            }
+        };
+        match line.again(pipe).await {
+            // (It has not taken over yet.)
+            Err(e) if e.kind() == ErrorKind::WouldBlock || at != *address && away(&e) => tokio::time::sleep(SOON).await,
+            Err(e) => return Err(e),
+            Ok(()) => {
+                if at != *address {
+                    log::info!("The world goes on at {at}");
+                    *address = at;
+                }
+                machines.leadless(false);
+                return Ok(());
+            }
+        }
+    }
+}
+
 /// Keeps the door and its players while the server behind it comes and goes, until another has come that
 /// this door cannot lead to.
 async fn stay(line: &mut Line, cfg: &Arc<Config>, address: &str) -> Error {
+    let mut address = address.to_string();
     use crate::upgrade::{go_on, stand_still};
     let (mut parked, mut frozen) = (None, None);
     loop {
@@ -199,25 +244,24 @@ async fn stay(line: &mut Line, cfg: &Arc<Config>, address: &str) -> Error {
                     }
                 };
                 drop(players);
+                let machines = line.game.machines.clone();
+                let twin = machines.twin().map(|t| t.to_string());
+                machines.leadless(true);
                 let n = all.len();
                 log::info!("The server behind the door is gone: {n} player(s) wait for it to come back");
-                let secret = cfg.link.secret.clone();
-                let found = {
-                    let found = find(address, &secret, Side::Door);
+                let (secret, game) = (cfg.link.secret.clone(), line.game.clone());
+                let back = {
+                    let found = back(line, &mut address, twin, &secret);
                     tokio::pin!(found);
                     match tokio::time::timeout(HOLDS, &mut found).await {
                         Ok(f) => f,
                         Err(_) => {
                             // Their games would not wait for longer.
                             log::warn!("The server behind the door has not come back: its {n} player(s) are sent home");
-                            go_on(std::mem::take(&mut all), None, cfg, &line.game);
+                            go_on(std::mem::take(&mut all), None, cfg, &game);
                             found.await
                         }
                     }
-                };
-                let back = match found {
-                    Ok(pipe) => line.again(pipe).await,
-                    Err(e) => Err(e),
                 };
                 if let Err(e) = back {
                     go_on(all, None, cfg, &line.game);

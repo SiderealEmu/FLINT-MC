@@ -6,14 +6,17 @@ use crate::world::region::Raw;
 use parking_lot::RwLock;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use super::lead::Lead;
+use super::twin::Twin;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The lead's disk. Paths are those in the world's folder, with `/` between their names. What is written is
 /// there for whoever reads later, also on another machine.
 pub trait Depot: Send + Sync {
     fn chunk(&self, folder: &str, x: i32, z: i32) -> io::Result<Option<Raw>>;
-    fn put_chunk(&self, folder: &str, x: i32, z: i32, raw: Raw) -> io::Result<()>;
+    /// `late`: see `words::Up`.
+    fn put_chunk(&self, folder: &str, x: i32, z: i32, raw: Raw, late: bool) -> io::Result<()>;
     /// Returns once all that was written is on the disk.
     fn flush(&self) -> io::Result<()>;
     fn file(&self, path: &str) -> io::Result<Vec<u8>>;
@@ -29,6 +32,71 @@ pub fn lies_at(world: &Path, depot: Arc<dyn Depot>) {
     all.retain(|(p, _)| p != world);
     all.push((world.into(), depot));
     ANY.store(true, Ordering::Release);
+}
+
+static SHELVES: RwLock<Vec<(PathBuf, Weak<Lead>)>> = RwLock::new(Vec::new());
+static SHELVED: AtomicBool = AtomicBool::new(false);
+static TWINS: AtomicBool = AtomicBool::new(false);
+
+/// Helpers of this lead save for the world in this folder.
+pub fn shelves_of(world: &Path, lead: &Arc<Lead>) {
+    let mut all = SHELVES.write();
+    all.retain(|(p, l)| p != world && l.strong_count() > 0);
+    all.push((world.into(), Arc::downgrade(lead)));
+    SHELVED.store(true, Ordering::Release);
+}
+
+/// Who has to hear what is written there: the machine that stands in for this lead, and what the path is for it.
+#[inline]
+pub fn twin_of(path: &Path) -> Option<(Arc<Twin>, String)> {
+    if !TWINS.load(Ordering::Acquire) { None } else { find_twin(path) }
+}
+
+#[cold]
+fn find_twin(path: &Path) -> Option<(Arc<Twin>, String)> {
+    SHELVES.read().iter().find_map(|(world, l)| {
+        let names: Option<Vec<&str>> = path.strip_prefix(world).ok()?.components().map(|c| c.as_os_str().to_str()).collect();
+        Some((l.upgrade()?.twin()?, names?.join("/")))
+    })
+}
+
+/// The same for a small file, by its path in the copy.
+#[inline]
+pub fn twin_of_file(path: &Path) -> Option<(Arc<Twin>, String)> {
+    if !TWINS.load(Ordering::Acquire) {
+        return None;
+    }
+    if let Some((t, there)) = find_twin(path) {
+        return Some((t, format!("world/{there}")));
+    }
+    let name = crate::game::server_list(path)?;
+    let t = SHELVES.read().iter().find_map(|(_, l)| l.upgrade()?.twin())?;
+    Some((t, format!("server/{name}")))
+}
+
+/// A lead has somebody who stands in for it.
+pub fn there_are_twins() {
+    TWINS.store(true, Ordering::Release);
+}
+
+/// A player's file is about to be read on the lead: what a helper has saved of them goes to the disk first.
+#[inline]
+pub fn settled(path: &Path) {
+    if SHELVED.load(Ordering::Acquire) {
+        settle(path);
+    }
+}
+
+#[cold]
+fn settle(path: &Path) {
+    let of = |(world, l): &(PathBuf, Weak<Lead>)| {
+        let names: Option<Vec<&str>> = path.strip_prefix(world).ok()?.components().map(|c| c.as_os_str().to_str()).collect();
+        Some((l.upgrade()?, names?.join("/")))
+    };
+    let found = SHELVES.read().iter().find_map(of);
+    if let Some((l, p)) = found.filter(|(_, p)| is_players(p)) {
+        l.settled(None, &p);
+    }
 }
 
 /// The depot of a path, and what the path is there.

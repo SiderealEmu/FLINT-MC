@@ -3,7 +3,7 @@
 use super::frames::{Frame, Pipe, messages};
 use super::machines::Machines;
 use super::wire::End;
-use super::words::{Answer, Down, Home, Up};
+use super::words::{Answer, Down, Home, Up, Ways};
 use crate::cluster::Carried;
 use crate::cluster::owners::Machine;
 use crate::game::{EventTx, FrozenPlayer, GameHandle, JoinInfo, Refusal, ToGame, post};
@@ -15,7 +15,6 @@ use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 use std::io::{Error, ErrorKind, Result};
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -60,7 +59,7 @@ pub enum Sign {
     /// It was not replaced.
     GoOn,
     /// The helpers with their addresses.
-    Machines(BTreeMap<Machine, SocketAddr>),
+    Machines(Ways),
     /// These players are on another machine now.
     Moved(Vec<Carried>, Machine),
     /// The link has ended. (The players' connections would take it for the game's end if these went.)
@@ -71,6 +70,11 @@ impl Desk {
     /// A player's "Allow Server Listings" option changed.
     pub fn listed(&self, id: i32, allows: bool) {
         self.says(Up::Listed(id, allows));
+    }
+
+    /// This door has lost the lead, or has it again.
+    pub fn leadless(&self, is: bool) {
+        self.says(Up::Leadless(is));
     }
 
     fn says(&self, u: Up) {
@@ -147,9 +151,13 @@ impl Line {
         Ok(Line { game, home, signs, sign, up })
     }
 
-    /// The same over another link, after the last has ended and all players stand still.
+    /// The same over another link, after the last has ended and all players stand still. `WouldBlock`: that
+    /// machine only helps, so far.
     pub async fn again(&mut self, pipe: Pipe) -> Result<()> {
         let mut new = New::hear(pipe).await?;
+        if !new.home.leads {
+            return Err(ErrorKind::WouldBlock.into());
+        }
         if !new.home.like(&self.home) {
             return Err(Error::new(ErrorKind::InvalidData, "its world is not made as it was: the door has to start again"));
         }
@@ -237,6 +245,11 @@ impl New {
         })?;
         Ok(tokio::spawn(up(said, asks, desk, out)))
     }
+}
+
+/// Whether the machine at the other end has the world.
+pub async fn leads(pipe: Pipe) -> Result<bool> {
+    Ok(New::hear(pipe).await?.home.leads)
 }
 
 fn read(end: &mut End, m: Option<&[u8]>) -> Result<Down> {

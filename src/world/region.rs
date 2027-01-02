@@ -6,6 +6,7 @@
 //! region-file-compression and sync-chunk-writes).
 
 use flate2::read::GzDecoder;
+use crate::cluster::keeper::Keeper as _;
 use crate::memory::slim;
 use crate::net::deflate::{with_deflater, with_inflater};
 use flate2::{FlushDecompress, Status};
@@ -574,6 +575,8 @@ pub struct RegionStore {
     /// The dimension is gone: nothing is read or written any more.
     closed: bool,
     frozen: Option<Box<Frozen>>,
+    /// What is written now is newer than the moment another machine is being told of (`cluster::shelf`).
+    late: bool,
     /// The files are another machine's, and this is where they are there.
     there: Option<(Arc<dyn crate::cluster::depot::Depot>, String)>,
 }
@@ -603,7 +606,7 @@ impl RegionStore {
     }
 
     pub fn new(dir: PathBuf) -> Self {
-        Self { there: crate::cluster::depot::of(&dir), dir, open: HashMap::new(), closed: false, frozen: None }
+        Self { there: crate::cluster::depot::of(&dir), dir, open: HashMap::new(), closed: false, frozen: None, late: false }
     }
 
     /// The store of a folder, the same for everybody who has one of it.
@@ -634,6 +637,11 @@ impl RegionStore {
 
     pub fn thaw(&mut self) {
         self.frozen = None;
+    }
+
+    /// From now on what is written is newer than the moment, or (false) that one is over.
+    pub fn is_late(&mut self, is: bool) {
+        self.late = is;
     }
 
     pub fn is_frozen(&self) -> bool {
@@ -818,8 +826,16 @@ impl RegionStore {
     /// Store a chunk that is packed already, which is best done before taking the store's lock.
     pub fn write_raw(&mut self, cx: i32, cz: i32, raw: Raw) -> io::Result<()> {
         if let Some((d, folder)) = &self.there {
-            return if self.closed { Ok(()) } else { d.put_chunk(folder, cx, cz, raw) };
+            return if self.closed { Ok(()) } else { d.put_chunk(folder, cx, cz, raw, self.late) };
         }
+        if let Some((t, folder)) = crate::cluster::depot::twin_of(&self.dir).filter(|_| !self.closed) {
+            t.chunk(&folder, (cx, cz), &raw, self.late);
+        }
+        self.write_here(cx, cz, raw)
+    }
+
+    /// The same, and the machine that stands in for this one hears of it in some other way.
+    pub fn write_here(&mut self, cx: i32, cz: i32, raw: Raw) -> io::Result<()> {
         if self.frozen.is_some() && !self.closed {
             self.keep(cx, cz)?;
         }

@@ -4,7 +4,9 @@
 //! from its journal. Land and players stay on the lead's disk.
 
 use super::depot::Depot;
+use super::keeper::{Cut, Keeper, is_late};
 use super::owners::{LEAD, Machine, Move, Tile};
+use super::twin::{self, Copy, StandIn};
 use super::words::{Typed, Begin, Down, Out, Up, ends, hear};
 use super::{Carried, Note, Order, Seat, Side, Sleepers};
 use crate::config::Config;
@@ -17,9 +19,11 @@ use crate::world::Worlds;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::io::{Error, ErrorKind, Result};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, mpsc as std_mpsc};
+use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 /// What came of a question to the lead's disk.
@@ -42,13 +46,40 @@ pub struct Helper {
     pub lost: AtomicBool,
     /// What the lead has heard last.
     awake: AtomicBool,
+    cut: Cut,
+    flushed: Mutex<Instant>,
+    /// The lead has ended the world.
+    told: AtomicBool,
+    /// Where doors come.
+    port: AtomicU16,
+    /// Where what the lead saves goes, if this one stands in.
+    copies: Mutex<Option<(std_mpsc::Sender<Copy>, std::thread::JoinHandle<()>)>>,
+    /// The copy is whole.
+    has_all: AtomicBool,
+    /// Whoever stands in.
+    twin: Mutex<Option<SocketAddr>>,
 }
+
+/// The same for the program that it starts as.
+pub const JOIN: &str = "FLINT_JOINS";
+/// Where this program helps when it starts again, if not where it was told to.
+pub static JOINS: OnceLock<String> = OnceLock::new();
+
+/// How often the lead's files are to be on its disk for good.
+const FIRM: Duration = Duration::from_secs(10);
 
 /// What a lead has sent a new helper.
 pub struct Welcome {
     pub seat: Arc<Seat>,
     begin: Begin,
+    /// Where it joined.
+    at: String,
 }
+
+/// So long somebody who has just called may not know yet whether others can join.
+const OPENS: Duration = Duration::from_secs(5);
+/// So long the doors have to say that they don't hear of the lead either.
+const AGREED: Duration = Duration::from_secs(4);
 
 fn gone() -> Error {
     Error::new(ErrorKind::BrokenPipe, "the machine with the world is gone")
@@ -79,6 +110,13 @@ pub async fn join(pipe: Pipe) -> Result<Welcome> {
                         over: Notify::new(),
                         lost: AtomicBool::new(false),
                         awake: AtomicBool::new(false),
+                        cut: Cut::default(),
+                        flushed: Mutex::new(Instant::now()),
+                        told: AtomicBool::new(false),
+                        port: AtomicU16::new(0),
+                        copies: Mutex::new(None),
+                        has_all: AtomicBool::new(false),
+                        twin: Mutex::new(None),
                     });
                     me = Some(h.clone());
                     return begun.take().is_some_and(|b2| b2.send((h, *b)).is_ok());
@@ -97,8 +135,13 @@ pub async fn join(pipe: Pipe) -> Result<Welcome> {
                         Down::Chunk { n, is } => h.answered(n, Answer::Chunk(is)),
                         Down::Flushed { n, is } => h.answered(n, Answer::Flushed(is)),
                         Down::File { n, is } => h.answered(n, Answer::File(is)),
-                        Down::Save => _ = notes.send(Note::Else(Order::Save)),
-                        Down::Stop => h.over.notify_one(),
+                        Down::Save { tell } => _ = notes.send(Note::Else(Order::Save { tell })),
+                        Down::Copy(c) => _ = h.copies.lock().as_ref().map(|(tx, _)| tx.send(c)),
+                        Down::Twin(at) => *h.twin.lock() = at,
+                        Down::Stop => {
+                            h.told.store(true, Ordering::Release);
+                            h.over.notify_one();
+                        }
                         Down::Begin(_) => {}
                     }
                     h
@@ -117,7 +160,7 @@ pub async fn join(pipe: Pipe) -> Result<Welcome> {
         }
     });
     let (helper, begin) = begins.await.map_err(|_| gone())?;
-    Ok(Welcome { seat: Arc::new(Seat::new(Side::Helper(helper), ordered)), begin })
+    Ok(Welcome { seat: Arc::new(Seat::new(Side::Helper(helper), ordered)), begin, at: String::new() })
 }
 
 /// Joins the world of the lead at this address: its settings take the place of this machine's.
@@ -127,8 +170,18 @@ pub fn start(address: &str, cfg: &mut Config) -> std::result::Result<Welcome, St
     let rt: &'static _ = Box::leak(Box::new(rt));
     log::info!("Looking for the world at {address}");
     let (to, secret) = (address.to_string(), cfg.link.secret.clone());
-    let joined = rt.block_on(async move { join(crate::link::program::find(&to, &secret, crate::link::frames::Side::Helper).await?).await });
+    let begun = Instant::now();
+    let joined = rt.block_on(async move {
+        loop {
+            match join(crate::link::program::find(&to, &secret, crate::link::frames::Side::Helper).await?).await {
+                // (Whoever is about to take over does not let anybody in yet.)
+                Err(e) if e.kind() == ErrorKind::BrokenPipe && begun.elapsed() < OPENS => tokio::time::sleep(Duration::from_millis(100)).await,
+                r => return r,
+            }
+        }
+    });
     let mut w = joined.map_err(|e| e.to_string())?;
+    w.at = address.into();
     *cfg = w.unpack(&folder(), cfg)?;
     let _ = crate::game::LISTS_ELSEWHERE.set(folder().join("server"));
     Ok(w)
@@ -139,9 +192,90 @@ impl Welcome {
     pub async fn ends(&self) {
         let Some(h) = self.seat.helper() else { return std::future::pending().await };
         h.over.notified().await;
-        if h.lost.load(Ordering::Acquire) {
-            log::error!("The machine with the world is gone. What was not saved there is lost");
+        if h.was_lost() {
+            log::error!("The machine with the world is gone");
         }
+    }
+
+    /// This machine keeps a copy of everything from now on, to go on with the world if the lead dies.
+    pub fn stands_in(&self) -> Result<()> {
+        let Some(h) = self.seat.helper() else { return Ok(()) };
+        let mut copy = StandIn::new(&twin::folder(), &self.begin.settings)?;
+        let (tx, rx) = std_mpsc::channel();
+        let me = h.clone();
+        let thread = std::thread::Builder::new().name("flint-copy".into()).spawn(move || {
+            for c in rx {
+                let counts = matches!(c, Copy::Old { .. } | Copy::OldFile { .. });
+                match copy.hears(c) {
+                    Ok(true) => {
+                        log::info!("This machine has a copy of the whole world, and goes on with it if the first one dies");
+                        me.has_all.store(true, Ordering::Release);
+                        let _ = me.say(Up::HasAll);
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        me.has_all.store(false, Ordering::Release);
+                        return log::error!("The copy of the world cannot be kept, and this machine does not stand in for the first one any more: {e}");
+                    }
+                }
+                if counts {
+                    let _ = me.say(Up::Copied);
+                }
+            }
+            if let Err(e) = copy.flush() {
+                me.has_all.store(false, Ordering::Release);
+                log::error!("The copy of the world could not be written: {e}");
+            }
+        })?;
+        *h.copies.lock() = Some((tx, thread));
+        h.say(Up::StandsIn)
+    }
+
+    /// The lead is gone. Whether this program is to start again: as the lead of its copy, or to help the one that is
+    /// it now.
+    pub async fn goes_on(&self, own: &Config) -> bool {
+        let Some(h) = self.seat.helper().filter(|h| h.was_lost()) else { return false };
+        if h.has_all.load(Ordering::Acquire) {
+            let till = Instant::now() + AGREED;
+            while !crate::link::machine::all_leadless() {
+                if Instant::now() >= till {
+                    log::error!("No door says that the first machine is gone for it, too: this one does not take over. The copy is in {}", twin::folder().display());
+                    return false;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            // (What has come is still to be written.)
+            let copying = h.copies.lock().take();
+            if let Some((tx, thread)) = copying {
+                drop(tx);
+                let _ = tokio::task::spawn_blocking(move || thread.join()).await;
+            }
+            if !h.has_all.load(Ordering::Acquire) {
+                return false;
+            }
+            let host = own.link.bind.rsplit_once(':').map_or("0.0.0.0", |b| b.0);
+            return match twin::takes_over(&twin::folder(), format!("{host}:{}", h.port.load(Ordering::Relaxed))) {
+                Ok(()) => {
+                    log::warn!("This machine goes on with the world, as it was at the last whole moment");
+                    true
+                }
+                Err(e) => {
+                    log::error!("This machine cannot take over: {e}");
+                    false
+                }
+            };
+        }
+        let Some(mut at) = *h.twin.lock() else { return false };
+        // (What is beside the lead is not beside this machine.)
+        if at.ip().is_loopback()
+            && let Ok(mut all) = tokio::net::lookup_host(&self.at).await
+            && let Some(lead) = all.next()
+        {
+            at.set_ip(lead.ip());
+        }
+        log::info!("The world goes on at {at}, and this machine helps there");
+        let _ = JOINS.set(at.to_string());
+        true
     }
 
     pub fn tick(&self) -> u64 {
@@ -187,17 +321,11 @@ impl Welcome {
         cfg.far_terrain.enabled = false;
         cfg.backup.every_minutes = 0;
         cfg.replays.folder = own.replays.folder.clone();
-        // What is this machine's own.
-        cfg.link = own.link.clone();
+        cfg.its_own(own);
         // (Doors come here as well, wherever that is.)
         if cfg.link.bind.is_empty() {
             cfg.link.bind = "0.0.0.0:0".into();
         }
-        cfg.log = own.log.clone();
-        cfg.console_editing = own.console_editing;
-        cfg.worker_threads = own.worker_threads;
-        cfg.generation_threads = own.generation_threads;
-        (cfg.multi_core_ticking, cfg.tick_threads) = (own.multi_core_ticking, own.tick_threads);
         // (Before the world opens.)
         let Some(h) = self.seat.helper() else { return Err("this is no helper".into()) };
         super::depot::lies_at(Path::new(&cfg.world), h.clone());
@@ -211,6 +339,11 @@ pub fn folder() -> PathBuf {
 }
 
 impl Helper {
+    /// The lead is gone without a word.
+    fn was_lost(&self) -> bool {
+        self.lost.load(Ordering::Acquire) && !self.told.load(Ordering::Acquire)
+    }
+
     fn say(&self, u: Up) -> Result<()> {
         self.out.lock().as_ref().and_then(|o| o.send(u).ok()).ok_or_else(gone)
     }
@@ -266,6 +399,7 @@ impl Helper {
 
     /// Doors can come here.
     pub fn lets_doors_in(&self, port: u16) {
+        self.port.store(port, Ordering::Relaxed);
         let _ = self.say(Up::Doors(port));
     }
 
@@ -293,6 +427,16 @@ impl Helper {
 
     /// Everything is saved: the lead need not wait any more.
     pub fn leave(&self) {
+        self.cut.rests(|| !self.lost.load(Ordering::Acquire));
+        let _ = self.say(Up::Whole);
+        self.out.lock().take();
+    }
+}
+
+#[cfg(test)]
+impl Helper {
+    /// As if its power was cut.
+    pub fn dies(&self) {
         self.out.lock().take();
     }
 }
@@ -310,6 +454,25 @@ impl Office for Helper {
     }
 }
 
+impl Keeper for Helper {
+    fn cut(&self) -> &Cut {
+        &self.cut
+    }
+    fn chunk(&self, folder: &str, at: (i32, i32), raw: &Raw, late: bool) {
+        let (kind, data) = raw.parts();
+        let _ = self.say(Up::PutChunk { folder: folder.into(), x: at.0, z: at.1, kind, data: Bytes(data.to_vec()), late });
+    }
+    fn file(&self, path: &str, bytes: &[u8], late: bool) {
+        let _ = self.say(Up::PutFile { path: path.into(), data: Bytes(bytes.to_vec()), late });
+    }
+    fn moment(&self) {
+        let _ = self.say(Up::Moment);
+    }
+    fn whole(&self) {
+        let _ = self.say(Up::Whole);
+    }
+}
+
 impl Depot for Helper {
     fn chunk(&self, folder: &str, x: i32, z: i32) -> Result<Option<Raw>> {
         match self.question(|n| Up::Chunk { n, folder: folder.into(), x, z })? {
@@ -319,12 +482,20 @@ impl Depot for Helper {
         }
     }
 
-    fn put_chunk(&self, folder: &str, x: i32, z: i32, raw: Raw) -> Result<()> {
+    fn put_chunk(&self, folder: &str, x: i32, z: i32, raw: Raw, late: bool) -> Result<()> {
         let (kind, data) = raw.parts();
-        self.say(Up::PutChunk { folder: folder.into(), x, z, kind, data: Bytes(data.to_vec()) })
+        self.say(Up::PutChunk { folder: folder.into(), x, z, kind, data: Bytes(data.to_vec()), late })
     }
 
     fn flush(&self) -> Result<()> {
+        // (What is not whole yet is not on the lead's disk at all.)
+        {
+            let mut last = self.flushed.lock();
+            if last.elapsed() < FIRM {
+                return Ok(());
+            }
+            *last = Instant::now();
+        }
         match self.question(|n| Up::Flush { n })? {
             Answer::Flushed(r) => r.map_err(Error::other),
             _ => Err(Error::other("that was no answer")),
@@ -341,6 +512,6 @@ impl Depot for Helper {
     }
 
     fn put_file(&self, path: &str, bytes: &[u8]) -> Result<()> {
-        self.say(Up::PutFile { path: path.into(), data: Bytes(bytes.to_vec()) })
+        self.say(Up::PutFile { path: path.into(), data: Bytes(bytes.to_vec()), late: is_late(path, &self.cut) })
     }
 }

@@ -31,6 +31,16 @@ pub enum Up {
     Forget(Vec<u32>),
     /// All of this door's players stand still (`Down::Pause`).
     Parked,
+    /// To a helper: whether the lead is gone for this door, too.
+    Leadless(bool),
+}
+
+/// Where the machines of a world let doors in.
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Ways {
+    pub helpers: BTreeMap<Machine, SocketAddr>,
+    /// Who goes on with the world when the lead is gone.
+    pub twin: Option<SocketAddr>,
 }
 
 /// A machine speaks.
@@ -54,7 +64,7 @@ pub enum Down {
     /// What the game that stands still now knew of them, by their entity ids.
     Frozen(BTreeMap<i32, FrozenPlayer>),
     /// All helpers of this world, and where they let doors in (`link::machines`).
-    Machines(BTreeMap<Machine, SocketAddr>),
+    Machines(Ways),
     /// These players, whose connections stand still, are on this machine from now on.
     Moved(Vec<Carried>, Machine),
     /// It goes on after all.
@@ -91,6 +101,8 @@ pub struct Home {
     dims: Vec<Dimension>,
     features: Features,
     pub hardcore: bool,
+    /// Whether this is the machine with the world. (Else it only helps.)
+    pub leads: bool,
     /// The tags of Java's games, if data packs have changed them (`data::java_tags`).
     tags: Option<Vec<u8>>,
 }
@@ -99,7 +111,7 @@ impl Home {
     pub fn of(cfg: &crate::config::Config) -> std::io::Result<Home> {
         let gen_settings = crate::world::gen_settings_of(std::path::Path::new(&cfg.world));
         let dims = crate::world::dimgen::list(gen_settings.as_ref()).map_err(std::io::Error::other)?;
-        Ok(Home { dims, features: features::world(), hardcore: cfg.hardcore, tags: None })
+        Ok(Home { dims, features: features::world(), hardcore: cfg.hardcore, leads: true, tags: None })
     }
 
     /// The same as it is now.

@@ -5,15 +5,15 @@
 
 use super::frames::{Frame, Pipe, messages};
 use super::wire::End;
-use super::words::{Answer, Down, Home, State, Up};
+use super::words::{Answer, Down, Home, State, Up, Ways};
 use crate::cluster::Carried;
 use crate::game::{Event, FrozenPlayer, GameHandle, ToGame, post};
 use crate::world::mirror::{Feed, News};
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
-use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::task::{Context, Poll, Waker};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -42,7 +42,7 @@ enum Order {
     Pause(oneshot::Sender<()>),
     Frozen(Arc<BTreeMap<i32, FrozenPlayer>>),
     GoOn,
-    Machines(BTreeMap<u32, SocketAddr>),
+    Machines(Ways),
     Moved(Vec<Carried>, u32),
     Leave,
 }
@@ -75,8 +75,17 @@ pub fn frozen(players: &BTreeMap<i32, FrozenPlayer>) {
 }
 
 /// These are all helpers of this world.
-pub fn machines(all: &BTreeMap<u32, SocketAddr>) {
+pub fn machines(all: &Ways) {
     order(|| Order::Machines(all.clone()));
+}
+
+/// The doors that are open here (by a number), and whether the lead is gone for them.
+static LEADLESS: Mutex<BTreeMap<u64, bool>> = Mutex::new(BTreeMap::new());
+
+/// Whether nobody has the lead any more: this machine is not the only one that does not hear of it.
+pub fn all_leadless() -> bool {
+    let all = LEADLESS.lock();
+    !all.is_empty() && all.values().all(|gone| *gone)
 }
 
 /// These players are on another machine from now on.
@@ -97,6 +106,8 @@ pub async fn leave() {
         tokio::time::sleep(Duration::from_millis(1)).await;
     }
 }
+
+static NUMBERS: AtomicU64 = AtomicU64::new(0);
 
 /// What came of a question.
 type Done = (u64, Answer, Option<post::Rx<Arc<Event>>>);
@@ -122,6 +133,8 @@ struct Machine {
     /// They do, and the game does or soon will.
     still: bool,
     rt: tokio::runtime::Handle,
+    /// In `LEADLESS`.
+    number: u64,
 }
 
 /// The other end is gone.
@@ -154,11 +167,14 @@ pub fn serve(pipe: Pipe, game: GameHandle, home: &Home, name: String) -> std::io
             pausing: None,
             still: false,
             rt: rt.clone(),
+            number: NUMBERS.fetch_add(1, Relaxed),
         };
+        LEADLESS.lock().insert(m.number, false);
         log::info!("The door {name} is open");
         if rt.block_on(m.run(home, &mut frames, &mut dones, &mut ordered)).is_err() {
             log::info!("The door {name} is gone, and {} player(s) with it", m.players.len());
         }
+        LEADLESS.lock().remove(&m.number);
         for (id, _) in &m.players {
             m.game.send(ToGame::Leave { id: *id });
         }
@@ -187,10 +203,8 @@ impl Machine {
             }
         };
         self.put(&Down::Home(home.into(), facts.into()));
-        let others = self.game.machines.known();
-        if !others.is_empty() {
-            self.put(&Down::Machines(others));
-        }
+        // (Also when there are none: whoever led before may have had some.)
+        self.put(&Down::Machines(self.game.machines.known()));
         loop {
             let more = self.tell(&mut answers).await?;
             let wait = if more {
@@ -261,6 +275,7 @@ impl Machine {
                         let _ = reply.send(());
                     }
                 }
+                Ok(Up::Leadless(is)) => _ = LEADLESS.lock().insert(self.number, is),
                 Ok(Up::Forget(all)) => self.reads.forget(&all),
                 Ok(Up::Listed(id, allows)) => self.game.set_listing(id, allows),
                 Ok(Up::Say(_)) => {
