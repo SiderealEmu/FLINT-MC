@@ -473,3 +473,29 @@ fn sleep_is_saved() {
     assert_eq!(p.sleep.counter, 5);
     assert!(p.sleep.bed.is_none() && p.extra.get("sleeping_pos").is_none(), "woken on loading");
 }
+
+/// Whoever lies in a bed is still held by what they stood on before, and the game looks for what
+/// is hot below them in that column, at the bed's height.
+#[test]
+fn magma_beside_the_bed_burns_who_stood_above_it() {
+    let mut s = sim("bed-magma");
+    let head = bed(&mut s, "red_bed", [0, -60, 0], "south");
+    let (a, _ra) = join(&mut s, [1.5, -58.0, 1.5]);
+    night(&mut s);
+    for (magma, harmed) in [([1, -60, 1], true), ([1, -60, 0], false)] {
+        s.command_setblock([1, -60, 0], "stone");
+        s.command_setblock([1, -60, 1], "stone");
+        s.command_setblock([1, -59, 1], "stone");
+        s.command_setblock(magma, "magma_block");
+        let p = s.players.get_mut(&a).unwrap();
+        (p.health, p.invulnerable) = (20.0, 0);
+        (p.snap.pos.x, p.snap.pos.y, p.snap.pos.z) = (1.5, -58.0, 1.5);
+        p.stands(true, [1.5, -58.0, 1.5], [0.0; 3]);
+        s.player_block_effects(a);
+        assert_eq!(s.players[&a].health, 20.0, "stone under the feet");
+        right_click(&mut s, a, head);
+        assert!(s.players[&a].sleep.bed.is_some());
+        s.player_block_effects(a);
+        assert_eq!((s.players[&a].health < 20.0, s.players[&a].sleep.bed.is_none()), (harmed, harmed), "{magma:?}");
+    }
+}
