@@ -1226,7 +1226,7 @@ impl Conn {
             return Ok(());
         }
         if action == LEAVE_VEHICLE && self.stage == Stage::Playing {
-            self.game.send(ToGame::Dismount { id: self.id });
+            self.leave_vehicle();
             return Ok(());
         }
         // The inventory key in a chest boat opens the boat's chest (Geyser does the same), on
