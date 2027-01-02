@@ -447,10 +447,7 @@ impl Sim {
         if !r.bar.visible || r.bar.players.is_empty() {
             return;
         }
-        let ev = Arc::new(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: r.bar.uuid, op })));
-        for p in r.bar.players.iter().filter_map(|pid| self.players.get(pid)) {
-            let _ = p.tx.send(ev.clone());
-        }
+        Sim::tell_wherever(&self.players, &self.apart, &r.bar.players, Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: r.bar.uuid, op })));
     }
 
     fn raid_bar_progress(&mut self, id: i32, v: f32) {
@@ -544,13 +541,11 @@ impl Sim {
                 r.bar.players.push(pid);
             }
         }
-        for pid in gone {
-            if visible && let Some(p) = self.players.get(&pid) {
-                p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op: BossOp::Remove })));
-            }
-            if let Some(r) = self.raid_mut(id) {
-                r.bar.players.retain(|&x| x != pid);
-            }
+        if visible && !gone.is_empty() {
+            Sim::tell_wherever(&self.players, &self.apart, &gone, Event::Cmd(Arc::new(CmdEvent::BossBar { uuid, op: BossOp::Remove })));
+        }
+        if let Some(r) = self.raid_mut(id) {
+            r.bar.players.retain(|p| !gone.contains(p));
         }
     }
 

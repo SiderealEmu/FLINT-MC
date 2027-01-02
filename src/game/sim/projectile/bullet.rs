@@ -114,7 +114,7 @@ impl Sim {
             height: p.height(),
             homing: p.alive() && p.gamemode != 3,
         };
-        let found = match self.players.get(&b.target_id).filter(|p| p.snap.uuid == uuid && p.snap.dim == here) {
+        let found = match self.players.get_near(&b.target_id).filter(|p| p.snap.uuid == uuid && p.snap.dim == here) {
             Some(p) => Some((p.snap.id, player(p))),
             None => match self.players.values().find(|p| p.snap.uuid == uuid && p.snap.dim == here) {
                 Some(p) => Some((p.snap.id, player(p))),

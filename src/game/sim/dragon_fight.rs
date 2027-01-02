@@ -286,20 +286,17 @@ impl Sim {
     /// Players leave the boss bar as soon as they leave the dimension or go offline (vanilla
     /// rescans every second, but the End stops ticking once nobody is in it).
     pub(super) fn fight_drop_absent(&mut self) {
-        let fights = self.levels_with_fighters();
-        if fights.is_empty() {
-            return;
-        }
-        let back = self.dim();
-        for d in fights {
-            self.enter(d);
-            let bar = self.fight.as_ref().map_or(&[][..], |f| &f.bar_players);
-            let gone: Vec<i32> = bar.iter().copied().filter(|id| self.players.get(id).is_none_or(|p| p.snap.dim != d)).collect();
-            for id in gone {
-                self.fight_bar_remove_player(id);
+        let here = (self.players.dim, &mut self.fight);
+        let stored = Dim::every().zip(&mut self.levels).filter_map(|(d, l)| Some((d, &mut l.as_mut()?.fight)));
+        let parts = Dim::every().zip(&mut self.areas).flat_map(|(d, a)| a.iter_mut().flat_map(|a| a.parts.iter_mut().flatten()).map(move |l| (d, &mut l.fight)));
+        for (d, f) in std::iter::once(here).chain(stored).chain(parts) {
+            let Some(f) = f.as_mut().filter(|f| !f.bar_players.is_empty()) else { continue };
+            let (stay, gone): (Vec<i32>, Vec<i32>) = f.bar_players.iter().partition(|id| self.players.get(id).is_some_and(|p| p.snap.dim == d));
+            f.bar_players = stay;
+            if f.bar_visible && !gone.is_empty() {
+                Sim::tell_wherever(&self.players, &None, &gone, Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: f.bar, op: BossOp::Remove })));
             }
         }
-        self.enter(back);
     }
 
     /// Bedrock clients: where each dragon's parts are this tick, and its flap and growl
@@ -337,23 +334,15 @@ impl Sim {
 
     // ------------------------------------------------------------- boss bar
 
-    fn fight_bar_send(&self, id: i32, op: BossOp) {
+    fn fight_bar_send(&self, whom: &[i32], op: BossOp) {
         let Some(f) = &self.fight else { return };
-        if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: f.bar, op })));
-        }
+        Sim::tell_wherever(&self.players, &self.apart, whom, Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: f.bar, op })));
     }
 
     fn fight_bar_broadcast(&self, op: BossOp) {
         let Some(f) = &self.fight else { return };
-        if !f.bar_visible {
-            return;
-        }
-        let ev = Arc::new(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: f.bar, op })));
-        for id in &f.bar_players {
-            if let Some(p) = self.players.get(id) {
-                let _ = p.tx.send(ev.clone());
-            }
+        if f.bar_visible {
+            self.fight_bar_send(&f.bar_players, op);
         }
     }
 
@@ -365,7 +354,7 @@ impl Sim {
         f.bar_players.push(id);
         if f.bar_visible {
             let op = f.bar_add();
-            self.fight_bar_send(id, op);
+            self.fight_bar_send(&[id], op);
         }
     }
 
@@ -374,7 +363,7 @@ impl Sim {
         let Some(i) = f.bar_players.iter().position(|&p| p == id) else { return };
         f.bar_players.remove(i);
         if f.bar_visible {
-            self.fight_bar_send(id, BossOp::Remove);
+            self.fight_bar_send(&[id], BossOp::Remove);
         }
     }
 
