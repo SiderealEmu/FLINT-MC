@@ -432,6 +432,16 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   shown 65536 at a time. Blocks of a plugin's own go too. Where many change all the time, a weak
   device and whoever plays over a slow line are told of fewer of the steps, each time how the
   blocks look then: nothing has to be done for them, and it ends with the right ones.
+- **At once, whatever it costs:** `show_blocks_now` is for the rare plugin where being fast counts for more than being
+  light, such as a portal one sees through, whose picture has to follow each step. Its blocks wait for nothing, neither on a
+  weak device nor behind land that is on its way, and a Bedrock game is asked to draw those near the player at once. That
+  is work for the player's game, which may draw fewer pictures a second for it. So give only what changed since the last
+  call, a few hundred blocks at a time, and take `show_blocks` for everything else.
+
+  <!-- code: let changed: Vec<ShownBlock> -->
+  ```rust
+  p.show_blocks_now(&changed)?;      // ShownBlock { pos, block: Some("minecraft:netherrack".into()) }; none: the real one
+  ```
 - **They are pictures.** The world, its mobs and its light know nothing of them, and the server
   goes by the real blocks: a wall shown as air still stops whoever walks into it, and a floor
   that is only shown does not hold them. (Two things follow what the player sees: with the eyes

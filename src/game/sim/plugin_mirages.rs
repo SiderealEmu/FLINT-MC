@@ -35,7 +35,8 @@ impl Sim {
 
     /// Show a player blocks that are not there (None: the real one again). All of them or, when
     /// something is wrong with one, none.
-    pub(super) fn plug_show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
+    /// `now`: told and drawn as fast as can be, whatever it costs.
+    pub(super) fn plug_show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock], now: bool) -> Result<(), String> {
         let mut list = Vec::with_capacity(blocks.len());
         // (Often the same block over and over.)
         let mut last: Option<(&str, u16)> = None;
@@ -71,7 +72,7 @@ impl Sim {
                 tell.push((at.1, state, was));
             }
         }
-        self.tell_mirages(id, tell);
+        self.tell_mirages(id, tell, now);
         Ok(())
     }
 
@@ -183,7 +184,7 @@ impl Sim {
         let here = p.snap.dim;
         let gone = std::mem::take(&mut p.mirages);
         let tell = gone.into_iter().filter(|((dim, _), _)| *dim == here).map(|((_, pos), was)| (pos, None, Some(was))).collect();
-        self.tell_mirages(id, tell);
+        self.tell_mirages(id, tell, false);
     }
 
     /// They see what is at these places again.
@@ -192,17 +193,18 @@ impl Sim {
         let here = p.snap.dim;
         let gone = at.iter().filter_map(|a| Some((a, p.mirages.remove(a)?)));
         let tell = gone.filter(|((dim, _), _)| *dim == here).map(|((_, pos), was)| (*pos, None, Some(was))).collect();
-        self.tell_mirages(id, tell);
+        self.tell_mirages(id, tell, false);
     }
 
-    /// Tells a player of places: what they are shown there now, and what they were.
-    fn tell_mirages(&mut self, id: i32, list: Vec<([i32; 3], Option<u16>, Option<u16>)>) {
+    /// Tells a player of places: what they are shown there now, and what they were. `at_once`: in one go, as
+    /// far as the real ones hold nothing of their own.
+    fn tell_mirages(&mut self, id: i32, list: Vec<([i32; 3], Option<u16>, Option<u16>)>, at_once: bool) {
         if list.is_empty() {
             return;
         }
         self.enter_player(id);
         // Water in the second layer (of Bedrock's blocks) is only spoken of where there is or was some.
-        let list: Vec<_> = list
+        let mut list: Vec<_> = list
             .into_iter()
             .map(|(pos, now, was)| {
                 let loaded = || self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2]));
@@ -211,6 +213,20 @@ impl Sim {
                 (pos, now, wet(now) || wet(was))
             })
             .collect();
+        if at_once {
+            let holds = |pos: [i32; 3]| {
+                let loaded = self.world.is_loaded(ChunkPos::of_block(pos[0], pos[2]));
+                loaded && self.block_resent_event(pos, self.world.get_block(pos[0], pos[1], pos[2])).is_some()
+            };
+            let (slow, now): (Vec<_>, Vec<_>) = list.into_iter().partition(|(pos, state, _)| state.is_none() && holds(*pos));
+            if let Some(p) = self.players.get(&id).filter(|_| !now.is_empty()) {
+                p.send(Event::MiragesNow(now.into()));
+            }
+            if slow.is_empty() {
+                return;
+            }
+            list = slow;
+        }
         let real: Vec<([i32; 3], bool)> = list.iter().filter(|(_, state, _)| state.is_none()).map(|&(pos, _, layer)| (pos, layer)).collect();
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Mirages(list.into()));

@@ -82,8 +82,12 @@ impl Tune {
     /// How many cubes of 16 blocks the client may now be asked to draw at once, in one tick altogether.
     /// One that is told of what changes once in some ticks, because it is weak or does not keep up, hears
     /// of more of them in one go (40 of a sea with waves), and would stand still for them.
-    fn at_once(&mut self, now: Instant) -> usize {
+    /// (`hurry`: where a plugin has chosen speed over that. Waves leave it at least half.)
+    fn at_once(&mut self, now: Instant, hurry: bool) -> usize {
         let most = if self.tuner.class() == Class::High { 48 } else { 24 };
+        if hurry {
+            return self.drawn.left(now, most).max(most / 2);
+        }
         let most = (most / self.tuner.profile().entity_every.max(1) as usize).max(8);
         self.drawn.left(now, most)
     }
@@ -360,14 +364,20 @@ impl Conn {
         let (share, rest) = if self.tune.blocked { (2, WITH_CHUNKS) } else { (1, 1) };
         let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
         let every = self.tune.tuner.profile().entity_every.max(rest);
+        let hurry = self.mirages.late.hurries();
         let late = self.mirages.late.take(now, every, room, self.center.unwrap_or(ChunkPos { x: 0, z: 0 }));
-        self.tell_late(late);
+        self.tell_places(late, hurry);
     }
 
     /// Tell of these places as they are to look now.
     pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
-        let most = self.tune.at_once(Instant::now());
-        let prompt = self.center.map(|c| self.mirages.prompt(&late, most, c)).unwrap_or_default();
+        self.tell_places(late, false);
+    }
+
+    /// `hurry`: with the nearest of them to be drawn at once (`Late::hurry`).
+    fn tell_places(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>, hurry: bool) {
+        let most = self.tune.at_once(Instant::now(), hurry);
+        let prompt = self.center.map(|c| self.mirages.prompt(&late, most, c, hurry)).unwrap_or_default();
         self.tune.drawn.cubes += prompt.len();
         let mut list = self.mirages.told(late, true, &self.world);
         self.mirages.tells(list.iter().map(|b| b.0));

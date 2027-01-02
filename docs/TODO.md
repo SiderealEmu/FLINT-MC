@@ -1134,6 +1134,8 @@ side ([guide](../plugin-sdk/README.md), in chapters).
   [guide](../plugin-sdk/guide/screens.md#pictures-and-maps))
 - [x] Players wear models of plugins on their bodies, such as a backpack, seen by everybody on both editions (`wear-model`,
   API 0.162, [guide](../plugin-sdk/guide/players.md#models-on-their-bodies))
+- [x] A plugin that needs speed more than anything, such as a portal one sees through, has the blocks it shows a player told and
+  drawn at once (`show-blocks-now`, API 0.163, [guide](../plugin-sdk/guide/screens.md#what-only-one-player-sees))
 - [x] What a plugin keeps can stand at the top of its file, `storage.homes ??= {}` and `homes = storage.setdefault("homes", {})`, and
   names that nobody made and calls without their brackets are told before it runs
   ([guide](../plugin-sdk/js/README.md#keeping-things))

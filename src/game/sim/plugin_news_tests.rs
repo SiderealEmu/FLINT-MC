@@ -420,7 +420,7 @@ fn plugins_hear_of_swings_at_nothing() {
     // Who digs at a block that only they are shown swings at that, for as long as it takes: in
     // creative mode it is gone at once, and the client says nothing more of it.
     let gold = pl::ShownBlock { pos: pl::BlockPos { dimension: pl::Dimension::Overworld, x, y, z }, block: Some("gold_block".into()) };
-    s.plug_show_blocks(id, &[gold]).unwrap();
+    s.plug_show_blocks(id, &[gold], false).unwrap();
     for (mode, goes_on) in [(1, false), (0, true)] {
         s.players.get_mut(&id).unwrap().gamemode = mode;
         s.tick += 2;

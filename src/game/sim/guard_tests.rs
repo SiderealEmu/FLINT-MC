@@ -747,7 +747,7 @@ fn a_floor_that_only_one_sees_carries_them() {
         let glass = |x, z| ShownBlock { pos: BlockPos { dimension: Dimension::Overworld, x, y: -51, z }, block: Some("glass".into()) };
         let floor: Vec<_> = (-2..3).flat_map(|x| (-2..14).map(move |z| glass(x, z))).collect();
         if shown {
-            c.t.plug_show_blocks(me, &floor).unwrap();
+            c.t.plug_show_blocks(me, &floor, false).unwrap();
         }
         c.t.teleport_ent(me, [0.5, -50.0, 0.5], None);
         c.hear();

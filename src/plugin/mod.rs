@@ -944,6 +944,9 @@ pub trait Host {
     fn show_blocks(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn show_blocks_now(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn show_sea(&mut self, id: i32, chunks: &[ShownSea]) -> Result<(), String> {
         Err("not supported".into())
     }
