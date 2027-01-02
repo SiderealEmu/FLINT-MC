@@ -510,6 +510,8 @@ struct Conn {
     ride_sent: Option<(u8, [f32; 2], bool)>,
     /// How many ticks the jump key has been held on a mount the client moves itself.
     ride_jump: Option<i32>,
+    /// The client wants off a plugin's seat: its next input tells whether by the jump key.
+    wants_off: bool,
     /// Shown boats with a moving paddle.
     rowing: Vec<i32>,
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
@@ -906,6 +908,7 @@ impl Conn {
             steer_sent: None,
             ride_sent: None,
             ride_jump: None,
+            wants_off: false,
             rowing: Vec::new(),
             default_gamemode: 0,
             day_cycle: false,
@@ -2820,6 +2823,12 @@ impl Conn {
                 self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&body));
             }
             if relink {
+                if p == self.id
+                    && let Some(m) = self.mobs.get(&vehicle).filter(|m| super::mobs::is_plugin_seat(m.ty))
+                {
+                    let body = super::mobs::server_says_off(vehicle, m);
+                    self.send(SET_ACTOR_DATA, |b| b.extend_from_slice(&body));
+                }
                 let kind = if i == 0 { 1 } else { 2 };
                 self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(actor, p, kind)));
             }
@@ -2846,6 +2855,7 @@ impl Conn {
             self.paddles_sent = (false, false);
             self.steer_sent = None;
             self.ride_jump = None;
+            self.wants_off = false;
             // Whoever gets on or off starts anew: what is still held comes with the next input.
             if self.ride_sent.take().is_some() {
                 self.game.send(ToGame::Input { id: self.id, keys: 0, stick: [0.0; 2], server: false });
@@ -2856,6 +2866,35 @@ impl Conn {
         self.seat_hearts(seat);
     }
 
+    /// The client asked to get off what it rides. Its game does so by the jump key, too, where
+    /// Java's gets off by sneaking alone; on a plugin's seat that key is the plugin's (to climb, to
+    /// brake), so there the input of this tick decides (`settle_off`).
+    fn leave_vehicle(&mut self) {
+        if self.vehicle.and_then(|(v, _)| self.mobs.get(&v)).is_some_and(|m| super::mobs::is_plugin_seat(m.ty)) {
+            self.wants_off = true;
+        } else {
+            self.game.send(ToGame::Dismount { id: self.id });
+        }
+    }
+
+    /// Whoever asked to leave a plugin's seat gets off, unless it was the jump key: then they are
+    /// told that they still sit, since the client may have got up by itself.
+    fn settle_off(&mut self, jump: bool) {
+        use crate::game::mob::vehicle::boat::key;
+        if !std::mem::take(&mut self.wants_off) {
+            return;
+        }
+        let Some((v, first)) = self.vehicle else { return };
+        // (Let go of in the same tick: it was held by the input before.)
+        if !jump && self.ride_sent.is_none_or(|s| s.0 & key::JUMP == 0) {
+            self.game.send(ToGame::Dismount { id: self.id });
+            return;
+        }
+        let actor = self.mobs.get(&v).map_or(v, |m| super::mobs::actor(v, m));
+        let link = super::mobs::link(actor, self.id, if first { 1 } else { 2 });
+        self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&link));
+    }
+
     /// The vehicle part of the client's input: a boat in this player's hands is moved by the
     /// client when it predicts its vehicle (the input then carries where the boat is), and by
     /// the server from the keys held when it does not.
@@ -2863,6 +2902,7 @@ impl Conn {
         use crate::game::mob::vehicle::boat::key;
         let stick = stick.map(|v| if v.is_nan() { 0.0 } else { v.clamp(-1.0, 1.0) });
         let jump = has(INPUT_JUMP_DOWN) || has(INPUT_JUMP_CURRENT_RAW);
+        self.settle_off(jump);
         let keys = |stick: [f32; 2]| {
             let held = [(jump, key::JUMP), (stick[1] > 0.0, key::UP), (stick[1] < 0.0, key::DOWN), (stick[0] > 0.0, key::LEFT), (stick[0] < 0.0, key::RIGHT), (has(INPUT_SPRINT_DOWN), key::SPRINT)];
             held.iter().filter(|h| h.0).fold(0, |all, h| all | h.1)
