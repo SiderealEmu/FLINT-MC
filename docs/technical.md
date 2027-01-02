@@ -415,6 +415,8 @@ src/
   replay/            server-side recording and playback (docs/replays.md)
   backup/            live incremental backups and restores (docs/backups.md)
   history/           SQLite block/entity change log and rollbacks (docs/rollbacks.md)
+  journal/           the game written down so exactly that it can be played again (docs/record-and-replay.md)
+  cluster/, link/    one world on several machines, and what they say to each other (docs/elastic-scaling.md)
   upgrade/           zero-downtime process handoff and relays (docs/live-updates.md)
   management/        vanilla JSON-RPC WebSocket management server
   playtest/          headless plugin test runner (flint --test-plugin)

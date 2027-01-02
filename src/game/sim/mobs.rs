@@ -3519,7 +3519,7 @@ mod look_tests {
             // And the next look finds that they are the same, but for one that comes or goes.
             assert!(rows.look(&marks, &private, &w, &mut ranges, &want, &kept, &mut now));
             let mut other = want.clone();
-            if r.bool() && !other.is_empty() { drop(other.remove(r.usize(..other.len()))) } else { other.push(99) }
+            if r.bool() && !other.is_empty() { let _ = other.remove(r.usize(..other.len())); } else { other.push(99) }
             assert!(!rows.look(&marks, &private, &w, &mut ranges, &other, &kept, &mut now));
             assert_eq!(now, want);
             assert_eq!(new, want.iter().copied().filter(|i| !seen.contains(i)).collect::<Vec<_>>());
