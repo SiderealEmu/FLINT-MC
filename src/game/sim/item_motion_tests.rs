@@ -2,6 +2,7 @@
 //! y = -61, so things rest at y = -60). The exact numbers come from vanilla 26.4.1
 //! (tools/parity/entities/item_motion.txt compares whole runs).
 
+use super::bed::Live;
 use super::environment_tests::join;
 use super::redstone_tests::{sim, st, stack};
 use super::update::*;
@@ -324,6 +325,80 @@ fn resting_ones_miss_nothing(name: &str, orbs: bool) {
         s.world.set_block(0, -61, 0, block("grass_block"));
     }
     assert!(rested > 30_000 && woken > if orbs { 300 } else { 1_000 } && gone > 20, "{rested} of {turns} rested, {woken} woken, {gone} gone");
+}
+
+/// Most of what goes through air and water has a short way round (`Entity::plain_effects`). Whatever is
+/// there, its turn comes to the same as by the long one, which everything takes while somebody is shown
+/// what things go through.
+#[test]
+fn the_short_way_misses_nothing() {
+    let mut s = sim("items_short_way");
+    let (_, mut rx) = join(&mut s, [30.5, -60.0, 0.5]);
+    let wet = |level: &str| st("water", &[("level", level)]);
+    let mut blocks: Vec<u16> = ["1", "3", "5", "7", "8", "9"].into_iter().map(wet).collect();
+    blocks.extend([block("water"); 6]);
+    let plain = ["air", "air", "air", "stone", "glass", "tall_grass", "kelp", "seagrass", "torch", "soul_sand", "ice", "farmland", "rail"];
+    blocks.extend(plain.map(block));
+    blocks.push(st("oak_slab", &[("waterlogged", "true")]));
+    let rare = ["lava", "fire", "cobweb", "bubble_column", "honey_block", "slime_block", "frogspawn", "sweet_berry_bush", "stone_pressure_plate", "tripwire", "detector_rail", "powder_snow", "redstone_ore", "ladder", "cactus"];
+    let rare = rare.map(block);
+    let mut rng = fastrand::Rng::with_seed(43);
+    let (mut short, mut swam, mut turns) = (0, 0, 0);
+    for round in 0..1500u64 {
+        let odd = rng.u32(0..3) == 0;
+        for n in 0..5 * 4 * 5 {
+            let p = [n % 5 - 2, n / 25 - 60, n / 5 % 5 - 2];
+            let state = if odd && rng.u32(0..12) == 0 { rare[rng.usize(0..rare.len())] } else { blocks[rng.usize(0..blocks.len())] };
+            s.world.set_block(p[0], p[1], p[2], state);
+        }
+        let at = [rng.f64() * 4.0 - 2.0, -60.0 + rng.f64() * 4.0, rng.f64() * 4.0 - 2.0];
+        let id = match round % 4 {
+            0 => orb(&mut s, at),
+            1 => s.spawn_primed_tnt(at, None, Some(200)),
+            _ => drop_stick(&mut s, at, [0.0; 3], 1, 32767),
+        };
+        if let Some(e) = s.entities.get_mut(&id) {
+            // (Some are fast, and some burn.)
+            let most = [0.1, 0.5, 2.5][rng.usize(0..3)];
+            e.vel = std::array::from_fn(|_| (rng.f64() - 0.5) * most);
+            e.fall = [0.0, 0.0, 1.5][rng.usize(0..3)];
+            e.fire = [0, 0, 0, 30][rng.usize(0..4)];
+        }
+        for t in 0..40 {
+            s.tick += 1;
+            let Some(before) = s.entities.get(&id).cloned() else { break };
+            let mut turn = |s: &mut Sim, long: bool| {
+                s.debug.show_passes(long);
+                drain(&mut rx);
+                fastrand::seed(round * 1000 + t);
+                let mut pass = s.light_pass(true);
+                s.tick_light(id, &mut pass);
+                s.debug.show_passes(false);
+                let told: Vec<String> = drain(&mut rx).iter().map(|e| format!("{e:?}")).collect();
+                let now = s.entities.get(&id).map(|e| (all_of(e), e.felt_nothing, e.wet.in_water(), e.rest.is_some()));
+                (now, told, fastrand::u64(..))
+            };
+            let changes = s.world.block_changes();
+            let long = turn(&mut s, true);
+            if s.world.block_changes() != changes {
+                // (What it has changed can't be changed twice.)
+                continue;
+            }
+            s.entities.remove(&id);
+            s.entities.insert(id, before);
+            let quick = turn(&mut s, false);
+            assert_eq!(quick, long, "round {round}, tick {t}");
+            turns += 1;
+            let (world, near) = (s.world.clone(), Near::default());
+            if let Some(e) = s.entities.get_mut(&id) {
+                swam += e.wet.in_water() as u32;
+                // (It goes on as it was.)
+                short += e.clone().plain_effects(&Live(&world, &near)) as u32;
+            }
+        }
+        s.entities.clear();
+    }
+    assert!(turns > 30_000 && short > turns / 3 && swam > turns / 5, "{short} short ways of {turns}, {swam} in water");
 }
 
 fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>) -> Vec<Arc<Event>> {

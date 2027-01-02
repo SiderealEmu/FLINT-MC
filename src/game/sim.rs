@@ -568,6 +568,7 @@ mod entity_fire;
 mod entity_fire_tests;
 mod item_motion;
 mod item_rest;
+mod item_way;
 mod meanwhile;
 pub(crate) mod light_tracker;
 #[cfg(test)]

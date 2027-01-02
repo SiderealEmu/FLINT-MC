@@ -665,7 +665,7 @@ impl Sim {
             return;
         }
         // Currents push it. (It never splashes: its `firstTick` does not end.)
-        e.update_fluids(&room.v, true, fast_lava);
+        e.update_fluids(&room.v, room.currents, true, fast_lava);
     }
 
     /// Flint and steel or a fire charge used on TNT (`TntBlock.useItemOn`): it lights and
