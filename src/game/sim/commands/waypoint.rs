@@ -879,8 +879,11 @@ impl Sim {
     pub(in crate::game::sim) fn waypoints_settle(&mut self) {
         let begun = if self.waypoints_by_helper() { self.cmd.waypoints.away.iter().find(|a| a.dim == self.dim()).map(|a| a.sides.clone()) } else { None };
         if begun.is_none_or(|b| !self.waypoint_sides_are(&b)) {
-            // (What was found out early goes out first: the second time it may be sent at once.)
-            self.waypoints_told();
+            // (What was found out early goes out first: the second time it may be sent at once. Areas have no helper
+            // at it, and asking would put them together.)
+            if self.knows().is_none() {
+                self.waypoints_told();
+            }
             self.waypoints_begin();
         }
     }
