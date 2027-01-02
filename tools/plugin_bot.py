@@ -3765,6 +3765,30 @@ def boss(bot):
 PICTURES = bytes.fromhex('f117b1c7ba2500000000000000000000')
 FULL_PICTURE = bytes.fromhex('f117b1c7ba2700000000000000000000')
 
+def picture_fonts(bot):
+    """The fonts of the server's pack that pictures are written in, as the game reads them:
+    {font: {character: (how far it moves the pen, its pixels from there and from the top)}}."""
+    from skin_bot import png_decode
+    z = zipfile.ZipFile(io.BytesIO(http(bot.pack['url'])[1]))
+    def font(name):
+        out = {}
+        for p in json.loads(z.read(f'assets/flint/font/{name}.json'))['providers']:
+            if p['type'] == 'reference':
+                out.update(font(p['id'].split(':')[1]))
+            elif p['type'] == 'space':
+                out.update({c: (d, []) for c, d in p['advances'].items()})
+            else:
+                w, h, rgba = png_decode(z.read('assets/flint/textures/' + p['file'].split(':')[1]))
+                cw, ch = w // len(p['chars'][0]), h // len(p['chars'])
+                if p['height'] != ch: continue  # the squares around a full picture
+                for j, line in enumerate(p['chars']):
+                    for i, c in enumerate(line):
+                        ink = [(x, y) for y in range(ch) for x in range(cw) if rgba[((j * ch + y) * w + i * cw + x) * 4 + 3]]
+                        out[c] = (max(x for x, _ in ink) + 2, [(x, y + 10 - p['ascent']) for x, y in ink])
+        return out
+    names = [n[len('assets/flint/font/'):-len('.json')] for n in z.namelist() if n.startswith('assets/flint/font/picture') and n.endswith('.json')]
+    return {'flint:' + n: font(n) for n in names}
+
 def picture(bot):
     """The picture the last title of the pictures' boss bar draws, as the client draws it:
     {(x from the middle of the screen, y from the top): colour}, and where the pen ends."""
@@ -3775,16 +3799,21 @@ def picture(bot):
             line = nbt(d, j + 1, d[j])[0]
     if not line or line.get('font') != 'flint:picture':
         return None, None
-    out, at = {}, 0
-    for part in line['extra']:
-        for ch in map(ord, part['text']):
-            if ch < 0x4e00:
-                at += ch - 0x180
-                continue
-            row, h, w = (ch - 0x4e00) // 24, (8, 4, 2, 1)[(ch - 0x4e00) % 24 // 6], (32, 16, 8, 4, 2, 1)[(ch - 0x4e00) % 6]
-            out.update({(at + x, row + y): part['color'] for x in range(w) for y in range(h)})
-            at += w + 1
+    fonts, out, at = picture_fonts(bot), {}, 0
+    def draw(part, font, color):
+        nonlocal at
+        font, color = part.get('font', font), part.get('color', color)
+        for c in part['text']:
+            wide, ink = fonts[font][c]
+            out.update({(at + x, y): color for x, y in ink})
+            at += wide
+        for p in part.get('extra', []): draw(p, font, color)
+    draw(line, None, None)
     return out, at
+
+def colors_of(part):
+    """The colours somewhere in a text."""
+    return {part['color']} if 'color' in part else set().union(*map(colors_of, part.get('extra', [])))
 
 def atlas(op, out):
     """The atlas plugin (plugin-sdk/examples/atlas): a map of the land that a plugin draws
@@ -3819,7 +3848,7 @@ def atlas(op, out):
         names = {FULL_PICTURE: 'full', PICTURES: 'small'}
         return [(names.get(d[:16], 'other'), rvi(d, 16)[0]) for d in op.got(10)]
     r = list(op.run('atlas full', 1.0))
-    colors = {part['color'] for d in op.got(10) if d[:16] == FULL_PICTURE for part in nbt(d, rvi(d, 16)[1] + 1, d[rvi(d, 16)[1]])[0]['extra'] if 'color' in part}
+    colors = {c for d in op.got(10) if d[:16] == FULL_PICTURE for c in colors_of(nbt(d, rvi(d, 16)[1] + 1, d[rvi(d, 16)[1]])[0])}
     seen = ops()
     expect(seen == [('other', 1), ('other', 1), ('full', 0)] and {'#ffffff', '#faee4d', '#7fb238'} <= colors and any('sneak or jump' in t for t in r),
            f'/atlas full covers the screen with the land, and the other bars with it ({seen}, {len(colors)}, {r})')

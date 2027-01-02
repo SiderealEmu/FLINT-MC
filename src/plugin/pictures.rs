@@ -2,12 +2,21 @@
 //! `bedrock`.)
 //!
 //! A Java game shows no picture a server sends, but it shows text, in any font of its
-//! resource packs, anywhere glyphs can be pushed to. So the pack holds a font whose
-//! characters are blocks of solid white, 1 to 32 pixels wide and 1 to 8 high, one set for
-//! every row of the screen they may start in, and blanks that move the pen by any distance,
-//! backwards too. A picture is then a line of coloured text: for each colour, a pen move
-//! and a block for every rectangle of it. The line is the title of a boss bar, the one text
-//! that stays at the top of the screen until it is taken away, measured from the middle.
+//! resource packs, anywhere glyphs can be pushed to. So the screen is cut into strips 8 pixels
+//! high, and the pack holds a font for each. All have the same characters: white columns of 8
+//! pixels of which some are there, in every pattern, 1 or 2 pixels wide, and wider ones where
+//! the pattern is a plain bar; and blanks that move the pen by any distance, backwards too. A
+//! picture is then a line of coloured text: for each strip it touches, for each colour there, a
+//! walk from left to right. The line is the title of a boss bar, the one text that stays at the
+//! top of the screen until it is taken away, measured from the middle.
+//!
+//! A map changes a few times a second, and then all of its text is sent again: with all of a big
+//! server's plugins that was half of what a walking player got. So the text is made to be short
+//! once it is packed. What is drawn later covers what was drawn before (the game draws the
+//! characters of a text in their order, in every version), so the commonest colour of a strip is
+//! laid down first as if it were all there is, and each after it may run on over pixels that
+//! belong to those still to come: most columns are then one of few patterns. Nothing is ever drawn
+//! where the picture is see-through. And the characters used most are those of one byte.
 //!
 //! The bar under the title must not show, and a bar's look is chosen from seven colours, so
 //! one of them goes: in a pack with pictures the yellow bar is blank, and a yellow bar
@@ -34,6 +43,8 @@ use crate::game::command_out::BossOp;
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use crate::text::Text;
+use std::cmp::Reverse;
+use std::sync::LazyLock;
 use uuid::Uuid;
 
 const FONT: &str = "flint:picture";
@@ -45,9 +56,11 @@ pub const BLANK_BAR_SHOWN: u8 = 6;
 const SIDE: u8 = 96;
 const DOWN: u8 = 64;
 pub const COLORS: usize = 128;
-/// How many rows of the screen a block can start in: all that small pictures reach, and all of the
+/// How many rows of the screen there is a font for: all that small pictures reach, and all of the
 /// lowest window the game makes (240).
 const ROWS: usize = 240;
+/// How high a strip is.
+const STRIP: usize = 8;
 /// The biggest picture that fills the screen, in pixels of the interface. The sides of the widest
 /// ones are outside of narrow windows.
 const FULL: [usize; 2] = [480, ROWS];
@@ -56,24 +69,25 @@ const FULL_BEDROCK: [usize; 2] = [240, 135];
 /// What is around it.
 pub const AROUND: u32 = 0x0c_0d10;
 /// The squares that cover it: one as far up as down from the top, one from the last row down.
-const WALL: char = '\u{200}';
-const FLOOR: char = '\u{201}';
-/// Long pen moves: 256 pixels, and twice as far each, to the left and then to the right.
-const LEAPS: u32 = 0x210;
-/// How many bytes of one text there may be (the game's format counts them in 16 bits).
-const MOST: usize = 60_000;
-/// Sizes of the blocks.
-const WIDTHS: [usize; 6] = [32, 16, 8, 4, 2, 1];
-const HEIGHTS: [usize; 4] = [8, 4, 2, 1];
+const WALL: char = '\u{1e00}';
+const FLOOR: char = '\u{1e01}';
+/// A letter that does nothing.
+const STAY: char = '\u{1e02}';
+/// How wide a column can be. Those of up to `ANY` pixels have every pattern, wider ones only bars.
+const WIDTHS: [usize; 6] = [1, 2, 4, 8, 16, 32];
+const ANY: usize = 2;
 /// How tall a glyph's cell is: at least as tall as the biggest ascent (10, for the row at
 /// the very top), which the game asks for.
-const CELL: u32 = 16;
+const CELL: usize = 10;
+/// In how many lines those of one width lie in their picture: there are 255 or 36.
+const LINES: usize = 3;
 /// From the middle of the screen to its side. At the GUI scale the game picks by itself a
 /// 16:9 window is 427 to 480 pixels wide whatever its size: this keeps the picture on
 /// the narrowest and close to the corner on the widest.
 const HALF: i32 = 211;
-/// Pen moves of one character reach this far.
+/// Pen moves of one character reach this far, and long ones are 256 pixels and twice as far each.
 const MOVE: i32 = 128;
+const LEAPS: u32 = 6;
 
 /// The boss bar that carries all the pictures of a player: an id nothing else has. One bar
 /// for all of them, and always the client's first (`java::conn::bossbars`), because each
@@ -173,45 +187,105 @@ fn fade_files(zip: &mut dyn JavaFiles) {
     zip.file("assets/flint/font/fade.json", &serde_json::to_vec(&font).unwrap_or_default());
 }
 
-/// The character that moves the pen by `d` (-128 to 127) pixels. Latin letters: text that
-/// no client reorders or shapes.
-fn pen(d: i32) -> char {
-    char::from_u32(0x100 + (d + MOVE) as u32).unwrap_or(' ')
+/// What a character of the strips' fonts does.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Sign {
+    /// Moves the pen.
+    Go(i32),
+    /// Draws a column, the lowest bit of its pattern at the top, `WIDTHS[..]` wide, and moves the
+    /// pen behind it and one further.
+    Ink(usize, u8),
 }
 
-/// The character of the block of size (`w`, `h`: places in `WIDTHS`, `HEIGHTS`) whose top is
-/// in `row` of the screen.
-fn block(row: usize, h: usize, w: usize) -> char {
-    char::from_u32(0x4E00 + (row * HEIGHTS.len() * WIDTHS.len() + h * WIDTHS.len() + w) as u32).unwrap_or(' ')
+/// The characters, and which is which.
+struct Signs {
+    all: Vec<(char, Sign)>,
+    go: [char; 2 * MOVE as usize],
+    leap: [[char; 2]; LEAPS as usize],
+    ink: [[char; 256]; WIDTHS.len()],
+}
+
+/// Whether the pattern is one bar, without a hole.
+const fn bar(pattern: u8) -> bool {
+    pattern != 0 && fill(pattern) == pattern
+}
+
+/// The pattern without its holes.
+const fn fill(pattern: u8) -> u8 {
+    if pattern == 0 { 0 } else { (0xff << pattern.trailing_zeros()) & (0xff >> pattern.leading_zeros()) }
+}
+
+fn signs() -> &'static Signs {
+    static SIGNS: LazyLock<Signs> = LazyLock::new(|| {
+        // Those of one byte go to what is used most in maps: the step back that puts one column
+        // right beside the last, short ways, bars, and columns as high as the strip.
+        let bars = || (1..=255u8).filter(|p| bar(*p));
+        let often = [-1].into_iter().chain(1..=16).map(Sign::Go).chain(bars().map(|p| Sign::Ink(0, p)));
+        let often = often.chain((1..WIDTHS.len()).map(|w| Sign::Ink(w, 255))).chain(bars().filter(|p| *p != 255).map(|p| Sign::Ink(1, p)));
+        let columns = (0..WIDTHS.len()).flat_map(|w| (1..=255u8).filter(move |p| WIDTHS[w] <= ANY || bar(*p)).map(move |p| Sign::Ink(w, p)));
+        let leaps = (0..LEAPS).flat_map(|n| [-(256 << n), 256 << n]);
+        let mut seen = rustc_hash::FxHashSet::default();
+        let signs = often.chain((-MOVE..MOVE).map(Sign::Go)).chain(columns).chain(leaps.map(Sign::Go)).filter(|s| seen.insert(*s));
+        // Letters and marks of one and two bytes that no client reorders, shapes or reads as a colour.
+        let chars = ('!'..='~').chain('\u{c0}'..='\u{2ff}').chain('\u{370}'..='\u{482}').chain('\u{48a}'..='\u{52f}');
+        let mut out = Signs { all: chars.zip(signs).collect(), go: [' '; 2 * MOVE as usize], leap: [[' '; 2]; LEAPS as usize], ink: [[' '; 256]; WIDTHS.len()] };
+        for (c, s) in &out.all {
+            match *s {
+                Sign::Go(d) if (-MOVE..MOVE).contains(&d) => out.go[(d + MOVE) as usize] = *c,
+                Sign::Go(d) => out.leap[(d.unsigned_abs() / 256).ilog2() as usize][usize::from(d > 0)] = *c,
+                Sign::Ink(w, p) => out.ink[w][p as usize] = *c,
+            }
+        }
+        out
+    });
+    &SIGNS
+}
+
+/// The character that moves the pen by `d` (-128 to 127) pixels.
+fn pen(d: i32) -> char {
+    signs().go[(d + MOVE) as usize]
+}
+
+/// The font of a strip.
+fn strip_font(strip: usize) -> String {
+    format!("{FONT}/{strip}")
 }
 
 /// What the Java pack needs to draw pictures.
 pub fn java_files(zip: &mut dyn JavaFiles) {
-    let (cols, rows) = (WIDTHS.len() as u32, HEIGHTS.len() as u32);
-    let mut blocks = Image::new(cols * 32, rows * CELL);
-    for (j, h) in HEIGHTS.iter().enumerate() {
-        for (i, w) in WIDTHS.iter().enumerate() {
-            for (x, y) in (0..*h).flat_map(|y| (0..*w).map(move |x| (x, y))) {
-                blocks.set(i as u32 * 32 + x as u32, j as u32 * CELL + y as u32, [255; 4]);
+    let mut json = |name: &str, providers: Vec<serde_json::Value>| {
+        zip.file(&format!("assets/flint/font/{name}.json"), &serde_json::to_vec(&serde_json::json!({ "providers": providers })).unwrap_or_default());
+    };
+    let moves: serde_json::Map<String, serde_json::Value> =
+        signs().all.iter().filter_map(|(c, s)| if let Sign::Go(d) = s { Some((*c, *d)) } else { None }).chain([(STAY, 0)]).map(|(c, d)| (c.to_string(), d.into())).collect();
+    json("picture/moves", vec![serde_json::json!({ "type": "space", "advances": moves })]);
+    let moves = serde_json::json!({ "type": "reference", "id": format!("{FONT}/moves") });
+    let squares = [(WALL, COVER / 2), (FLOOR, 10 - ROWS as i32)].map(|(square, ascent)| {
+        serde_json::json!({ "type": "bitmap", "file": "flint:font/square.png", "height": COVER, "ascent": ascent, "chars": [square.to_string()] })
+    });
+    json("picture", [moves.clone()].into_iter().chain(squares).collect());
+    let columns = |w: usize| signs().all.iter().filter_map(move |(c, s)| if let Sign::Ink(at, p) = s { (*at == w).then_some((*c, *p)) } else { None });
+    for strip in 0..ROWS / STRIP {
+        let ink = (0..WIDTHS.len()).map(|w| {
+            let chars: Vec<char> = columns(w).map(|(c, _)| c).collect();
+            let chars: Vec<String> = chars.chunks(chars.len() / LINES).map(|line| line.iter().collect()).collect();
+            serde_json::json!({ "type": "bitmap", "file": format!("flint:font/columns_{}.png", WIDTHS[w]), "height": CELL, "ascent": 10 - (strip * STRIP) as i32, "chars": chars })
+        });
+        json(&format!("picture/{strip}"), [moves.clone()].into_iter().chain(ink).collect());
+    }
+    for (w, wide) in WIDTHS.iter().enumerate() {
+        let line = columns(w).count() / LINES;
+        let mut picture = Image::new((line * wide) as u32, (LINES * CELL) as u32);
+        for (i, (_, pattern)) in columns(w).enumerate() {
+            for (x, y) in (0..STRIP).filter(|y| pattern >> y & 1 == 1).flat_map(|y| (0..*wide).map(move |x| (x, y))) {
+                picture.set((i % line * wide + x) as u32, (i / line * CELL + y) as u32, [255; 4]);
             }
         }
-    }
-    zip.file("assets/flint/textures/font/blocks.png", &blocks.encode_png());
-    let moves: serde_json::Map<String, serde_json::Value> = (-MOVE..MOVE).map(|d| (pen(d).to_string(), d.into())).collect();
-    let mut moves = moves;
-    moves.extend((0..6).flat_map(|n| [(leap(n, true), -(256 << n)), (leap(n, false), 256 << n)]).map(|(c, d): (char, i32)| (c.to_string(), d.into())));
-    let mut providers = vec![serde_json::json!({ "type": "space", "advances": moves })];
-    for (square, ascent) in [(WALL, COVER / 2), (FLOOR, 10 - ROWS as i32)] {
-        providers.push(serde_json::json!({ "type": "bitmap", "file": "flint:font/square.png", "height": COVER, "ascent": ascent, "chars": [square.to_string()] }));
+        zip.file(&format!("assets/flint/textures/font/columns_{wide}.png"), &picture.encode_png());
     }
     let mut square = Image::new(8, 8);
     (0..64).for_each(|i| square.set(i % 8, i / 8, [255; 4]));
     zip.file("assets/flint/textures/font/square.png", &square.encode_png());
-    for row in 0..ROWS {
-        let chars: Vec<String> = (0..HEIGHTS.len()).map(|h| (0..WIDTHS.len()).map(|w| block(row, h, w)).collect()).collect();
-        providers.push(serde_json::json!({ "type": "bitmap", "file": "flint:font/blocks.png", "height": CELL, "ascent": 10 - row as i32, "chars": chars }));
-    }
-    zip.file("assets/flint/font/picture.json", &serde_json::to_vec(&serde_json::json!({ "providers": providers })).unwrap_or_default());
     fade_files(zip);
     let blank = Image::new(182, 5).encode_png();
     for part in ["background", "progress"] {
@@ -302,10 +376,9 @@ pub fn low_text(pictures: &[ScreenPicture], words: Option<(&Text, i32)>) -> Text
     }
     let marks = line(parts, at, end);
     let Some((words, _)) = words else { return marks };
-    let mut root = Compound::new();
-    root.insert("text", Tag::String(String::new()));
+    let mut root = said(String::new());
     let words = match &words.0 {
-        Tag::String(s) => part(s.clone(), None),
+        Tag::String(s) => Tag::Compound(said(s.clone())),
         t => t.clone(),
     };
     root.insert("extra", Tag::List(10, vec![words, marks.0]));
@@ -333,71 +406,45 @@ pub fn text<'a>(pictures: impl Iterator<Item = &'a ScreenPicture>) -> Text {
 /// middle, and all around it is dark.
 pub fn full_text(p: &FullPicture) -> Text {
     let scale = p.scale as usize;
-    let (w, h) = ((p.width as usize * scale) as i32, p.height as usize * scale);
+    let (w, h) = ((p.width as usize * scale) as i32, p.height as usize);
     let (left, right) = (-w / 2, w - w / 2);
     let (mut at, mut s) = (0i32, String::new());
     for (square, x) in [(WALL, left - COVER), (WALL, right), (FLOOR, -COVER / 2)] {
-        leap_to(&mut s, &mut at, x);
+        go(&mut s, &mut at, x);
         s.push(square);
         at += COVER + 1;
     }
-    // What is left between the picture and the floor, in the blocks of pictures.
-    for row in (h..ROWS).step_by(HEIGHTS[0]) {
-        let mut x = left;
-        for (wi, bw) in WIDTHS.iter().enumerate() {
-            while right - x >= *bw as i32 {
-                leap_to(&mut s, &mut at, x);
-                let deep = HEIGHTS.iter().position(|bh| row + bh <= ROWS).unwrap_or(HEIGHTS.len() - 1);
-                let mut y = row;
-                for (hi, bh) in HEIGHTS.iter().enumerate().skip(deep) {
-                    while y + bh <= ROWS.min(row + HEIGHTS[0]) {
-                        leap_to(&mut s, &mut at, x);
-                        s.push(block(y, hi, wi));
-                        at += *bw as i32 + 1;
-                        y += bh;
-                    }
-                }
-                x += *bw as i32;
-            }
-        }
-    }
-    let mut parts = vec![part(s, Some(AROUND))];
-    let opaque: Vec<u32> = p.pixels.iter().map(|c| c | 0xff00_0000).collect();
-    draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &opaque, scale }, left, 0, &mut at, &mut parts);
+    let mut parts = vec![part(s, AROUND)];
+    // What is left between the picture and the floor is as dark (and cut off at the last row).
+    let high = ROWS.div_ceil(scale);
+    let mut pixels: Vec<u32> = p.pixels.iter().map(|c| c | 0xff00_0000).collect();
+    pixels.resize(p.width as usize * high.max(h), AROUND | 0xff00_0000);
+    draw(&Grid { width: p.width as usize, height: high.max(h), pixels: &pixels, scale }, left, 0, &mut at, &mut parts);
     line(parts, at, 0)
 }
 
-/// The whole line, its pen brought back from `at` to where it began.
+/// The whole line, its pen brought back from `at` to where it began. It begins and ends with a
+/// letter: clients in languages written from right to left go by those.
 fn line(mut parts: Vec<Tag>, mut at: i32, began: i32) -> Text {
     // A title without a width stands on the middle of the screen.
     let mut s = String::new();
     go(&mut s, &mut at, began);
-    parts.push(part(s, None));
-    let mut root = Compound::new();
-    root.insert("text", Tag::String(String::new()));
+    s.push(STAY);
+    parts.push(Tag::Compound(said(s)));
+    let mut root = said(STAY.into());
     root.insert("font", Tag::String(FONT.into()));
     root.insert("shadow_color", Tag::Int(0));
     root.insert("extra", Tag::List(10, parts));
     Text(Tag::Compound(root))
 }
 
-/// The character of a long pen move, `256 << n` pixels.
-fn leap(n: u32, left: bool) -> char {
-    char::from_u32(LEAPS + n * 2 + u32::from(!left)).unwrap_or(' ')
-}
-
-/// `go`, for ways across the screen and beyond.
-fn leap_to(out: &mut String, at: &mut i32, to: i32) {
-    while (to - *at).abs() >= 256 {
-        let n = ((to - *at).unsigned_abs() / 256).ilog2().min(5);
-        out.push(leap(n, to < *at));
-        *at += (to - *at).signum() * (256 << n);
-    }
-    go(out, at, to);
-}
-
 /// Move the pen from `at` to `to`.
 fn go(out: &mut String, at: &mut i32, to: i32) {
+    while (to - *at).abs() >= 256 {
+        let n = ((to - *at).unsigned_abs() / 256).ilog2().min(LEAPS - 1);
+        out.push(signs().leap[n as usize][usize::from(to > *at)]);
+        *at += (to - *at).signum() * (256 << n);
+    }
     while *at != to {
         let d = (to - *at).clamp(-MOVE, MOVE - 1);
         out.push(pen(d));
@@ -405,12 +452,15 @@ fn go(out: &mut String, at: &mut i32, to: i32) {
     }
 }
 
-fn part(text: String, color: Option<u32>) -> Tag {
+fn said(text: String) -> Compound {
     let mut c = Compound::new();
     c.insert("text", Tag::String(text));
-    if let Some(rgb) = color {
-        c.insert("color", Tag::String(format!("#{rgb:06x}")));
-    }
+    c
+}
+
+fn part(text: String, rgb: u32) -> Tag {
+    let mut c = said(text);
+    c.insert("color", Tag::String(format!("#{rgb:06x}")));
     Tag::Compound(c)
 }
 
@@ -422,132 +472,223 @@ struct Grid<'a> {
     scale: usize,
 }
 
+/// One colour of a picture.
+struct Color {
+    rgb: u32,
+    /// How many pixels have it in all, and in this strip.
+    all: u32,
+    here: u32,
+}
+
 /// Add the pieces of text that draw one picture whose left top is at `left` from the middle and
 /// `top` rows down, with the pen at `at` before and after.
 fn draw(p: &Grid, left: i32, top: usize, at: &mut i32, parts: &mut Vec<Tag>) {
-    let (w, h, scale) = (p.width, p.height, p.scale);
-    // The blocks a whole number of these pixels wide and high, by how many.
-    let widths: Vec<usize> = WIDTHS.iter().filter(|b| **b >= scale).map(|b| b / scale).collect();
-    let heights: Vec<usize> = HEIGHTS.iter().filter(|b| **b >= scale).map(|b| b / scale).collect();
-    // What is still to be drawn: the colours, 0 where nothing is or it is done.
-    let mut rest: Vec<u32> = p.pixels.iter().map(|c| if solid(*c) { c | 0xff00_0000 } else { 0 }).collect();
-    // The blocks, each a number that sorts them by colour, so each colour is named once, and
-    // then from the top left.
-    let mut blocks: Vec<u64> = Vec::with_capacity(w * h / 2);
-    for y in 0..h {
-        let mut x = 0;
-        while x < w {
-            let c = rest[y * w + x];
-            if c == 0 {
-                x += 1;
-                continue;
+    let wide = p.width * p.scale;
+    // The colours, and which each pixel has.
+    const NONE: u8 = u8::MAX;
+    let (mut colors, mut known) = (Vec::<Color>::new(), rustc_hash::FxHashMap::<u32, u8>::default());
+    let mut last = (0, NONE);
+    let which: Vec<u8> = (p.pixels.iter())
+        .map(|argb| {
+            if *argb != last.0 {
+                let new = || {
+                    colors.push(Color { rgb: *argb & 0xff_ffff, all: 0, here: 0 });
+                    (colors.len() - 1) as u8
+                };
+                last = (*argb, if solid(*argb) { *known.entry(*argb & 0xff_ffff).or_insert_with(new) } else { NONE });
             }
-            // How far the colour runs in each row from here, never further than above.
-            let mut run = widths[0].min(w - x);
-            let mut best = (0, 0, 0);
-            let mut deep = 0;
-            for (hi, bh) in heights.iter().enumerate().rev() {
-                if y + bh > h {
-                    break;
-                }
-                while deep < *bh && run > 0 {
-                    run = rest[(y + deep) * w + x..][..run].iter().take_while(|o| **o == c).count();
-                    deep += 1;
-                }
-                let Some(wi) = widths.iter().position(|bw| *bw <= run) else { break };
-                if widths[wi] * bh > best.0 {
-                    best = (widths[wi] * bh, wi, hi);
+            if let Some(c) = colors.get_mut(last.1 as usize) {
+                c.all += 1;
+            }
+            last.1
+        })
+        .collect();
+    // For each colour which pixels of the strip's columns have it, and which may be drawn over.
+    let (mut has, mut free) = (vec![0u8; colors.len() * wide], vec![0u8; wide]);
+    let rows = top..(top + p.height * p.scale).min(ROWS);
+    for strip in rows.start / STRIP..rows.end.div_ceil(STRIP) {
+        has.fill(0);
+        free.fill(0);
+        colors.iter_mut().for_each(|c| c.here = 0);
+        for (bit, row) in (strip * STRIP..).take(STRIP).enumerate().filter(|(_, row)| rows.contains(row)) {
+            let line = &which[(row - top) / p.scale * p.width..][..p.width];
+            for (x, c) in line.iter().enumerate().filter(|(_, c)| **c != NONE) {
+                colors[*c as usize].here += 1;
+                for x in x * p.scale..(x + 1) * p.scale {
+                    has[*c as usize * wide + x] |= 1 << bit;
+                    free[x] |= 1 << bit;
                 }
             }
-            let (_, wi, hi) = best;
-            for row in rest[y * w..].chunks_exact_mut(w).take(heights[hi]) {
-                row[x..x + widths[wi]].fill(0);
-            }
-            blocks.push(((c & 0xff_ffff) as u64) << 40 | (y as u64) << 24 | (x as u64) << 8 | (wi as u64) << 4 | hi as u64);
-            x += widths[wi];
         }
+        // First the commonest here, then always in the same order, for shorter packed texts.
+        let mut order: Vec<usize> = (0..colors.len()).filter(|c| colors[*c].here > 0).collect();
+        order.sort_unstable_by_key(|c| (Reverse(colors[*c].all), colors[*c].rgb));
+        let Some(first) = (0..order.len()).max_by_key(|i| (colors[order[*i]].here, Reverse(*i))) else { continue };
+        order[..=first].rotate_right(1);
+        let list = order.iter().map(|c| {
+            let mut text = String::with_capacity(64);
+            columns(*c == order[0], &has[c * wide..][..wide], &mut free, &mut text, at, left);
+            part(text, colors[*c].rgb)
+        });
+        let list = list.collect();
+        let mut all = said(String::new());
+        all.insert("font", Tag::String(strip_font(strip)));
+        all.insert("extra", Tag::List(10, list));
+        parts.push(Tag::Compound(all));
     }
-    blocks.sort_unstable();
-    for list in blocks.chunk_by(|a, b| a >> 40 == b >> 40) {
-        let color = (list[0] >> 40) as u32;
-        // (Two characters for most, of two and three bytes.)
-        let mut s = String::with_capacity(list.len() * 5);
-        for b in list {
-            let (x, y, wi, hi) = ((b >> 8 & 0xffff) as usize, (b >> 24 & 0xffff) as usize, (b >> 4 & 15) as usize, (b & 15) as usize);
-            if s.len() > MOST {
-                parts.push(part(std::mem::take(&mut s), Some(color)));
+}
+
+/// Draw one colour of a strip: at least the pixels it `has`, at most those that are `free`. After
+/// it those it has are not free any more. The `first` one takes all it can get.
+fn columns(first: bool, has: &[u8], free: &mut [u8], text: &mut String, at: &mut i32, left: i32) {
+    let signs = signs();
+    let mut x = 0;
+    while let Some(next) = has[x..].iter().position(|h| *h != 0) {
+        x += next;
+        // The widest column more than half of which is wanted.
+        let (mut wants, mut lets, mut wanted, mut best) = (0, 0xff, 0, (0, 0));
+        let mut from = 0;
+        for (w, wide) in WIDTHS.iter().enumerate() {
+            let Some(more) = has.get(x + from..x + wide) else { break };
+            for (h, f) in more.iter().zip(&free[x + from..]) {
+                wants |= h;
+                lets &= f;
+                wanted += usize::from(*h != 0);
             }
-            leap_to(&mut s, at, left + (x * scale) as i32);
-            s.push(block(top + y * scale, hi, wi));
-            *at += WIDTHS[wi] as i32 + 1;
+            from = *wide;
+            if wants & !lets != 0 {
+                break;
+            }
+            let pattern = if first { lets } else { wants | fill(wants) & lets };
+            if (first || wanted * 2 > *wide) && (*wide <= ANY || bar(pattern)) {
+                best = (w, pattern);
+            }
         }
-        parts.push(part(s, Some(color)));
+        go(text, at, left + x as i32);
+        text.push(signs.ink[best.0][best.1 as usize]);
+        x += WIDTHS[best.0];
+        *at += WIDTHS[best.0] as i32 + 1;
     }
+    (free.iter_mut().zip(has)).for_each(|(f, h)| *f &= !h);
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
 
-    /// How far a character that draws nothing moves the pen.
-    fn pen_move(n: usize) -> i32 {
-        match n.checked_sub(LEAPS as usize) {
-            Some(k) => (256 << (k / 2)) * if k % 2 == 0 { -1 } else { 1 },
-            None => n as i32 - 0x100 - MOVE,
+    /// What the game makes of a character: how far it moves the pen, and its white pixels, from
+    /// the pen and from the row in which a boss bar's title has its first.
+    struct Glyph {
+        wide: i32,
+        ink: Vec<(i32, i32)>,
+    }
+
+    /// The pack's fonts as the game reads them (`BitmapProvider`, `SpaceProvider`).
+    fn fonts() -> &'static BTreeMap<String, BTreeMap<char, Glyph>> {
+        static FONTS: LazyLock<BTreeMap<String, BTreeMap<char, Glyph>>> = LazyLock::new(|| {
+            let mut files = Files::default();
+            java_files(&mut files);
+            let names = files.0.keys().filter_map(|f| f.strip_prefix("assets/flint/font/")?.strip_suffix(".json"));
+            names.map(|name| (format!("flint:{name}"), font(&files, name))).collect()
+        });
+        &FONTS
+    }
+
+    fn font(files: &Files, name: &str) -> BTreeMap<char, Glyph> {
+        let json: serde_json::Value = serde_json::from_slice(&files.0[&format!("assets/flint/font/{name}.json")]).unwrap();
+        let mut out = BTreeMap::new();
+        for p in json["providers"].as_array().unwrap() {
+            let glyphs: Vec<(char, Glyph)> = match p["type"].as_str().unwrap() {
+                "reference" => font(files, p["id"].as_str().unwrap().strip_prefix("flint:").unwrap()).into_iter().collect(),
+                "space" => p["advances"].as_object().unwrap().iter().map(|(c, d)| (c.chars().next().unwrap(), Glyph { wide: d.as_i64().unwrap() as i32, ink: Vec::new() })).collect(),
+                "bitmap" => {
+                    let image = Image::decode_png(&files.0[&format!("assets/flint/textures/{}", p["file"].as_str().unwrap().strip_prefix("flint:").unwrap())]).unwrap();
+                    let (high, ascent) = (p["height"].as_i64().unwrap() as i32, p["ascent"].as_i64().unwrap() as i32);
+                    // `BitmapProvider.Definition` refuses an ascent above the height.
+                    assert!(ascent <= high);
+                    let lines: Vec<Vec<char>> = p["chars"].as_array().unwrap().iter().map(|l| l.as_str().unwrap().chars().collect()).collect();
+                    let cell = (image.w / lines[0].len() as u32, image.h / lines.len() as u32);
+                    assert_eq!((cell.0 * lines[0].len() as u32, cell.1 * lines.len() as u32), (image.w, image.h));
+                    let glyph = |(line, i): (usize, usize)| {
+                        let white = |x: u32, y: u32| image.get(i as u32 * cell.0 + x, line as u32 * cell.1 + y)[3] != 0;
+                        let wide = (0..cell.0).rev().find(|x| (0..cell.1).any(|y| white(*x, y))).map_or(0, |x| x as i32 + 1);
+                        // (Those bigger than their picture are the squares, which are all white.)
+                        if high != cell.1 as i32 {
+                            return Glyph { wide: wide * (high / cell.1 as i32) + 1, ink: Vec::new() };
+                        }
+                        let ink = (0..cell.1).flat_map(|y| (0..cell.0).map(move |x| (x, y))).filter(|(x, y)| white(*x, *y));
+                        Glyph { wide: wide + 1, ink: ink.map(|(x, y)| (x as i32, y as i32 + 10 - ascent)).collect() }
+                    };
+                    lines.iter().enumerate().flat_map(|(y, l)| l.iter().enumerate().map(move |(x, c)| (*c, (y, x)))).map(|(c, at)| (c, glyph(at))).collect()
+                }
+                other => panic!("{other}"),
+            };
+            for (c, g) in glyphs {
+                assert!(out.insert(c, g).is_none(), "{name}: {c:?} twice");
+            }
         }
+        out
+    }
+
+    /// A screen on which the game draws one character after the other, each over those before.
+    #[derive(Default)]
+    struct Screen {
+        at: i32,
+        pixels: BTreeMap<(i32, i32), u32>,
+        squares: Vec<(char, i32)>,
+    }
+
+    impl Screen {
+        fn draw(&mut self, t: &Tag, font: &str, color: Option<u32>) {
+            let c = t.as_compound().unwrap();
+            let font = c.str("font").unwrap_or(font);
+            let color = c.str("color").map(|c| u32::from_str_radix(&c[1..], 16).unwrap()).or(color);
+            for ch in c.str("text").unwrap().chars() {
+                let glyph = &fonts()[font][&ch];
+                if [WALL, FLOOR].contains(&ch) {
+                    assert_eq!(color, Some(AROUND));
+                    self.squares.push((ch, self.at));
+                }
+                self.pixels.extend(glyph.ink.iter().map(|(x, y)| ((self.at + x, *y), color.unwrap())));
+                self.at += glyph.wide;
+            }
+            c.list("extra").into_iter().flatten().for_each(|t| self.draw(t, font, color));
+        }
+    }
+
+    /// All the characters of a text, in their order.
+    fn chars(t: &Tag) -> String {
+        let c = t.as_compound().unwrap();
+        c.str("text").unwrap().to_string() + &c.list("extra").into_iter().flatten().map(chars).collect::<String>()
+    }
+
+    fn screen(t: &Text, at: i32) -> Screen {
+        let c = t.0.as_compound().unwrap();
+        assert_eq!((c.str("font"), c.int("shadow_color")), (Some(FONT), Some(0)));
+        // (What clients go by that read from right to left.)
+        let text = chars(&t.0);
+        assert!(text.starts_with(char::is_alphabetic) && text.ends_with(char::is_alphabetic));
+        let mut screen = Screen { at, ..Screen::default() };
+        screen.draw(&t.0, "", None);
+        screen
     }
 
     /// The pixels of a text above the hotbar that stands in the middle and begins with words so
     /// wide, by their place from the middle and the row of the font.
     pub fn draw_low(t: &Text, words: i32) -> Vec<(i32, i32)> {
-        let c = t.0.as_compound().unwrap();
-        let marks = if words == 0 { c } else { c.list("extra").unwrap()[1].as_compound().unwrap() };
-        let mut at = words - words / 2;
-        let mut out = Vec::new();
-        for ch in marks.list("extra").unwrap().iter().flat_map(|p| p.as_compound().unwrap().str("text").unwrap().chars()) {
-            if (ch as usize) < 0x4E00 {
-                at += pen_move(ch as usize);
-            } else {
-                let n = ch as usize - 0x4E00;
-                assert_eq!((HEIGHTS[n % 24 / 6], WIDTHS[n % 6]), (1, 1));
-                out.push((at, (n / 24) as i32));
-                at += 2;
-            }
-        }
-        assert_eq!(at, words - words / 2, "nothing is any wider for it");
-        out
+        let marks = if words == 0 { t.clone() } else { Text(t.0.as_compound().unwrap().list("extra").unwrap()[1].clone()) };
+        let screen = screen(&marks, words - words / 2);
+        assert_eq!(screen.at, words - words / 2, "nothing is any wider for it");
+        screen.pixels.into_keys().collect()
     }
 
     /// The same for a picture over the whole screen: its pixels, which of the rest of the 240 rows
     /// below it is dark, and where the squares begin.
-    pub fn draw_full(t: &Text) -> (BTreeMap<(i32, i32), u32>, Vec<(char, i32)>) {
-        let c = t.0.as_compound().unwrap();
-        let (mut out, mut squares, mut at) = (BTreeMap::new(), Vec::new(), 0);
-        for part in c.list("extra").unwrap() {
-            let part = part.as_compound().unwrap();
-            let color = part.str("color").map(|c| u32::from_str_radix(&c[1..], 16).unwrap());
-            for ch in part.str("text").unwrap().chars() {
-                match ch {
-                    WALL | FLOOR => {
-                        assert_eq!(color, Some(AROUND));
-                        squares.push((ch, at));
-                        at += COVER + 1;
-                    }
-                    _ if (ch as usize) < 0x4E00 => at += pen_move(ch as usize),
-                    _ => {
-                        let n = ch as usize - 0x4E00;
-                        let (row, h, w) = (n / 24, HEIGHTS[n % 24 / 6], WIDTHS[n % 6]);
-                        for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
-                            assert_eq!(out.insert((at + x as i32, (row + y) as i32), color.unwrap()), None, "no pixel is drawn twice");
-                        }
-                        at += w as i32 + 1;
-                    }
-                }
-            }
-        }
-        assert_eq!(at, 0, "the line has no width");
-        (out, squares)
+    fn draw_full(t: &Text) -> (BTreeMap<(i32, i32), u32>, Vec<(char, i32)>) {
+        let screen = screen(t, 0);
+        assert_eq!(screen.at, 0, "the line has no width");
+        (screen.pixels, screen.squares)
     }
 
     #[test]
@@ -591,28 +732,8 @@ pub(crate) mod tests {
     /// Draw the line as the client does: pixels by their place on the screen, from the
     /// middle, and where the pen ends.
     pub fn draw(t: &Text) -> (BTreeMap<(i32, i32), u32>, i32) {
-        let c = t.0.as_compound().unwrap();
-        assert_eq!((c.str("font"), c.int("shadow_color")), (Some(FONT), Some(0)));
-        let (mut out, mut at) = (BTreeMap::new(), 0);
-        for part in c.list("extra").unwrap() {
-            let part = part.as_compound().unwrap();
-            let color = part.str("color").map(|c| u32::from_str_radix(&c[1..], 16).unwrap());
-            for ch in part.str("text").unwrap().chars() {
-                let n = ch as usize;
-                if n < 0x4E00 {
-                    at += pen_move(n);
-                    continue;
-                }
-                let n = n - 0x4E00;
-                let (row, h, w) = (n / 24, HEIGHTS[n % 24 / 6], WIDTHS[n % 6]);
-                for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
-                    let old = out.insert((at + x as i32, (row + y) as i32), color.unwrap());
-                    assert_eq!(old, None, "no pixel is drawn twice");
-                }
-                at += w as i32 + 1;
-            }
-        }
-        (out, at)
+        let screen = screen(t, 0);
+        (screen.pixels, screen.at)
     }
 
     #[test]
@@ -678,30 +799,48 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_font_holds_every_character_once_and_the_game_takes_it() {
-        let mut f = Files::default();
-        java_files(&mut f);
-        let font: serde_json::Value = serde_json::from_slice(&f.0["assets/flint/font/picture.json"]).unwrap();
-        let mut seen = std::collections::BTreeSet::new();
-        for p in font["providers"].as_array().unwrap() {
-            if p["type"] == "space" {
-                seen.extend(p["advances"].as_object().unwrap().keys().map(|k| k.chars().next().unwrap()));
-                continue;
+    fn the_fonts_hold_every_character_and_the_game_takes_them() {
+        let all = 256 + 2 * LEAPS as usize + 2 * 255 + 4 * 36;
+        assert_eq!(signs().all.len(), all, "there are characters enough");
+        let fonts = fonts();
+        assert_eq!(fonts.len(), ROWS / STRIP + 3);
+        for strip in 0..ROWS / STRIP {
+            let font = &fonts[&strip_font(strip)];
+            assert_eq!(font.len(), all + 1);
+            for (c, sign) in &signs().all {
+                let (wide, ink) = match *sign {
+                    Sign::Go(d) => (d, BTreeSet::new()),
+                    Sign::Ink(w, p) => {
+                        let rows = (0..8).filter(|y| p >> y & 1 == 1).map(|y| (strip * STRIP + y) as i32);
+                        (WIDTHS[w] as i32 + 1, rows.flat_map(|y| (0..WIDTHS[w] as i32).map(move |x| (x, y))).collect())
+                    }
+                };
+                assert_eq!((font[c].wide, font[c].ink.iter().copied().collect()), (wide, ink), "{sign:?}");
             }
-            // `BitmapProvider.Definition` refuses an ascent above the height.
-            assert!(p["ascent"].as_i64() <= p["height"].as_i64());
-            for line in p["chars"].as_array().unwrap() {
-                let line = line.as_str().unwrap();
-                // The two squares around a full picture have a file of their own.
-                let square = p["file"] == "flint:font/square.png";
-                assert_eq!(line.chars().count(), if square { 1 } else { WIDTHS.len() });
-                for c in line.chars() {
-                    assert!(seen.insert(c), "{c:?} twice");
-                }
-            }
+            // (A font's characters lie on pages of 256 by 256, a pixel apart. Some mods sort by page.)
+            let room: usize = signs().all.iter().map(|(_, s)| if let Sign::Ink(w, _) = s { (WIDTHS[*w] + 1) * (CELL + 1) } else { 0 }).sum();
+            assert!(room < 256 * 256 * 3 / 4, "{room}");
         }
-        assert_eq!(seen.len(), 256 + 12 + 2 + ROWS * 24);
-        let img = Image::decode_png(&f.0["assets/flint/textures/font/blocks.png"]).unwrap();
-        assert_eq!((img.w, img.h), (192, 64));
+        assert_eq!((fonts[FONT][&STAY].wide, fonts[FONT][&WALL].wide, fonts[FONT][&FLOOR].wide), (0, COVER + 1, COVER + 1));
+    }
+
+    /// What goes over the line: a piece of a map as the maps plugin draws them, with paths one
+    /// pixel wide, patches of ground and a frame.
+    #[test]
+    fn a_map_is_a_short_text() {
+        let mut rng = fastrand::Rng::with_seed(3);
+        let (w, h) = (70usize, 77usize);
+        let height = |x: usize, y: usize| 2.0 + ((x as f32 / 9.0).sin() + (y as f32 / 7.0).cos() + (x as f32 / 3.1 + y as f32 / 4.3).sin() * 0.6) * 2.0;
+        let pixels: Vec<u32> = (0..w * h)
+            .map(|i| {
+                let (x, y) = (i % w, i / w);
+                let frame = x < 2 || y < 2 || x >= w - 2 || y >= h - 2;
+                if frame { 0xff0c_0d10 } else { 0xff4f_662d + (height(x, y) as u32 * 0x0a_0b06 + u32::from(rng.u8(..6) == 0) * 0x05_0603) }
+            })
+            .collect();
+        let t = text([&ScreenPicture { width: w as u8, height: h as u8, pixels, corner: ScreenCorner::TopRight, x: 3, y: 3 }].into_iter());
+        let mut out = Vec::new();
+        crate::nbt::write_network(&t.0, &mut out);
+        assert!(out.len() < 7000, "{}", out.len());
     }
 }
