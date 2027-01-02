@@ -6,6 +6,7 @@ use super::*;
 use crate::data::items;
 use crate::game::combat_log::{Entry, Who, usual_direct};
 use crate::game::damage::DamageKind;
+use crate::game::mob::view::Region;
 use crate::game::player::HurtBy;
 
 impl Sim {
@@ -95,16 +96,8 @@ impl Sim {
         if p.dead {
             return;
         }
-        let at = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];
-        let (ground, spectator, gliding) = (p.on_ground(), p.gamemode == 3, p.fall_flying);
-        let climbing = !spectator && crate::game::mob::motion::climbs_at(&crate::game::mob::view::Region::new(&self.world), at, gliding);
         let Some(p) = self.players.get_mut(&id) else { return };
-        if ground {
-            p.combat.last_climbable = None;
-        }
-        if climbing {
-            p.combat.last_climbable = Some(at);
-        }
+        p.notes_climbing(&Region::new(&self.world));
         if p.age % 20 == 0
             && let Some(duration) = p.combat.recheck(p.age, true)
         {
@@ -285,6 +278,19 @@ impl Sim {
                 crate::command::snbt::java_fixed(m.pos[2], 2),
                 message.to_plain()
             );
+        }
+    }
+}
+
+impl Player {
+    /// The climbable block they are in, forgotten on the ground.
+    pub(in crate::game::sim) fn notes_climbing(&mut self, region: &Region) {
+        if self.on_ground() {
+            self.combat.last_climbable = None;
+        }
+        let at = [self.snap.pos.x, self.snap.pos.y, self.snap.pos.z].map(|v| v.floor() as i32);
+        if self.gamemode != 3 && crate::game::mob::motion::climbs_at(region, at, self.fall_flying) {
+            self.combat.last_climbable = Some(at);
         }
     }
 }

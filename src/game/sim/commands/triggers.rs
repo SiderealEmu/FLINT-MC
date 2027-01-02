@@ -398,6 +398,13 @@ pub(in crate::game) struct Began {
     explosion: Option<Box<Impact>>,
 }
 
+impl Began {
+    /// They began to fall.
+    pub(in crate::game::sim) fn falls(&self) -> bool {
+        self.fall.is_some()
+    }
+}
+
 /// What the triggers remember of the last look at a player.
 #[derive(Default)]
 pub(in crate::game::sim) struct Track {
@@ -802,7 +809,7 @@ impl Sim {
 
     /// `RecipeUnlockedTrigger` for the recipes the player learned since the last look
     /// (vanilla fires it from `ServerRecipeBook.addRecipes`, wherever the recipe came from).
-    pub(super) fn adv_new_recipes(&mut self, id: i32) {
+    pub(in crate::game::sim) fn adv_new_recipes(&mut self, id: i32) {
         let Some(p) = self.players.get(&id) else { return };
         let known = &p.book.known;
         let Some(t) = self.cmd.adv.track(id) else { return };
