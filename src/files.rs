@@ -123,6 +123,17 @@ pub fn put(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
 }
 
 fn put_keeping(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io::Result<()> {
+    if let Some((d, there)) = crate::cluster::depot::of_file(path) {
+        return d.put_file(&there, bytes);
+    }
+    if let Some((t, there)) = crate::cluster::depot::twin_of_file(path) {
+        t.put(there, bytes);
+    }
+    put_here(path, bytes, sync, old)
+}
+
+/// The same, and the machine that stands in for this one hears of it in some other way.
+pub fn put_here(path: &Path, bytes: &[u8], sync: bool, old: Option<&Path>) -> io::Result<()> {
     // (The file a link leads to, not the link.)
     let real = if path.is_symlink() { std::fs::canonicalize(path)? } else { path.to_path_buf() };
     let (tmp, before) = (beside(&real, PASSING), beside(&real, BEFORE));
@@ -194,7 +205,7 @@ fn now(path: &Path, bytes: &[u8], old: Option<&Path>) -> io::Result<()> {
     // (Tests make thousands of worlds, and nobody pulls their plug.)
     let sync = cfg!(not(test)) && HURRY.load(Ordering::Acquire) == 0;
     put_keeping(path, bytes, sync, old)?;
-    if !sync {
+    if !sync && crate::cluster::depot::of_file(path).is_none() {
         firm_up(path);
     }
     Ok(())
@@ -255,6 +266,10 @@ pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     if let Some(what) = waits {
         return Ok(Arc::unwrap_or_clone(what.bytes()));
     }
+    if let Some((d, there)) = crate::cluster::depot::of_file(path) {
+        return d.file(&there);
+    }
+    crate::cluster::depot::settled(path);
     match std::fs::read(path) {
         Ok(b) if blank(&b) => match std::fs::read(beside(path, BEFORE)) {
             Ok(before) => {
@@ -293,7 +308,7 @@ fn next(sync: bool) -> bool {
         log::info!("{} is saved after all", path.display());
     }
     match done {
-        Ok(()) if sync => {}
+        Ok(()) if sync || crate::cluster::depot::of_file(&path).is_some() => {}
         Ok(()) => {
             w.loose.insert(path);
             MORE.notify_all();

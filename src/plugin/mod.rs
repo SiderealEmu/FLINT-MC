@@ -215,6 +215,13 @@ pub struct Settings {
     pub preloaded: Preloaded,
 }
 
+impl Settings {
+    /// Whether `collect` found any.
+    pub fn any(&self) -> bool {
+        self.preloaded.0.lock().is_some()
+    }
+}
+
 /// Who may get plugins from the network from inside the game (`[plugins] downloads`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]

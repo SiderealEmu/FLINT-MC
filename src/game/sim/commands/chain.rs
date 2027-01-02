@@ -320,7 +320,7 @@ impl Sim {
 
     /// Run something in a chain of its own, also while another is running: for who needs to
     /// know at once what came of it (plugins, command blocks).
-    pub(super) fn own_chain<T>(&mut self, f: impl FnOnce(&mut Sim) -> T) -> T {
+    pub(in crate::game::sim) fn own_chain<T>(&mut self, f: impl FnOnce(&mut Sim) -> T) -> T {
         if !self.cmd.chain.running {
             return f(self);
         }

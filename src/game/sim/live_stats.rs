@@ -243,7 +243,7 @@ impl Sim {
     }
 
     /// They go, and the sidebar that was there before is back.
-    fn stats_go(&mut self, id: i32) {
+    pub(super) fn stats_go(&mut self, id: i32) {
         if self.cmd.live.shown.remove(&id).flatten().is_none() {
             return;
         }

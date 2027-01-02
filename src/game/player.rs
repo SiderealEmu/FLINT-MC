@@ -100,6 +100,7 @@ pub struct HurtBy {
 
 /// What somebody plays with, as far as their game says.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct PlayedOn {
     /// The game's version (`26.4.1`, `1.26.71`).
     pub version: String,
@@ -107,6 +108,7 @@ pub struct PlayedOn {
     pub brand: String,
     /// The device, which only Bedrock's tell.
     pub device: String,
+    #[serde(with = "crate::replay::codec::controls")]
     pub controls: crate::plugin::Controls,
 }
 
@@ -1373,6 +1375,17 @@ impl Player {
         Some(dim.filter(|d| d.made() == c.int(WORLD_NUMBER).unwrap_or(0) as u64))
     }
 
+    /// `isSleepingLongEnough`.
+    pub fn sleeps_deeply(&self) -> bool {
+        self.sleep.bed.is_some() && self.sleep.counter >= 100
+    }
+
+    /// What another game has to know of them beside their save.
+    pub fn frozen(&self, tick: u64) -> super::FrozenPlayer {
+        let Pos { x, y, z, yaw, pitch, .. } = self.snap.pos;
+        super::FrozenPlayer { sprinting: self.sprinting, sneaking: self.env.sneaking, busy: self.busy(tick), at: super::Whereabouts { dim: self.snap.dim, pos: [x, y, z], yaw, pitch, dead: self.dead } }
+    }
+
     /// What their hands are at, for the process that carries on after a live update.
     pub fn busy(&self, tick: u64) -> Busy {
         let on = |d: &Dig| DigOn { at: [d.x, d.y, d.z], ticks: tick - d.start, face: d.face, stage: d.stage, when_due: d.when_due, done: d.done, pace: d.ticks };
@@ -1637,6 +1650,9 @@ pub fn data_path(world: &Path, uuid: &uuid::Uuid) -> PathBuf {
 
 /// Whether there is a player's file, or the one before it.
 pub fn is_there(path: &Path) -> bool {
+    if crate::cluster::depot::of_file(path).is_some() {
+        return crate::files::read(path).is_ok();
+    }
     path.exists() || path.with_extension("dat_old").exists()
 }
 
@@ -1658,7 +1674,7 @@ pub fn read_file(path: &Path) -> Option<Compound> {
     let old = read(&path.with_extension("dat_old")).ok();
     if there {
         // (It is out of the way of the next save, which would put it in the place of the old one.)
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let now = crate::journal::date().as_secs();
         let name = path.file_stem().map_or_else(Default::default, |n| n.to_string_lossy().into_owned());
         let aside = path.with_file_name(format!("{name}_corrupted_{now}.dat"));
         let kept = std::fs::rename(path, &aside).map_or_else(|e| format!("and cannot be set aside ({e})"), |()| format!("and is kept as {}", aside.display()));

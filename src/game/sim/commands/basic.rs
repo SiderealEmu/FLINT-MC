@@ -49,6 +49,11 @@ impl Sim {
                 }
             })
             .collect();
+        let mut names: Vec<Text> = names;
+        names.extend(self.others().map(|p| match uuids {
+            true => Text::tr("commands.list.nameAndId", vec![Text::plain(p.name.to_string()), t(p.uuid)]),
+            false => Text::plain(p.name.to_string()),
+        }));
         let n = names.len();
         ok!(self, src, Text::tr("commands.list.players", vec![t(n), t(self.s.max_players), Text::list(names)]), false);
         Ok(n as i32)
@@ -425,6 +430,9 @@ impl Sim {
 
     pub(super) fn cmd_save_all(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
         ok!(self, src, Text::key("commands.save.saving"), false);
+        if let Some(s) = &self.s.seat {
+            s.all_save();
+        }
         self.save_all_blocking();
         self.save_cmd();
         // `saveAllChunks` tells management connections.

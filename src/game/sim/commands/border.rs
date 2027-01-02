@@ -150,7 +150,7 @@ impl Border {
     }
 
     /// What plugins are told of it.
-    fn shape(&self) -> Shape {
+    pub(in crate::game::sim) fn shape(&self) -> Shape {
         Shape {
             center: self.center,
             size: self.size,
@@ -177,8 +177,8 @@ impl Border {
 }
 
 /// All there is to say of a border, at once: what plugins read and set.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(in crate::game::sim) struct Shape {
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Shape {
     pub center: [f64; 2],
     pub size: f64,
     /// The size it goes to, and in how many ticks.
@@ -217,6 +217,11 @@ impl Borders {
 
     pub fn of(&self, d: Dim) -> &Border {
         &self.0[d.index()]
+    }
+
+    /// The border of a dimension is this from now on.
+    pub fn change(&mut self, d: Dim, to: &Shape) {
+        self.0[d.index()].take_shape(to);
     }
 
     /// The border player `id` has for themself in dimension `d`.

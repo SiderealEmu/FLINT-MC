@@ -143,7 +143,7 @@ The server console supports all vanilla commands (`op <name>`, `list`, `stop`, e
 
 Planned major features, roughly in order:
 
-- **Elastic multi-machine scaling:** Distribute a single world across multiple machines while keeping players visible to each other across machine borders. Completely optional — single-machine setups stay zero-overhead.
+- **Elastic multi-machine scaling:** Distribute a single world across multiple machines while keeping players visible to each other across machine borders. Completely optional — single-machine setups stay zero-overhead. A first part [can be tried](docs/elastic-scaling.md) as an experiment: places far apart run on machines of their own, without plugins.
 - **Automatic TPS-target scaling:** Set a target tick rate and let Flint dynamically adjust server parameters to hold it under heavy load.
 
 ## Documentation
@@ -153,7 +153,7 @@ Planned major features, roughly in order:
 - [Multi-core ticking](docs/multicore-ticking.md) — how Flint parallelizes ticks deterministically without breaking vanilla behavior.
 - [Vanilla parity](docs/vanilla-parity.md) — everything compared with Mojang's servers: worlds, redstone and contraptions, mobs, loot, commands, with the results and the known differences.
 - [0.10 release notes](docs/releases/0.10-notes.md) & [to-do list](docs/TODO.md) — known gaps and remaining work.
-- **Guides:** [Getting started](docs/getting-started.md), [Java vs. Bedrock differences](docs/java-and-bedrock.md), [Older Java versions](docs/older-java.md), [Skins](docs/skins.md), [Cross-save (`/link`)](docs/cross-save.md), [Combat & reach](docs/combat.md), [Anti-cheat](docs/anti-cheat.md), [Replays & spectating](docs/replays.md), [Joining from consoles](docs/consoles.md), [Behind Velocity or WaterdogPE](docs/proxies.md), [Live updates](docs/live-updates.md), [Backups](docs/backups.md), [History & rollbacks](docs/rollbacks.md), [Plugin SDK](plugin-sdk/README.md), and the [optional Java companion mod](companion/README.md).
+- **Guides:** [Getting started](docs/getting-started.md), [Java vs. Bedrock differences](docs/java-and-bedrock.md), [Older Java versions](docs/older-java.md), [Skins](docs/skins.md), [Cross-save (`/link`)](docs/cross-save.md), [Combat & reach](docs/combat.md), [Anti-cheat](docs/anti-cheat.md), [Replays & spectating](docs/replays.md), [Joining from consoles](docs/consoles.md), [Behind Velocity or WaterdogPE](docs/proxies.md), [Live updates](docs/live-updates.md), [Backups](docs/backups.md), [History & rollbacks](docs/rollbacks.md), [Record & replay a game](docs/record-and-replay.md), [Plugin SDK](plugin-sdk/README.md), and the [optional Java companion mod](companion/README.md).
 
 ## License
 

@@ -6,6 +6,7 @@
 //! has light for, and a client keeps what it has for all that are not named.
 
 use parking_lot::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Sections of a chunk's light, one bit each (sky light, block light), by their index in `Chunk::sky`. The last
 /// bit stands for all further ones too.
@@ -39,11 +40,13 @@ pub struct Relit {
     came: u64,
     /// The later ones, from the first.
     list: Mutex<Vec<(u64, Sections)>>,
+    /// The number of the last of them, or 0.
+    last: AtomicU64,
 }
 
 impl Relit {
     pub fn from(came: u64) -> Relit {
-        Relit { came, list: Default::default() }
+        Relit { came, ..Relit::default() }
     }
 
     /// These changed, with that number.
@@ -55,6 +58,12 @@ impl Relit {
             l.remove(0);
         }
         l.push((edit, what));
+        self.last.store(edit, Ordering::Release);
+    }
+
+    /// The number of the last change so far; 0 if there was none since the chunk came.
+    pub fn last(&self) -> u64 {
+        self.last.load(Ordering::Acquire)
     }
 
     /// What may be another light now than it was after that change.

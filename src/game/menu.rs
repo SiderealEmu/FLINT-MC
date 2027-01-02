@@ -93,6 +93,7 @@ pub struct Slot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum MenuKind {
     /// The player's own inventory screen (window 0).
     Inventory,

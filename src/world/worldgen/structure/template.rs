@@ -22,6 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct BlockInfo {
     pub pos: P,
     pub state: u16,
@@ -32,6 +33,8 @@ pub struct BlockInfo {
 /// holds hundreds of templates, with thousands of blocks each, so a block takes 8 bytes here
 /// and not the 24 of a `BlockInfo`.
 #[derive(Debug, Default, PartialEq)]
+#[derive(serde::Deserialize)]
+#[serde(from = "Vec<BlockInfo>")]
 pub struct Palette {
     rows: Rows,
     /// The few with a block entity: which row, and what is in it.
@@ -59,6 +62,12 @@ impl From<Vec<BlockInfo>> for Palette {
             None => Rows::Far(blocks.iter().map(|b| (b.pos, b.state)).collect()),
         };
         Palette { rows, nbt: blocks.into_iter().enumerate().filter_map(|(i, b)| Some((i as u32, b.nbt?))).collect() }
+    }
+}
+
+impl serde::Serialize for Palette {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.iter())
     }
 }
 
@@ -100,6 +109,7 @@ impl Palette {
 }
 
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct EntityInfo {
     pub pos: [f64; 3],
     pub block_pos: P,
@@ -109,6 +119,7 @@ pub struct EntityInfo {
 /// `StructureTemplate`: palettes hold the blocks in vanilla's order (full blocks, then other
 /// blocks, then blocks with block entities, each sorted by y, x, z).
 #[derive(Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Template {
     pub size: P,
     pub palettes: Vec<Palette>,

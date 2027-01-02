@@ -22,7 +22,7 @@ use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::{Clock, Containers};
-pub(crate) use commands::admin::admin_dir;
+pub(crate) use commands::admin::{ELSEWHERE as LISTS_ELSEWHERE, admin_dir, server_list, server_lists};
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -83,6 +83,7 @@ mod bundle;
 mod bookshelf;
 mod cake;
 mod clock;
+pub mod cluster;
 mod composter;
 mod containers;
 mod tickers;
@@ -96,6 +97,7 @@ mod interact;
 pub(super) mod equip;
 mod mace;
 mod many;
+mod moments;
 mod marked;
 pub mod meal;
 #[cfg(test)]
@@ -787,6 +789,9 @@ mod gateway_tests;
 mod explore_tests;
 #[cfg(test)]
 mod bed_tests;
+pub mod journaled;
+#[cfg(test)]
+mod journaled_tests;
 #[cfg(test)]
 mod levels_tests;
 #[cfg(test)]
@@ -834,6 +839,10 @@ pub struct Settings {
     pub text_filter: Option<Arc<crate::textfilter::TextFilter>>,
     /// The test of a plugin to play, instead of waiting for players.
     pub playtest: Option<Arc<crate::playtest::Part>>,
+    /// Where the game is to be written down, if it is.
+    pub journal: Option<journaled::Wanted>,
+    /// The world runs on several machines, and this is one of them.
+    pub seat: Option<Arc<crate::cluster::Seat>>,
 }
 
 pub use commands::CmdSettings;
@@ -852,7 +861,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            replays: Default::default(), live_stats: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, first_tick: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
+            replays: Default::default(), live_stats: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, first_tick: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None, journal: None, seat: None }
     }
 }
 
@@ -1178,11 +1187,19 @@ struct Sim {
     returning: Vec<returning::Returning>,
     /// Those who wait for land that is not there yet (land.rs).
     land: land::Waiting,
+    cluster: cluster::State,
+    moments: moments::State,
 }
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let plugins = settings.plugins.clone();
     let test = settings.playtest.clone();
+    let (journal, _ours) = match settings.journal.clone() {
+        Some(wanted) => wanted.begin(&worlds).unzip(),
+        None => (None, None),
+    };
+    let seat = settings.seat.clone();
+    let mut orders = seat.as_ref().and_then(|s| s.orders());
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
     if test.is_some() {
@@ -1195,6 +1212,10 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     }
     // (Before anybody looks how long a tick takes.)
     sim.prepare_land();
+    if let Some(j) = &journal {
+        j.end(Some((sim.tick, sim.sum())));
+        sim.no_plugins(j);
+    }
     let mut clock = clock::Clock::new(tokio::time::Instant::now());
     let alarm = tokio::time::sleep_until(clock.next);
     tokio::pin!(alarm);
@@ -1214,21 +1235,40 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     // Whether the clock on the wall shows a time that plugins do something at, while the game sleeps.
     let mut bell = tokio::time::interval(Duration::from_secs(1));
     bell.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    enum Turn {
-        Mail(Option<ToGame>),
-        Door,
-        Keep,
-        Bell,
-        Tick { sprint: bool },
-    }
     // A tick is due, after this many messages: all that were there when its time came. (The first one comes
     // before anybody can say anything, as in vanilla.)
-    let mut due = sim.awake_while_empty().then_some((0, false));
+    let helps = seat.as_ref().is_some_and(|s| s.helper().is_some());
+    let mut due = (sim.awake_while_empty() && !helps).then_some((0, false));
+    // Land that is on its way to another machine is looked after this often.
+    let mut yard = tokio::time::interval(Duration::from_millis(2));
+    yard.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    if let Some(h) = seat.as_ref().and_then(|s| s.helper()) {
+        h.done(sim.tick);
+    }
     loop {
         // Plugin timers keep running while nobody is online (the game itself waits).
         // With nobody online the game runs for pause_when_empty_seconds, then only plugin
         // timers and profilers keep the loop going.
-        let awake = !sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door();
+        let lead = seat.as_ref().and_then(|s| s.lead());
+        let awake = !sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door() || lead.is_some_and(|l| l.others_awake());
+        if let Some(h) = seat.as_ref().and_then(|s| s.helper()) {
+            h.is_awake(sim.has_anything());
+        }
+        // All begin a tick once all have done the last one.
+        if let (Some((0, _)), Some(l)) = (&due, lead) {
+            tokio::select! {
+                biased;
+                Some(o) = next(&mut orders) => {
+                    sim.order(o);
+                    continue;
+                }
+                _ = l.all_done() => {}
+                _ = yard.tick(), if sim.is_leaving() => {
+                    sim.go_on_leaving();
+                    continue;
+                }
+            }
+        }
         let stood = std::mem::replace(&mut still, !awake);
         if stood && awake {
             clock.restart(tokio::time::Instant::now());
@@ -1241,7 +1281,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             Some((left @ 1.., _)) => {
                 *left -= 1;
                 match rx.try_recv() {
-                    Ok(msg) => Turn::Mail(Some(msg)),
+                    Ok(msg) => Turn::Mail(msg),
                     Err(_) => {
                         *left = 0;
                         continue;
@@ -1253,117 +1293,84 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 Turn::Tick { sprint }
             }
             None => tokio::select! {
-                msg = rx.recv() => Turn::Mail(msg),
-                _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
+                msg = rx.recv() => match msg {
+                    Some(msg) => Turn::Mail(msg),
+                    None => break,
+                },
+                _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep(turns.due()),
                 _ = door.tick(), if sim.land.at_the_door() => Turn::Door,
                 _ = bell.tick(), if !awake && sim.plugins.has_alarms() => Turn::Bell,
-                _ = &mut alarm, if !period.1 && awake => {
+                Some(o) = next(&mut orders) => {
+                    sim.cmd.control.begin();
+                    let goes = matches!(o, crate::cluster::Order::Go { .. });
+                    sim.order(o);
+                    sim.cmd.control.end();
+                    if goes {
+                        due = Some((rx.len(), true));
+                    }
+                    continue;
+                }
+                _ = yard.tick(), if sim.is_leaving() => {
+                    sim.go_on_leaving();
+                    continue;
+                }
+                _ = async { lead.expect("there is one").wakes().await }, if !awake && lead.is_some() => continue,
+                _ = &mut alarm, if !period.1 && awake && !helps => {
                     due = Some((rx.len(), false));
                     continue;
                 }
-                _ = std::future::ready(()), if period.1 => {
+                _ = std::future::ready(()), if period.1 && !helps => {
                     due = Some((rx.len(), true));
                     continue;
                 }
             },
         };
-        match turn {
-            Turn::Mail(msg) => {
-                match msg {
-                    None => break,
-                    Some(ToGame::Stop { reply }) => {
-                        stopped = Some(reply);
-                        break;
-                    }
-                    Some(ToGame::Freeze { reply }) => {
-                        sim.land.send_away("The server is updating. Please join again in a moment.");
-                        let _ = reply.send(sim.freeze());
-                        // Everything is on disk and nobody is in the game. Nothing may
-                        // change until the next process took over or failed to.
-                        loop {
-                            match rx.recv().await {
-                                Some(ToGame::Thaw) => break,
-                                Some(ToGame::Discard { reply }) => {
-                                    let _ = reply.send(());
-                                    return;
-                                }
-                                Some(ToGame::Stop { reply }) => {
-                                    let _ = reply.send(());
-                                }
-                                Some(ToGame::ServerCommand { reply, .. }) => {
-                                    let _ = reply.send(vec!["The server is updating".into()]);
-                                }
-                                Some(ToGame::Management { reply, .. }) => {
-                                    let _ = reply.send(Err(crate::management::RpcError::Internal(Some("The server is updating".into()))));
-                                }
-                                Some(ToGame::Join { reply, .. }) => {
-                                    let _ = reply.send(Err("The server is updating. Please join again in a moment.".into()));
-                                }
-                                Some(ToGame::Admit { reply, .. }) => {
-                                    let _ = reply.send(Some("The server is updating. Please join again in a moment.".into()));
-                                }
-                                Some(ToGame::Freeze { reply }) => {
-                                    let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Default::default() });
-                                }
-                                Some(_) => {}
-                                None => return,
-                            }
+        let turn = match turn {
+            Turn::Mail(ToGame::Stop { reply }) => {
+                stopped = Some(reply);
+                break;
+            }
+            Turn::Mail(ToGame::Freeze { reply }) => {
+                if let Some(j) = &journal {
+                    j.close("the server makes way for its next version");
+                }
+                sim.land.send_away("The server is updating. Please join again in a moment.");
+                let _ = reply.send(sim.freeze());
+                // Everything is on disk and nobody is in the game. Nothing may
+                // change until the next process took over or failed to.
+                loop {
+                    match rx.recv().await {
+                        Some(ToGame::Thaw) => break,
+                        Some(ToGame::Discard { reply }) => {
+                            let _ = reply.send(());
+                            return;
                         }
-                        sim.start_plugins(&plugins);
-                        still = true;
-                    }
-                    Some(msg) => {
-                        // (Whoever needs land that is not there yet waits for it, alone.)
-                        let Some(msg) = sim.hold_back(msg) else { continue };
-                        sim.cmd.control.begin();
-                        // (What came of a click its client foresaw waits as well.)
-                        let (answers, click) = (msg.answers(), matches!(msg, ToGame::UseItemOn { .. }));
-                        sim.click.placed = false;
-                        let started = std::time::Instant::now();
-                        sim.handle(msg);
-                        sim.debug.between_ticks(started);
-                        // (Before a tick everything waits for its end.)
-                        if due.is_none() {
-                            match answers {
-                                Answers::All => sim.players.ring(None),
-                                Answers::To(..) if click && sim.click.placed => {}
-                                Answers::To(id, hit) => {
-                                    sim.players.ring(Some(id));
-                                    if hit.is_some() {
-                                        sim.players.ring(hit);
-                                    }
-                                }
-                                Answers::Later => {}
-                            }
+                        Some(ToGame::Stop { reply }) => {
+                            let _ = reply.send(());
                         }
+                        Some(ToGame::ServerCommand { reply, .. }) => {
+                            let _ = reply.send(vec!["The server is updating".into()]);
+                        }
+                        Some(ToGame::Management { reply, .. }) => {
+                            let _ = reply.send(Err(crate::management::RpcError::Internal(Some("The server is updating".into()))));
+                        }
+                        Some(ToGame::Join { reply, .. }) => {
+                            let _ = reply.send(Err("The server is updating. Please join again in a moment.".into()));
+                        }
+                        Some(ToGame::Admit { reply, .. }) => {
+                            let _ = reply.send(Some("The server is updating. Please join again in a moment.".into()));
+                        }
+                        Some(ToGame::Freeze { reply }) => {
+                            let _ = reply.send(super::Frozen { next_entity_id: sim.next_id, players: Default::default() });
+                        }
+                        Some(_) => {}
+                        None => return,
                     }
                 }
-            }
-            Turn::Door => {
-                sim.cmd.control.begin();
-                if sim.let_in() {
-                    sim.players.ring(None);
-                }
-            }
-            Turn::Bell => {
-                if sim.plugins.has_work() {
-                    sim.cmd.control.begin();
-                    sim.idle_tick();
-                    sim.players.ring(None);
-                }
-            }
-            Turn::Keep => {
-                sim.cmd.control.begin();
-                let due = turns.due();
-                sim.keep_land_of(due.clone());
-                // Each dimension's force-loaded chunks.
-                let here = sim.place();
-                for d in Dim::all().filter(|_| land::Turns::whole(&due)) {
-                    if sim.any_forced(d) {
-                        sim.in_each_area(d, |s| s.keep_forced_loaded());
-                    }
-                }
-                sim.go_back(here);
+                sim.start_plugins(&plugins);
+                still = true;
+                sim.near.forget();
+                None
             }
             Turn::Tick { sprint } => {
                 let now = tokio::time::Instant::now();
@@ -1373,16 +1380,30 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                     log::warn!("Can't keep up! Is the server overloaded? Running {}ms or {ticks} ticks behind", behind.as_millis());
                 }
                 alarm.as_mut().reset(clock.next);
-                sim.cmd.control.begin();
-                sim.let_through();
-                sim.not_back(None);
-                if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
-                sim.plugin_sounds();
-                sim.players.ring(None);
+                Some(turn)
+            }
+            turn => Some(turn),
+        };
+        if let Some(turn) = turn {
+            // (Before a tick everything waits for its end.)
+            let ring = due.is_none();
+            let ticks = matches!(turn, Turn::Tick { .. });
+            if let Some(l) = seat.as_ref().and_then(|s| s.lead()).filter(|_| ticks) {
+                l.go(sim.tick + 1, || sim.shared());
+            }
+            match &journal {
+                None => sim.turn(turn, ring),
+                Some(j) => sim.turn_written(j, turn, ring),
+            }
+            if let Some(s) = seat.as_ref().filter(|_| ticks) {
+                sim.look_after_land(s);
+                sim.go_on_leaving();
+                sim.look_for_moment(s);
+                if let Some(h) = s.helper() {
+                    h.done(sim.tick);
+                }
             }
         }
-        // (While the game sleeps, chunks may unload.)
-        sim.near.forget();
         // The watchdog (max_tick_time) only counts the time spent inside a step.
         sim.cmd.control.end();
         let now = sim.tick_period();
@@ -1390,6 +1411,9 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             sim.cmd.control.tick_millis.store(now.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
             period = now;
         }
+    }
+    if let Some(j) = &journal {
+        j.close("the server stops");
     }
     sim.finish_taking_back();
     crate::world::worldgen::own::close();
@@ -1408,7 +1432,93 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     }
 }
 
+/// What another machine wants next; never, if there is none.
+async fn next(orders: &mut Option<tokio::sync::mpsc::UnboundedReceiver<crate::cluster::Order>>) -> Option<crate::cluster::Order> {
+    match orders {
+        Some(o) => o.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// What the game does in one go (`crate::journal`): nothing from outside changes the world between its
+/// beginning and its end.
+enum Turn {
+    Mail(ToGame),
+    /// Whether the land is there for those who want to join.
+    Door,
+    /// The land around those players whose turn it is, is looked after.
+    Keep(std::ops::Range<u64>),
+    Bell,
+    Tick { sprint: bool },
+}
+
 impl Sim {
+    /// `ring`: those who are to hear of what a message did, hear of it at once.
+    fn turn(&mut self, turn: Turn, ring: bool) {
+        match turn {
+            Turn::Mail(msg) => {
+                // (Whoever needs land that is not there yet waits for it, alone.)
+                if let Some(msg) = self.hold_back(msg) {
+                    self.cmd.control.begin();
+                    // (What came of a click its client foresaw waits as well.)
+                    let (answers, click) = (msg.answers(), matches!(msg, ToGame::UseItemOn { .. }));
+                    self.click.placed = false;
+                    let started = std::time::Instant::now();
+                    self.handle(msg);
+                    self.debug.between_ticks(started);
+                    if ring {
+                        match answers {
+                            Answers::All => self.players.ring(None),
+                            Answers::To(..) if click && self.click.placed => {}
+                            Answers::To(id, hit) => {
+                                self.players.ring(Some(id));
+                                if hit.is_some() {
+                                    self.players.ring(hit);
+                                }
+                            }
+                            Answers::Later => {}
+                        }
+                    }
+                }
+            }
+            Turn::Door => {
+                self.cmd.control.begin();
+                if self.let_in() {
+                    self.players.ring(None);
+                }
+            }
+            Turn::Bell => {
+                if self.plugins.has_work() {
+                    self.cmd.control.begin();
+                    self.idle_tick();
+                    self.players.ring(None);
+                }
+            }
+            Turn::Keep(due) => {
+                self.cmd.control.begin();
+                self.keep_land_of(due.clone());
+                // Each dimension's force-loaded chunks.
+                let here = self.place();
+                for d in Dim::all().filter(|_| land::Turns::whole(&due)) {
+                    if self.any_forced(d) {
+                        self.in_each_area(d, |s| s.keep_forced_loaded());
+                    }
+                }
+                self.go_back(here);
+            }
+            Turn::Tick { sprint } => {
+                self.cmd.control.begin();
+                self.let_through();
+                self.not_back(None);
+                if self.helps() { self.run_helpers_tick() } else if self.count_empty_tick() || sprint { self.run_tick() } else { self.idle_tick() }
+                self.plugin_sounds();
+                self.players.ring(None);
+            }
+        }
+        // (While the game sleeps, chunks may unload.)
+        self.near.forget();
+    }
+
     #[cfg(test)]
     fn new(world: Arc<World>, online: Arc<AtomicUsize>, settings: Settings) -> Sim {
         Sim::with_worlds(crate::world::Worlds::new(world), online, settings)
@@ -1436,7 +1546,12 @@ impl Sim {
         }
         let forced = commands::forceload::ForcedLevels::load(&world.dir);
         let mut sim = Sim::bare(worlds, online, settings, Some(cmd), rules, sequences, time, Some(maps));
-        sim.forced = forced;
+        // (What is kept loaded is so by the lead.)
+        sim.forced = if sim.helps() { commands::forceload::ForcedLevels::blank() } else { forced };
+        if sim.helps() {
+            sim.cmd.fns.forget_events();
+            sim.tells_scores(true);
+        }
         sim.eng.rand_value = fastrand::i32(..);
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
@@ -1451,7 +1566,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, lighting: Vec::new(), levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), own_left: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, returning: Vec::new(), land: Default::default(), cluster: Default::default(), moments: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1551,7 +1666,10 @@ impl Sim {
             return;
         }
         match broadcast_to(&self.players, ev) {
-            (ev, true) => self.tell_others_later(&ev),
+            (ev, true) => {
+                self.tell_machines(&ev);
+                self.tell_others_later(&ev)
+            }
             (ev, false) => self.tell_onlookers(&ev, None),
         }
     }
@@ -1584,12 +1702,7 @@ impl Sim {
         });
         self.recordings_end();
         let tick = self.tick;
-        let of = |p: &Player| {
-            let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
-            let busy = super::Busy { live_stats: self.sees_stats(p.snap.id), ..p.busy(tick) };
-            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, busy, at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
-        };
-        let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, of(p))).collect();
+        let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, super::FrozenPlayer { busy: super::Busy { live_stats: self.sees_stats(p.snap.id), ..p.busy(tick) }, ..p.frozen(tick) })).collect();
         self.live_stats_rest();
         // Their games stay in the dimensions they are in.
         let in_use: Vec<Dim> = Dim::all().filter(|&d| self.players.any_in(d)).collect();
@@ -2465,6 +2578,15 @@ impl Sim {
         }
     }
 
+    /// The live inventories of these blocks go back to where they lie.
+    fn containers_go(&mut self, of: impl Fn(&[i32; 3]) -> bool) {
+        let all: Vec<[i32; 3]> = self.containers.iter().map(|(p, _)| *p).filter(|p| of(p)).collect();
+        for p in all {
+            self.ticking.remove(&p);
+            self.store_container(p, true);
+        }
+    }
+
     /// Close screens whose block is gone or out of reach (vanilla `stillValid`).
     fn check_screens(&mut self) {
         if !self.bx.lectern_viewers.is_empty() {
@@ -2665,6 +2787,8 @@ impl Sim {
                     p.spawn_protection = if on { u32::MAX } else { 60 };
                 }
             }
+            ToGame::Stands { id } => self.stands(id),
+            ToGame::Together { id } => self.shares_connection(id),
             ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Ask { id, ask } => self.client_asks(id, ask),
             ToGame::Admit { uuid, name, ip, reply } => {
@@ -3255,7 +3379,7 @@ impl Sim {
 
     /// Whether there is no room for this player.
     fn full_for(&self, uuid: Uuid) -> bool {
-        self.players.total() + self.returning.len() >= self.s.max_players && !self.expects(uuid) && !self.players.all().any(|p| p.snap.uuid == uuid)
+        self.all_players() + self.returning.len() >= self.s.max_players && !self.expects(uuid) && !self.players.all().any(|p| p.snap.uuid == uuid) && !self.is_elsewhere(uuid)
     }
 
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
@@ -3294,6 +3418,7 @@ impl Sim {
         let refused = self.login_refusal(uuid, name, Some(ip), full);
         if refused.is_none() {
             self.send_away_twins(|p| p.snap.uuid == uuid);
+            self.send_away_elsewhere(uuid);
         }
         refused
     }
@@ -3316,6 +3441,7 @@ impl Sim {
     /// A player's connection is gone.
     fn leave(&mut self, id: i32) {
         self.cmd.ips.remove(&id);
+        self.is_coming(id, false);
         self.live_stats_leave(id);
         self.cameras_forget(id);
         self.adv_leave(id);
@@ -3357,7 +3483,7 @@ impl Sim {
         self.land.forget(id);
         self.filter_left(id);
         if let Some(p) = self.players.remove(&id) {
-            self.online.store(self.players.total(), Ordering::Relaxed);
+            self.count_online();
             if !self.parking {
                 log::info!("{} left; {} online", p.snap.name, self.players.total());
             }
@@ -3382,7 +3508,7 @@ impl Sim {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>>) {
+    fn join(&mut self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<super::Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, super::Refusal>>) {
         // (First, so that nothing of who is turned away stays here.)
         let (language, played_on) = (self.tongue(uuid), self.game_of(uuid));
         // Vanilla reports activity when the session server confirms a login (online mode).
@@ -3392,19 +3518,21 @@ impl Sim {
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
         // player a live update carried over was let in before, and the place of one whose game joins
         // anew after it was kept.
-        let full = resume.is_none() && self.full_for(uuid);
+        // And somebody who comes to a helper was let in by the lead.
+        let let_in = resume.is_some() || self.helps();
+        let full = !let_in && self.full_for(uuid);
         let asked = self.plugins.wants(crate::plugin::Ev::Login);
-        if resume.is_none()
+        if !let_in
             && let Some(reason) = self.login_refusal(uuid, &name, ip, full && !asked)
         {
-            let _ = reply.send(Err(reason));
+            let _ = reply.send(Err(reason.into()));
             return;
         }
         // (What makes players who are online leave holds for them too.)
-        if resume.is_some_and(|r| r.anew)
+        if resume.as_ref().is_some_and(|r| r.anew)
             && let Some(reason) = self.sent_away_since(uuid, &name, ip)
         {
-            let _ = reply.send(Err(reason));
+            let _ = reply.send(Err(reason.into()));
             return;
         }
         let (refused, admitted) = self.plugin_login(&name, uuid, edition, ip);
@@ -3418,7 +3546,7 @@ impl Sim {
             && !admitted
             && let Some(reason) = self.login_refusal(uuid, &name, ip, true)
         {
-            let _ = reply.send(Err(reason));
+            let _ = reply.send(Err(reason.into()));
             return;
         }
         // Linked while they were on their way in: their save is the Java account's now.
@@ -3437,9 +3565,11 @@ impl Sim {
         // neither may put the other out.
         let accounts = self.cmd.admin.settings.online_mode;
         self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name && (!accounts || p.snap.edition == edition));
-        let saved = self.away_back(uuid).or(saved);
+        // (With several machines the file is the only truth: they may have been elsewhere since they left here.)
+        let back = self.away_back(uuid);
+        let saved = back.filter(|_| self.s.seat.is_none()).or(saved);
         // A resumed player keeps the entity id its client knows itself by.
-        let id = match resume {
+        let id = match &resume {
             Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
                 self.next_id = self.next_id.max(r.id.wrapping_add(1).max(1));
                 r.id
@@ -3458,7 +3588,7 @@ impl Sim {
         // Whether they were here before the update, and never left as far as anybody knows; and
         // whether their game joins anew for it.
         let stays = resume.is_some() || self.expects(uuid);
-        let anew = resume.map_or(stays, |r| r.anew);
+        let anew = resume.as_ref().map_or(stays, |r| r.anew);
         // A player with no saved position appears somewhere around the world spawn (the
         // game rule `respawn_radius`).
         let world_spawn = self.world.spawn_as_set();
@@ -3481,7 +3611,7 @@ impl Sim {
             }
         }
         // In a world that was taken back to a backup they come from where their client is.
-        let home = resume.filter(|r| !r.anew).and_then(|r| r.from).map(|from| {
+        let home = resume.as_ref().filter(|r| !r.anew).and_then(|r| r.from).map(|from| {
             let home = (p.snap.dim, p.snap.pos);
             let [x, y, z] = from.pos;
             (p.snap.dim, p.snap.pos) = (from.dim, Pos { x, y, z, yaw: from.yaw, pitch: from.pitch, on_ground: false });
@@ -3511,14 +3641,18 @@ impl Sim {
         p.cannot_see = self.hidden_from(id, uuid, &name);
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
+        self.came_here(id);
+        others.extend(self.others().cloned());
         others.sort_unstable_by_key(|o| o.id);
         p.sky = self.time.skies.of(p.snap.dim).map(|_| self.sky_told(p.snap.dim, p.snap.pos.x, p.snap.pos.z));
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.time_told_in(p.snap.dim), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.time_told_in(p.snap.dim), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values(), game: None };
         p.limited_crafting = self.rules.bool("limited_crafting");
+        let had_stats = resume.as_ref().map(|r| r.busy.live_stats);
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
             p.go_on(&r.busy, self.tick);
+            self.land.take_mail(id, r.mail.iter().filter_map(crate::cluster::read_mail).collect());
         }
         p.carried_over = stays;
         p.told_anew = anew;
@@ -3530,7 +3664,8 @@ impl Sim {
         };
         let verb = if stays { "carried on" } else { "joined" };
         log::info!("{name}[{addr}] {verb} ({edition:?}, entity {id}, {}); {} online", p.snap.dim.key(), self.players.total() + 1);
-        if reply.send(Ok(info)).is_err() {
+        // (Whoever wanted to join may have gone meanwhile.)
+        if !crate::journal::outside(|| reply.send(Ok(info)).is_ok()) {
             return;
         }
         self.is_back(uuid);
@@ -3590,6 +3725,7 @@ impl Sim {
         for p in self.players.all().filter(|p| p.snap.id != id && !p.cannot_see.contains(&id)) {
             let _ = p.tx.send(joined.clone());
         }
+        self.tell_machines(&joined);
         if let Some(line) = line {
             self.message_except(Some(id), line);
         }
@@ -3615,7 +3751,7 @@ impl Sim {
         } else if self.plugins.running() {
             self.tell_server_menu(id);
         }
-        self.online.store(self.players.total(), Ordering::Relaxed);
+        self.count_online();
         self.join_with_team(id);
         self.scoreboard_sync(id);
         self.tags_join(id);
@@ -3628,7 +3764,7 @@ impl Sim {
         self.tick_rate_sync(id);
         // (`ServerLevel.onTrackingStart`.)
         self.in_ent_level(id, |s| s.update_sleeping_list());
-        self.live_stats_join(id, resume.map(|r| r.busy.live_stats));
+        self.live_stats_join(id, had_stats);
         self.plugin_join(id);
     }
 
@@ -3926,7 +4062,7 @@ impl Sim {
             self.gametest_tick();
         }
         self.send_tib_changes();
-        if self.tick % 20 == 0 && self.cmd.control.low_disk.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if self.tick % 20 == 0 && self.cmd.control.was_set(crate::journal::flag::LOW_DISK) {
             self.warn_of_low_disk();
         }
         if self.tick % 6000 == 0 {
@@ -3955,7 +4091,7 @@ impl Sim {
             self.eng.living = Default::default();
             self.mobs.early_spawns = None;
         }
-        if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
+        if self.cmd.control.was_set(crate::journal::flag::ABOUT_TO_SAVE) || last {
             self.each_level(|s| s.store_machines());
         }
         self.tick_cross_save();

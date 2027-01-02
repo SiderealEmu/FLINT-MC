@@ -164,6 +164,12 @@ impl Parked {
         self.conn
     }
 
+    /// Where its (first) player is.
+    pub fn at(&self) -> crate::game::Whereabouts {
+        let (c, p) = (&self.conn, self.conn.pos);
+        crate::game::Whereabouts { dim: c.dim, pos: [p.x, p.y, p.z], yaw: p.yaw, pitch: p.pitch, dead: c.dead }
+    }
+
     pub fn entity_id(&self) -> i32 {
         self.rec.entity_id
     }
@@ -403,7 +409,7 @@ impl Conn {
         sub.stage = Stage::Spawning;
         sub.restore(rec, uuid);
         sub.digging = cracks::Digging::going_on(&rec.busy);
-        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy, anew: false };
+        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy, anew: false, mail: Vec::new() };
         let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();
         sub.say_language();
@@ -518,6 +524,7 @@ impl Conn {
     /// update): make the client forget what the old game showed it and show it this one,
     /// with no loading screen and no teleport. False: the client cannot carry on.
     fn resume_game(&mut self, join: crate::game::JoinInfo, events: crate::game::EventRx, rec: &Record) -> bool {
+        self.plays_in(&join);
         let _reader = crate::text::read_by(self.reads.as_ref());
         self.joined = true;
         if self.split.sub == 0 {

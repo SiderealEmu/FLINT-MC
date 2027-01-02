@@ -908,7 +908,7 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (reply, mut got) = tokio::sync::oneshot::channel();
         t.handle(ToGame::Join { uuid: uuid::Uuid::from_u128(7), name: "Crafter".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx: tx.into(), reply });
-        let id = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{}", e.to_plain())).id;
+        let id = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{}", e.text().to_plain())).id;
         let made = |t: &Sim| (t.players[&id].inv.slots[RESULT].count, t.players[&id].inv.slots[CRAFT + 2].count);
         run(&mut t, "item replace entity Crafter player.crafting.2 with oak_log");
         assert_eq!(made(&t), (4, 1), "one log makes four planks");

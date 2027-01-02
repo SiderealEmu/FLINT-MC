@@ -609,7 +609,7 @@ impl Sim {
     }
 
     /// What came in between ticks finds the chunks that were forced before it.
-    pub(super) fn settle_tickets(&mut self) {
+    pub(in crate::game::sim) fn settle_tickets(&mut self) {
         self.each_forced(|_, f| f.settle());
     }
 

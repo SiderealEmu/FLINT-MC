@@ -635,6 +635,7 @@ impl Sim {
         for p in self.players.within_reach().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
+        self.tell_machines(&ev);
         self.tell_others_later(&ev);
     }
 

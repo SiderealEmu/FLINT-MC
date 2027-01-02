@@ -596,6 +596,8 @@ struct Conn {
     remarks: u8,
     /// Live updates: once in the game, requests to park arrive here.
     reg: Option<crate::upgrade::Registration>,
+    /// The game it is in does not have it any more (`Event::StandStill`).
+    stands: bool,
     /// Set when an update takes this connection out of its task.
     park: Option<tokio::sync::oneshot::Sender<crate::upgrade::Parked>>,
     cleanup: Cleanup,
@@ -935,6 +937,7 @@ impl Conn {
             pieces: VecDeque::new(),
             remarks: 0,
             reg: None,
+            stands: false,
             park: None,
             cleanup,
             tune,
@@ -951,6 +954,17 @@ impl Conn {
         loop {
             // A client that said more than anybody has to say is listened to more slowly.
             let rest = self.pace.wait();
+            // Its land goes to another machine, and the player with it.
+            if self.stands && self.reg.is_some() && !self.view.kicked {
+                self.split_drain();
+                self.flush_batch();
+                // (Nobody looks at this land from here any more.)
+                self.viewer = Default::default();
+                self.split.subs.iter_mut().flatten().for_each(|s| s.viewer = Default::default());
+                self.park = Some(crate::upgrade::rest(self.id));
+                self.game.send(ToGame::Stands { id: self.id });
+                return Ok(());
+            }
             // Who logs in while the packs are still being made waits for them. The line stays alive meanwhile:
             // a game whose first words nobody answers gives up within two seconds.
             let held = self.pending_login.is_some();
@@ -1983,6 +1997,7 @@ impl Conn {
                 return Err(reason);
             }
         };
+        self.plays_in(&join);
         self.joined = true;
         // In the game: from here a live update can carry this connection over.
         // Live updates take whole connections: a console's other players go with its first.
@@ -2248,6 +2263,14 @@ impl Conn {
         self.reads = Some(language.as_str().into()).filter(|_| language != "en_us");
         self.game.send(ToGame::Speaks { uuid: self.uuid, language });
         self.say_game();
+    }
+
+    /// The game it has joined may be on another machine than the one that was asked: that one hears the same.
+    fn plays_in(&mut self, join: &crate::game::JoinInfo) {
+        if let Some(g) = &join.game {
+            self.game = g.clone();
+            self.say_language();
+        }
     }
 
     /// The same for what this player plays with.
@@ -4000,6 +4023,7 @@ impl Conn {
             Event::Commands { level, tree, lists } => self.commands_event(*level, tree.as_deref(), lists.as_ref()),
             Event::CommandLists(lists) => self.command_lists(lists),
             Event::Kick(reason) => self.kick_event(reason),
+            Event::StandStill => self.stands = true,
             // A data pack reload changed the recipes: the new table replaces the old one (the
             // packet clears the client's recipes first). Before the spawn, the spawn sends it.
             Event::UpdateRecipes if self.spawn_sent && self.recipes_due.is_none() => {

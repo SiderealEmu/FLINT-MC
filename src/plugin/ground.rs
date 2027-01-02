@@ -8,7 +8,7 @@ use crate::command::args::{Arg, BlockInput, ParseCtx, parse};
 use crate::command::reader::Reader;
 use crate::command::snbt::parse_compound;
 use crate::command::tree::Parser;
-use crate::world::worldgen::own::Land;
+use crate::world::worldgen::own::{Land, find};
 use std::time::Duration;
 
 /// How long a plugin may take to make one chunk.
@@ -32,22 +32,22 @@ pub fn land(made: MadeChunk) -> Result<Land, String> {
         contents.push((*at, data));
     }
     // (What `contents` says about a block counts more than what its name says.)
-    if palette.iter().any(|b| b.nbt.is_some()) {
+    let filled: Vec<u16> = (0..=u16::MAX).zip(&palette).filter(|(_, b)| b.nbt.is_some()).map(|(i, _)| i).collect();
+    if !filled.is_empty() {
         let named: std::collections::HashSet<u32> = contents.iter().map(|(at, _)| *at).collect();
-        for (at, b) in (0u32..).zip(&made.blocks) {
-            if let Some(data) = palette.get(*b as usize).and_then(|b| b.nbt.as_ref())
-                && !named.contains(&at)
-            {
+        let data = |b: u16| palette.get(b as usize)?.nbt.as_ref();
+        find(&made.blocks, &filled, |b| data(b).is_some(), |at, b| {
+            if let Some(data) = data(b).filter(|_| !named.contains(&at)) {
                 contents.push((at, data.clone()));
             }
-        }
+        });
     }
     let states: Vec<u16> = palette.iter().map(|b| b.state).collect();
     let mut blocks = made.blocks;
     if let Err(b) = named(&mut blocks, &states) {
         return Err(format!("there is no block {b} in its palette of {}", palette.len()));
     }
-    Ok(Land { blocks, contents, biomes: made.biomes, dressed: made.dressed })
+    Ok(Land { blocks, states, contents, biomes: made.biomes, dressed: made.dressed })
 }
 
 /// Put the block states in the place of the numbers of a palette. There are 98,304 of them in a chunk,

@@ -68,6 +68,7 @@ pub struct Inventory {
 
 /// A slot named by a Bedrock item stack request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ReqSlot {
     /// An internal slot (see the layout above).
     Slot(u8),
@@ -80,6 +81,7 @@ pub enum ReqSlot {
 
 /// One action of a Bedrock item stack request.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum StackAction {
     /// Take or place: move `count` items, merging onto a matching stack.
     Move { count: u8, from: ReqSlot, to: ReqSlot },

@@ -76,6 +76,7 @@ pub const RULES: &[(&str, bool, i32)] = &[
 
 /// What the rules are at one moment (for a player who joins).
 #[derive(Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Values(Vec<i32>);
 
 impl Values {

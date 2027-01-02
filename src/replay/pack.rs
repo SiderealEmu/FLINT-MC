@@ -13,7 +13,7 @@ use serde::de::{self, DeserializeSeed, IntoDeserializer, Visitor};
 use serde::ser::{self, Serialize};
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::rc::Rc;
+use std::sync::Arc;
 
 /// Numbers below this are a byte of their own.
 const SMALL: u8 = 0x80;
@@ -104,9 +104,21 @@ pub struct Writer {
     texts: HashMap<Box<str>, u32>,
     shapes: HashMap<Which, u32>,
     shape_count: u32,
+    /// Numbers stay what they are to the last bit (`crate::journal`).
+    exact: bool,
 }
 
 impl Writer {
+    /// One that rounds no number.
+    pub fn exact() -> Writer {
+        Writer { exact: true, ..Default::default() }
+    }
+
+    /// How much it remembers, in texts and shapes.
+    pub fn knows(&self) -> usize {
+        self.texts.len() + self.shapes.len()
+    }
+
     pub fn put(&mut self, v: &impl Serialize) -> R<()> {
         v.serialize(self)
     }
@@ -258,6 +270,18 @@ impl<'a> ser::Serializer for &'a mut Writer {
         Ok(())
     }
     fn serialize_f64(self, v: f64) -> R<()> {
+        if self.exact {
+            if v.to_bits() == 0 {
+                self.out.push(ZERO);
+            } else if (v as f32 as f64).to_bits() == v.to_bits() {
+                self.out.push(SHORT);
+                self.out.extend_from_slice(&(v as f32).to_le_bytes());
+            } else {
+                self.out.push(F64);
+                self.out.extend_from_slice(&v.to_le_bytes());
+            }
+            return Ok(());
+        }
         // (Rounded as `VecDeltaCodec` does it, so that a way from place to place stays the same.)
         let parts = (v * 4096.0 + 0.5).floor();
         if v.to_bits() == 0 {
@@ -384,7 +408,7 @@ impl ser::SerializeMap for &mut Writer {
 pub struct Reader<'b> {
     pub b: &'b [u8],
     texts: Vec<&'b str>,
-    shapes: Vec<Rc<[&'b str]>>,
+    shapes: Vec<Arc<[&'b str]>>,
     depth: u32,
 }
 
@@ -476,11 +500,11 @@ impl<'b> Reader<'b> {
         <de::IgnoredAny as de::Deserialize>::deserialize(self).map(|_| ())
     }
 
-    fn struct_fields(&mut self, tag: u8) -> R<(Option<usize>, Rc<[&'b str]>, usize)> {
+    fn struct_fields(&mut self, tag: u8) -> R<(Option<usize>, Arc<[&'b str]>, usize)> {
         if tag == SHAPE {
             let n = self.count()?;
-            self.shapes.push(Rc::from([]));
-            return Ok((Some(self.shapes.len() - 1), Rc::from([]), n));
+            self.shapes.push(Arc::from([]));
+            return Ok((Some(self.shapes.len() - 1), Arc::from([]), n));
         }
         let n = self.uint()? as usize;
         let names = self.shapes.get(n).cloned().ok_or_else(|| Error("a shape that was never there".into()))?;
@@ -592,7 +616,7 @@ struct Struct<'a, 'b> {
     r: &'a mut Reader<'b>,
     /// The names it gives itself, if it is there for the first time.
     new: Option<Vec<&'b str>>,
-    names: Rc<[&'b str]>,
+    names: Arc<[&'b str]>,
     at: usize,
     len: usize,
 }
@@ -740,7 +764,7 @@ mod tests {
         // The second of a kind is short: no names again.
         let len = |t: &Thing| {
             let before = w.out.len();
-            let mut w = Writer { out: Vec::new(), texts: w.texts.clone(), shapes: w.shapes.clone(), shape_count: w.shape_count };
+            let mut w = Writer { out: Vec::new(), texts: w.texts.clone(), shapes: w.shapes.clone(), shape_count: w.shape_count, exact: false };
             w.put(t).unwrap();
             (before, w.out.len())
         };
@@ -761,6 +785,15 @@ mod tests {
         let mut w = Writer::default();
         w.put(&exact).unwrap();
         assert_eq!(Reader::new(&w.out).take::<[f64; 4]>().unwrap(), exact);
+    }
+
+    #[test]
+    fn a_journal_rounds_nothing() {
+        let all = [123.456789, -30_000_000.987, 0.0, -0.0, 0.5, f64::MAX, f64::MIN_POSITIVE, f64::INFINITY, 1.0 / 3.0];
+        let mut w = Writer::exact();
+        w.put(&all.to_vec()).unwrap();
+        let back: Vec<f64> = Reader::new(&w.out).take().unwrap();
+        assert_eq!(all.map(f64::to_bits).to_vec(), back.iter().map(|v| v.to_bits()).collect::<Vec<_>>());
     }
 
     #[test]

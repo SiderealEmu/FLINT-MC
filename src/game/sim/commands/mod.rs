@@ -26,7 +26,8 @@ mod bedrock_land;
 mod bedrock_event;
 pub(in crate::game::sim) mod bedrock_own;
 pub(super) mod border;
-mod bossbar;
+pub(in crate::game::sim) mod bossbar;
+pub(crate) mod board_told;
 mod chain;
 mod client_asks;
 mod clock;
@@ -86,7 +87,7 @@ pub(in crate::game) use lootworld::{copy_data, loot_float, loot_int};
 pub(crate) use select::item_name;
 pub(in crate::game) use select::{item_key, nbt_matches};
 mod spectate;
-mod tick;
+pub(super) mod tick;
 pub(in crate::game::sim) mod triggers;
 mod visual;
 mod roster;
@@ -611,7 +612,9 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             log::info!("{} issued server command: /{}", p.snap.name, self.config_unseen(line));
         }
-        self.logged_command(id, line);
+        if !self.is_done_elsewhere(id, line) {
+            self.logged_command(id, line);
+        }
     }
 
     /// The same of a command the log has already: one that had to wait until a plugin was through.
@@ -643,6 +646,9 @@ impl Sim {
         self.cmd.out.clear();
         self.cmd.failed = false;
         if !self.plugin_console_command(line, rcon) {
+            return Vec::new();
+        }
+        if self.is_done_elsewhere(CONSOLE, line) {
             return Vec::new();
         }
         if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_live_stats(src.origin, line) || self.try_replays(src.origin, line) || self.try_own_of_bedrock(src.origin, line) {
@@ -681,9 +687,7 @@ impl Sim {
     pub(super) fn send_to(&mut self, origin: Origin, msg: Text) {
         match origin {
             Origin::Player(id) => {
-                if let Some(p) = self.players.get(&id) {
-                    p.send(Event::Message { text: Arc::new(msg), overlay: false });
-                }
+                self.tell_one(id, Arc::new(Event::Message { text: Arc::new(msg), overlay: false }));
             }
             Origin::Console if self.cmd.typed && self.cmd.asked.is_none() => log::info!("{}", msg.to_plain()),
             Origin::Console | Origin::Rcon => self.cmd.out.push(msg.to_plain()),
@@ -778,6 +782,9 @@ impl Sim {
             Some(id) => self.display_name(id),
             None => match src.origin {
                 Origin::Rcon => Text::plain("Rcon"),
+                // (On another machine.)
+                Origin::Player(CONSOLE) => Text::plain("Server"),
+                Origin::Player(id) => Text::plain(self.other(id).map_or("Somebody".into(), |p| p.name.to_string())),
                 Origin::Block => self.cb_name(),
                 _ => Text::plain("Server"),
             },
@@ -799,6 +806,7 @@ impl Sim {
         for p in self.players.all().filter(|p| Some(p.snap.id) != except) {
             let _ = p.tx.send(ev.clone());
         }
+        self.tell_machines(&ev);
     }
 
     /// `PlayerList.broadcastChatMessage`: a chat message from a command (`/say`, `/me`), at once.

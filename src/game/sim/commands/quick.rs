@@ -110,6 +110,7 @@ impl Sim {
             })
         {
             if changed {
+                self.cmd.scores.score_noted(at, &who);
                 self.score_changed(at, &who);
             }
             return Ok(value);

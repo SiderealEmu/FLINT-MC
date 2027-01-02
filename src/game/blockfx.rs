@@ -8,12 +8,10 @@
 pub enum Fx {
     /// Open the sign editor on the sign at `pos` (`front`: which side). Java is sent the
     /// sign's block (`state`) again first, as vanilla's `openTextEdit` does.
-    #[serde(skip)]
     OpenSign { pos: [i32; 3], front: bool, state: u16 },
     /// A block entity sent again after its block was re-sent to one player (the answer to a
     /// click). Bedrock takes a block update as a fresh block and would show a blank sign;
     /// Java keeps the block entity it has, and vanilla sends it nothing here.
-    #[serde(skip)]
     BlockActor { pos: [i32; 3], state: u16, data: std::sync::Arc<crate::nbt::Compound> },
     /// A sound Bedrock only has by its resource pack name (PlaySound). Java players get
     /// `Event::Sound`.
@@ -28,14 +26,11 @@ pub enum Fx {
     Call { #[serde(deserialize_with = "crate::replay::pack::known")] sound: crate::replay::pack::Known, pos: [f64; 3], range: f32 },
     /// Open the written book a Java player holds (`open_book`); the client reads the pages
     /// from the stack in that hand. Bedrock clients open their books themselves.
-    #[serde(skip)]
     OpenBook { offhand: bool },
     /// The screen of the lectern at `pos`. Java's is a window with the book as its only slot
     /// and the page as its only data value; Bedrock's shows what the lectern's block actor has.
-    #[serde(skip)]
     OpenLectern { window: u8, book: Box<super::item::ItemStack>, page: i32, pos: [i32; 3] },
     /// The page of an open Java lectern screen.
-    #[serde(skip)]
     LecternPage { window: u8, page: i32 },
     /// The last stroke of a brush took a suspicious block (`state`) apart: Java clients make
     /// the dust and the sound from level event 3008; Bedrock clients get the block's
@@ -44,22 +39,20 @@ pub enum Fx {
     /// A player's use of an item ran its full time without an effect (a brush kept down for
     /// ten seconds): Java has entity event 9 for it, Mojang's Bedrock server CompletedUsingItem
     /// with use method -1.
-    #[serde(skip)]
     UseRanOut { stack: Box<super::item::ItemStack> },
     /// The jukebox at `pos` has played a song for so many ticks: said once a second, for the
     /// Bedrock players who came since it started. They hear it from there on.
     RecordGoes { pos: [i32; 3], song: u16, ticks: i64 },
     /// The name of the song a Bedrock player just put on, for the popup.
-    #[serde(skip)]
     NowPlaying { song: u16 },
     /// Something moves a Bedrock player for so many ticks: its client works the way out itself.
     /// (Java's clients see for themselves what does.)
-    #[serde(skip)]
     Driven { by: Drive, ticks: i32 },
 }
 
 /// What a Bedrock client moves its player by when it is told to, by the packet's numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Drive {
     /// A rocket behind one who glides.
     Rocket = 0,
@@ -78,6 +71,7 @@ impl Fx {
 
 /// What clients ask for.
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Act {
     /// The sign editor closed: the four lines of one side.
     SignText { pos: [i32; 3], front: bool, lines: [String; 4] },
@@ -98,6 +92,7 @@ pub enum Act {
 
 /// One step of editing a book and quill on Bedrock, which sends changes page by page.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum BookEdit {
     Replace { page: i32, text: String },
     Add { page: i32, text: String },

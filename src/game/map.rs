@@ -174,6 +174,7 @@ pub fn nearest(rgb888: u32) -> u8 {
 /// A marker on a map (vanilla `MapDecoration`): its type, map position (-128..127, two
 /// steps per pixel) and rotation in sixteenths of a turn.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Deco {
     pub ty: u8,
     pub x: i8,
@@ -241,6 +242,7 @@ impl Holder {
 
 /// A rectangle of the picture (vanilla `MapPatch`), colours row by row.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Patch {
     pub x: u8,
     pub y: u8,
@@ -253,6 +255,7 @@ pub struct Patch {
 
 /// One `map_item_data` packet's worth of changes.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Update {
     pub id: i32,
     pub scale: u8,

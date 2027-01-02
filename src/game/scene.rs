@@ -12,6 +12,7 @@ use std::f64::consts::{FRAC_PI_2, PI};
 
 /// Where a camera is and which way it looks.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Eye {
     pub pos: [f64; 3],
     /// Not kept within a half turn either way: a flight's end is less than half a turn from its
@@ -21,6 +22,7 @@ pub struct Eye {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Curve {
     Linear,
     SpeedUp,
@@ -138,6 +140,7 @@ impl Scene {
 
 /// What a client is told of its camera (`CmdEvent::Scene`).
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Told {
     /// The camera is here at once: `id` is a new entity for it (Java), in place of `before`.
     Cut { id: i32, eye: Eye, before: Option<i32> },
@@ -152,6 +155,7 @@ pub enum Told {
 
 /// A colour that comes over a player's screen, stays and goes.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Fade {
     pub color: u32,
     pub fade_in: u32,

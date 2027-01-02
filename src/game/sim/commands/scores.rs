@@ -1,6 +1,7 @@
 //! `/scoreboard`, `/team` and `/trigger`, the packets clients get when scores and teams
 //! change (vanilla `ServerScoreboard`), and the scores players' stats keep up to date.
 
+use super::board_told::What;
 use super::command_out::{CmdEvent, TeamInfo};
 use super::scoreboard::{Objective, SLOTS, Score, Team};
 use super::holder::Holder;
@@ -91,6 +92,7 @@ impl Sim {
     pub(in crate::game::sim) fn add_team(&mut self, tm: Team) {
         let ev = CmdEvent::Team { name: tm.name.clone(), method: 0, info: Some(Self::team_info(&tm)), members: Vec::new() };
         self.cmd.scores.team_order.insert(&tm.name);
+        self.cmd.scores.note(|| What::Team(tm.name.clone()));
         self.cmd.scores.sides().teams.push(tm);
         self.cmd.scores.dirty = true;
         self.sb_send(ev);
@@ -175,7 +177,7 @@ impl Sim {
     }
 
     /// `resetAllPlayerScores`.
-    fn reset_all_scores(&mut self, holder: &Holder) {
+    pub(super) fn reset_all_scores(&mut self, holder: &Holder) {
         if self.cmd.scores.forget(holder) && self.cmd.scores.slots().iter().any(Option::is_some) {
             self.sb_send(CmdEvent::ResetScore { holder: holder.to_string(), objective: None });
         }
@@ -246,6 +248,7 @@ impl Sim {
         let ev = CmdEvent::Team { name: t.name.clone(), method: 2, info: Some(Self::team_info(t)), members: Vec::new() };
         let members = t.members.clone();
         self.cmd.scores.dirty = true;
+        self.cmd.scores.note(|| What::Team(name.to_string()));
         self.sb_send(ev);
         self.tags_follow_teams(&members);
         for m in &members {
@@ -799,6 +802,8 @@ impl Sim {
 
     pub(in crate::game::sim) fn objective_changed(&mut self, idx: usize) {
         self.cmd.scores.dirty = true;
+        let name = self.cmd.scores.objectives[idx].name.clone();
+        self.cmd.scores.note(|| What::Objective(name));
         let o = &self.cmd.scores.objectives[idx];
         if self.tracked(&o.name) {
             self.sb_send(Self::objective_event(o, 2));

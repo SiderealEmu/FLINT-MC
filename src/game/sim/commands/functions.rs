@@ -567,6 +567,11 @@ impl Functions {
         }
     }
 
+    /// What was to come is somebody else's to do.
+    pub fn forget_events(&mut self) {
+        self.events.clear();
+    }
+
     /// `TimerQueue.schedule`: what is already to come at that very time does not come twice.
     fn schedule(&mut self, trigger: i64, id: String, tag: bool, name: String) {
         if !self.events.iter().any(|e| e.trigger == trigger && e.id == id) {
@@ -994,6 +999,11 @@ impl Sim {
     /// Vanilla `ServerFunctionManager.tick`: `#minecraft:load` once after loading or a
     /// reload, then `#minecraft:tick`.
     pub(in crate::game::sim) fn tick_functions(&mut self) {
+        if self.helps() {
+            // (Once for the whole world, and that is done by the lead.)
+            self.cmd.fns.post_reload = false;
+            return;
+        }
         if std::mem::take(&mut self.cmd.fns.post_reload) {
             self.run_tag("minecraft:load");
         }

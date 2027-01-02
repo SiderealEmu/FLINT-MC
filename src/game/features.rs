@@ -45,6 +45,7 @@ impl Flag {
 
 /// The experiments a world has on (vanilla's `minecraft:vanilla` flag is always on).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Features(u8);
 
 impl Features {

@@ -118,7 +118,7 @@ fn digging_and_eating_go_on() {
     drop(s);
 
     let mut s = open(&dir, 1200);
-    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false };
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false, mail: Vec::new() };
     let (id, mut rx) = join(&mut s, uuid, None, Some(resume));
     s.players.get_mut(&id).unwrap().gamemode = 0;
     assert!(s.players[&id].using.is_some());
@@ -170,7 +170,7 @@ fn bedrock_players_dig_on() {
     drop(s);
 
     let mut s = open(&dir, 1200);
-    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false };
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false, mail: Vec::new() };
     let (id, _rx) = join_from(&mut s, Edition::Bedrock, uuid, None, Some(resume));
     s.players.get_mut(&id).unwrap().gamemode = 0;
     s.run_tick();
@@ -219,7 +219,7 @@ fn nobody_leaves() {
 
     let mut s = open(&dir, 1200);
     let quit = |s: &Sim, id: i32| s.players[&id].stats.get(crate::game::stats::Stat::custom(crate::game::stats::custom::LEAVE_GAME));
-    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false };
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy, anew: false, mail: Vec::new() };
     let (id, _rx) = join(&mut s, uuids[0], None, Some(resume));
     s.run_tick();
     assert!(s.carried_over(id) && quit(&s, id) == 0);
@@ -265,10 +265,11 @@ fn whoever_joins_anew_never_left() {
     s.s.max_players = 3;
     assert!(s.full_for(uuids[3]) && !s.full_for(uuids[0]) && !s.full_for(uuids[1]));
 
-    let resume = crate::game::Resume { id: java, sprinting: false, sneaking: false, from: None, busy: Default::default(), anew: true };
+    let resume = crate::game::Resume { id: java, sprinting: false, sneaking: false, from: None, busy: Default::default(), anew: true, mail: Vec::new() };
+    let id = java;
     // (Wim has the number that Ada had: her client is told of another one.)
     let (java, mut rx) = join_as(&mut s, "Ada", Edition::Java, uuids[0], None, Some(resume));
-    assert_eq!((java == resume.id, s.players[&java].snap.pos), (false, at));
+    assert_eq!((java == id, s.players[&java].snap.pos), (false, at));
     assert!(told(&mut rx).iter().any(|e| matches!(**e, Event::SelectSlot(4))), "a new world begins with the first slot in hand");
     let (id, _rx) = join_as(&mut s, "Bea", Edition::Bedrock, uuids[1], None, None);
     s.run_tick();
@@ -306,7 +307,7 @@ fn whoever_joins_anew_may_still_be_here() {
     let uuid = Uuid::from_u128(31);
     let back = |s: &mut Sim| {
         let ((tx, _rx), (reply, mut told)) = (super::super::post::post(), tokio::sync::oneshot::channel());
-        let resume = crate::game::Resume { id: 5000, sprinting: false, sneaking: false, from: None, busy: Default::default(), anew: true };
+        let resume = crate::game::Resume { id: 5000, sprinting: false, sneaking: false, from: None, busy: Default::default(), anew: true, mail: Vec::new() };
         s.handle(ToGame::Join { uuid, name: "Ada".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: Some([192, 0, 2, 7].into()), saved: None, resume: Some(resume), tx, reply });
         let id = told.try_recv().unwrap().map(|j| j.id).ok();
         if let Some(id) = id {
@@ -425,7 +426,7 @@ fn stats_come_with_joining_and_stay_where_they_were() {
     assert_eq!([a, b].map(|id| frozen.players[&id].busy.in_another_day().live_stats), [true, false]);
     drop(s);
     let mut s = open(1000);
-    let back = |id: i32| Some(crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy: frozen.players[&id].busy, anew: false });
+    let back = |id: i32| Some(crate::game::Resume { id, sprinting: false, sneaking: false, from: None, mail: Vec::new(), busy: frozen.players[&id].busy, anew: false });
     let (_, mut of_a) = join(&mut s, ada, None, back(a));
     let (_, mut of_b) = join_as(&mut s, "Ben", Edition::Bedrock, ben, None, back(b));
     s.run_tick();

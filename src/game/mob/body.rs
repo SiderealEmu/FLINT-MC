@@ -70,7 +70,9 @@ const HURT: i32 = 0xff7070;
 
 /// What Bedrock's entity properties say of a mob with a shape, and that it has one.
 #[derive(Clone, Copy)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Shown {
+    #[serde(with = "crate::replay::codec::own_mob")]
     pub own: &'static OwnMob,
     /// What the server has it play (`shapes::playing`), 0 for nothing.
     pub plays: i32,

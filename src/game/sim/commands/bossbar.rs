@@ -11,8 +11,8 @@ pub(in crate::game::sim) const COLORS: [&str; 7] = ["pink", "blue", "red", "gree
 const COLOR_TEXT: [&str; 7] = ["red", "blue", "dark_red", "green", "yellow", "dark_blue", "white"];
 pub(in crate::game::sim) const STYLES: [&str; 5] = ["progress", "notched_6", "notched_10", "notched_12", "notched_20"];
 
-#[derive(Clone, Debug)]
-pub(in crate::game::sim) struct Bar {
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Bar {
     pub id: String,
     /// The client's handle for the bar (new each run, like vanilla).
     pub uuid: Uuid,
@@ -31,7 +31,7 @@ pub(in crate::game::sim) struct Bar {
 
 impl Bar {
     fn new(id: &str, name: Text) -> Bar {
-        Bar { id: id.to_string(), uuid: Uuid::new_v4(), name, visible: true, value: 0, max: 100, color: 6, style: 0, darken: false, music: false, fog: false, players: Vec::new() }
+        Bar { id: id.to_string(), uuid: crate::game::ids::new_uuid(), name, visible: true, value: 0, max: 100, color: 6, style: 0, darken: false, music: false, fog: false, players: Vec::new() }
     }
     pub fn progress(&self) -> f32 {
         (self.value as f32 / self.max as f32).clamp(0.0, 1.0)
@@ -157,6 +157,38 @@ impl Sim {
         for id in self.bar_viewers(bar) {
             if let Some(p) = self.players.get(&id) {
                 let _ = p.tx.send(ev.clone());
+            }
+        }
+    }
+
+    /// The bars are like this now, as the lead has them. The players here hear what is new.
+    pub(in crate::game::sim) fn bars_are(&mut self, new: &[Bar]) {
+        let old = std::mem::replace(&mut self.cmd.bars.bars, new.to_vec());
+        let sees = |b: Option<&Bar>, who: &Uuid| b.is_some_and(|b| b.visible && b.players.contains(who));
+        let mut ids: Vec<Uuid> = old.iter().chain(new).map(|b| b.uuid).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in ids {
+            let (was, is) = (old.iter().find(|b| b.uuid == id), new.iter().find(|b| b.uuid == id));
+            if was == is {
+                continue;
+            }
+            for p in self.players.all() {
+                let ops = match (was, is, sees(was, &p.snap.uuid), sees(is, &p.snap.uuid)) {
+                    (_, Some(b), false, true) => vec![b.add_op()],
+                    (_, _, true, false) => vec![BossOp::Remove],
+                    (Some(a), Some(b), true, true) => [
+                        (a.progress() != b.progress()).then(|| BossOp::Progress(b.progress())),
+                        (a.name != b.name).then(|| BossOp::Name(b.name.clone())),
+                        ((a.color, a.style) != (b.color, b.style)).then_some(BossOp::Style { color: b.color, style: b.style }),
+                        (a.flags() != b.flags()).then(|| BossOp::Flags(b.flags())),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
+                    _ => continue,
+                };
+                ops.into_iter().for_each(|op| p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: id, op }))));
             }
         }
     }

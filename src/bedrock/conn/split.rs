@@ -271,6 +271,11 @@ impl Conn {
         if self.through_proxy() {
             return Err((REASON_SUB_CLIENT_LOGIN_DISABLED, "Split screen does not work through this network.", "they came through a proxy".into()));
         }
+        // (All on one connection are in one game.)
+        if !self.game.machines.is_lead(&self.game) {
+            self.game.send(ToGame::Together { id: self.id });
+            return Err((0, "This server is making room for a second player here. Try again in a few seconds.", "their land has to go to the first machine before".into()));
+        }
         let online = self.shared.oidc.is_some();
         let id = match &self.shared.oidc {
             Some(keys) => {

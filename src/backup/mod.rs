@@ -58,6 +58,8 @@ pub struct Ctx {
     /// Held by whoever saves the world in the background.
     pub io: Arc<tokio::sync::Mutex<()>>,
     pub settings: Settings,
+    /// The other machines of this world.
+    pub seat: Option<Arc<crate::cluster::Seat>>,
 }
 
 struct Desk {
@@ -147,6 +149,9 @@ fn take_now(ctx: &Ctx, busy: Busy, ask: Ask) -> (Busy, Result<Taken, String>) {
             // stays in memory twice where it changes, so first of all it is saved.
             let _io = ctx.io.clone().blocking_lock_owned();
             ctx.game.control.await_containers();
+            if let Some(s) = &ctx.seat {
+                s.all_save();
+            }
             for w in ctx.game.worlds.open() {
                 w.save_all();
             }
