@@ -10,6 +10,7 @@
 //! world tells everybody of what is laid open.
 
 use super::*;
+use crate::bedrock::blocks::{Told, put_together};
 use crate::world::far::FarChunk;
 use crate::world::light::LightView;
 use crate::world::buried;
@@ -515,27 +516,12 @@ impl Conn {
         if list.is_empty() {
             return;
         }
-        // (The order is free: the one that packs best, see `blocks::Shared`.)
-        list.sort_unstable_by_key(|&([x, y, z], state, _)| (hashes[state as usize], y, z, x));
-        let put = |b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32| {
-            b.block_pos(x, y, z);
-            b.uvar(hash);
-            b.uvar(0b11); // neighbours | network
-            b.uvar64(0); // no falling block it comes from or becomes
-            b.uvar(0);
-        };
-        self.send(UPDATE_SUB_CHUNK_BLOCKS, |b| {
-            let [x, y, z] = section.map(|v| v * 16);
-            b.block_pos(x, y, z);
-            b.uvar(list.len() as u32);
-            for &(at, state, _) in &list {
-                put(b, at, hashes[state as usize]);
-            }
-            b.uvar(list.iter().filter(|l| l.2).count() as u32);
-            for &(at, state, _) in list.iter().filter(|l| l.2) {
-                put(b, at, liquid(state));
-            }
-        });
+        let falls = &mut self.falls;
+        let entities = &self.entities;
+        let fall = |at| if falls.is_empty() { None } else { falls.remove(&at).filter(|f| entities.contains_key(&f.0)) };
+        let mut blocks: Vec<_> = list.iter().map(|b| b.0).map(fall).zip(&list).map(|(fall, &(at, state, _))| Told { fall, ..Told::new(at, hashes[state as usize]) }).collect();
+        let mut layers: Vec<_> = list.iter().filter(|l| l.2).map(|&(at, state, _)| Told::new(at, liquid(state))).collect();
+        self.send(UPDATE_SUB_CHUNK_BLOCKS, |b| put_together(b, section, &mut blocks, &mut layers));
     }
 }
 

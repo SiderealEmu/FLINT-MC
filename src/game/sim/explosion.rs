@@ -267,7 +267,8 @@ impl Sim {
                 }
             }
         }
-        self.send_block_changes();
+        // (The blocks go out with all others that change in this tick, as vanilla's do: of a thousand TNT
+        // a hundred blow up in one tick, and each told of its own would be told of the same rock again.)
         let small = power < 2.0 || mode == Mode::Keep;
         // (`Level.explode`: a silent source's blast makes no sound.)
         let silent = special.silent || source.is_some_and(|id| self.is_silent(id));

@@ -36,6 +36,7 @@ mod ahead;
 mod blockfx;
 mod border;
 mod bundle;
+mod churn;
 pub(in crate::bedrock) mod cmd;
 mod cmdlist;
 mod come_back;
@@ -570,6 +571,7 @@ struct Conn {
     border: border::View,
     /// Device-aware tuning: view distance, chunk pacing, mob update rate (conn/tune.rs).
     tune: tune::Tune,
+    churn: churn::Churn,
     /// The client was told to spawn and got the creative and crafting lists.
     spawn_sent: bool,
     /// It was shown the world before it asked, and has not said yet that it is in.
@@ -941,6 +943,7 @@ impl Conn {
             park: None,
             cleanup,
             tune,
+            churn: Default::default(),
             split: split::Split::default(),
             came_by: String::new(),
             told_alone: None,
@@ -3493,17 +3496,35 @@ impl Conn {
     /// Tell of what the client's chunks leave out. (It is all plain rock.)
     fn tell_bared(&mut self, list: Vec<crate::game::SectionChange>) {
         for s in list {
-            // (Something else may be shown in its place.)
-            let (own, rock): (Vec<_>, Vec<_>) = s.blocks.iter().map(|b| (s.pos(b.0), b.1, b.2)).partition(|&(at, state, layer)| {
-                layer || self.shown_at(at, state) != state || self.mirages.lights.contains_key(&at) || self.falls.contains_key(&at)
-            });
-            for (at, state, layer) in own {
-                self.block_changed(at, state, layer);
-            }
-            if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
-                self.blocks_of_section(s.section, rock);
-            }
+            self.changed_together(&s);
         }
+    }
+
+    /// Blocks of one cube, in one packet but for those of which there is more to tell.
+    fn changed_together(&mut self, s: &crate::game::SectionChange) {
+        if !self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+            // (Nobody digs there any more.)
+            for &(at, state, _) in &s.blocks {
+                let [x, y, z] = s.pos(at);
+                self.block_changed_crack(x, y, z, state);
+            }
+            return;
+        }
+        let (own, plain): (Vec<_>, Vec<_>) = s.blocks.iter().map(|b| (s.pos(b.0), b.1, b.2)).partition(|&(at, state, layer)| !self.plainly_told(at, state, layer));
+        for (at, state, layer) in own {
+            self.block_changed(at, state, layer);
+        }
+        self.blocks_of_section(s.section, plain);
+    }
+
+    /// Whether the client only has to hear what the block at a place is now. (Else something else may be
+    /// shown there, it has data, somebody is digging it.)
+    fn plainly_told(&self, at: [i32; 3], state: u16, layer: bool) -> bool {
+        !(layer
+            || self.shown_at(at, state) != state
+            || self.mirages.lights.contains_key(&at)
+            || self.cracking.contains(at.into())
+            || crate::world::encode::bedrock_block_actor(at[0], at[1], at[2], state, None).is_some())
     }
 
     /// Runs after every turn of the connection's loop: near its player's eyes the client knows all
@@ -3528,25 +3549,19 @@ impl Conn {
         self.heads.changed = true;
         let frames = &self.decor.frame_at;
         let own_way = self.split.sub != 0
+            || !self.falls.is_empty()
             || !self.mirages.no_blocks()
             || !self.mirages.lights.is_empty() && m.any(|at| self.mirages.lights.contains_key(&at))
             || self.border.covers(m)
             || !self.cracking.is_empty() && m.any(|[x, y, z]| self.cracking.contains((x, y, z)))
             || !frames.is_empty() && m.any(|[x, y, z]| frames.contains_key(&(x, y, z)));
+        self.draw_churned(m);
         if own_way {
             for s in &m.sections {
-                for &(at, state, layer) in &s.blocks {
-                    self.block_changed(s.pos(at), state, layer);
-                }
+                self.changed_together(s);
             }
+            self.falls.clear();
             return;
-        }
-        // (These two ways of saying it go together: the second changes nothing.)
-        for (at, (id, landed)) in std::mem::take(&mut self.falls) {
-            if self.entities.contains_key(&id) && self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
-                let state = self.world.get_block(at[0], at[1], at[2]);
-                self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, at, data::java_to_bedrock()[state as usize], id, landed));
-            }
         }
         let shared = m.bedrock.get_or_init(|| super::blocks::Shared::new(&m.sections));
         let level = self.compression.then_some(self.cfg.compression_level);
@@ -3617,6 +3632,7 @@ impl Conn {
         self.pending_mobs.clear();
         self.late.clear();
         self.tune.throttle.clear();
+        self.churn.clear();
         self.cracking.clear();
         // A change to the dimension the client is in does nothing there. So between two that
         // are one to it (a data pack's own that looks like the Nether, and the Nether) it
