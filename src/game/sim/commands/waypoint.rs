@@ -94,6 +94,7 @@ struct Conn {
 }
 
 /// A transmitter's state this tick.
+#[derive(PartialEq)]
 struct Tx {
     id: i32,
     uuid: Uuid,
@@ -122,6 +123,7 @@ impl IconNow {
 }
 
 /// A receiver's state this tick.
+#[derive(PartialEq)]
 struct Rx {
     id: i32,
     pos: [f64; 3],
@@ -154,6 +156,8 @@ struct Away {
     dim: Dim,
     work: Arc<Later>,
     done: Arc<Mutex<Option<(LevelWaypoints, Outbox)>>>,
+    /// What it goes by.
+    sides: Arc<(Vec<Tx>, Vec<Rx>)>,
 }
 
 #[derive(Default)]
@@ -714,6 +718,36 @@ impl Sim {
         }
     }
 
+    /// Of a player: as a transmitter (a range of 0: they are none), how far they receive, and how far they see if they do.
+    #[inline]
+    fn waypoint_side(&self, p: &Player) -> (Side, f64, Option<i32>) {
+        let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
+        let receive = p.attr(39);
+        // Crouching multiplies the transmit range by zero (`waypoint_transmit_range_crouch`).
+        // A player who stops receiving stops transmitting too (vanilla `removePlayer`
+        // untracks them).
+        let range = if p.env.sneaking || !(receive > 0.0) || p.age == 0 { 0.0 } else { p.attr(attribute::WAYPOINT_TRANSMIT_RANGE) };
+        // The receiver's chunk tracking view; a Java client's first wait for its view
+        // distance (it comes right after joining).
+        ((pos, p.gamemode == 3, range), receive, if receive > 0.0 { self.chunk_view(p) } else { None })
+    }
+
+    /// Whether `waypoint_sides` would still be these. (Who changes an icon, a team or who sees whom takes the
+    /// connections back, `Waypoints::levels`: that is not looked at.)
+    fn waypoint_sides_are(&self, sides: &(Vec<Tx>, Vec<Rx>)) -> bool {
+        let (mut txs, mut rxs) = (sides.0.iter(), sides.1.iter());
+        for (&id, p) in self.players.iter().filter(|(_, p)| !p.body_gone()) {
+            let (side, receive, view) = self.waypoint_side(p);
+            let sends = side.2 <= 0.0 || txs.next().is_some_and(|t| t.id == id && (t.pos, t.spectator, t.range) == side && t.walks == p.vehicle.is_none());
+            let receives = view.is_none_or(|view| rxs.next().is_some_and(|r| r.id == id && (r.pos, r.spectator, r.range, r.view) == (side.0, side.1, receive, view)));
+            if !sends || !receives {
+                return false;
+            }
+        }
+        // (Mobs that are on the bar are few, if there are any.)
+        rxs.next().is_none() && (txs.next().is_none() || *sides == self.waypoint_sides())
+    }
+
     /// The transmitters and receivers this tick.
     fn waypoint_sides(&self) -> (Vec<Tx>, Vec<Rx>) {
         let mut tx = Vec::new();
@@ -723,21 +757,13 @@ impl Sim {
             if p.body_gone() {
                 continue;
             }
-            let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-            let spectator = p.gamemode == 3;
-            // Crouching multiplies the transmit range by zero (`waypoint_transmit_range_crouch`).
-            let range = if p.env.sneaking { 0.0 } else { p.attr(attribute::WAYPOINT_TRANSMIT_RANGE) };
-            let receive = p.attr(39);
-            // A player who stops receiving stops transmitting too (vanilla `removePlayer`
-            // untracks them).
-            if range > 0.0 && receive > 0.0 && p.age > 0 {
+            let (side, receive, view) = self.waypoint_side(p);
+            let (pos, spectator, range) = side;
+            if range > 0.0 {
                 let icon = p.extra.compound("locator_bar_icon").map(Icon::from_nbt).unwrap_or_default();
                 tx.push(Tx { id, uuid: p.snap.uuid, pos, spectator, range, icon: self.waypoint_icon(id, &icon), walks: p.vehicle.is_none() });
             }
-            // The receiver's chunk tracking view; a Java client's first wait for its view
-            // distance (it comes right after joining).
-            let Some(view) = self.chunk_view(p) else { continue };
-            if receive > 0.0 {
+            if let Some(view) = view {
                 rx.push(Rx { id, pos, spectator, range: receive, view, cannot_see: p.cannot_see.clone(), follows: p.snap.edition == Edition::Java && !spectator });
             }
         }
@@ -835,27 +861,52 @@ impl Sim {
         self.send_waypoints(out);
     }
 
-    /// The same by a helper, while the players have their turns: `waypoints_told` sends what comes of it.
-    /// (With few players it is done here and now.)
-    pub(in crate::game::sim) fn waypoints_begin(&mut self) {
-        if self.knows().is_some() || !self.rules.bool("locator_bar") || self.players.len() < FEW || crew().helpers() == 0 {
+    /// Whether a helper does it (not with few players).
+    fn waypoints_by_helper(&self) -> bool {
+        self.knows().is_none() && self.rules.bool("locator_bar") && self.players.len() >= FEW && crew().helpers() > 0
+    }
+
+    /// The same by a helper, if there is one, as soon as those who ride have moved: it takes about as long as all
+    /// that is still to come in the tick. `waypoints_told` sends what comes of it.
+    pub(in crate::game::sim) fn waypoints_soon(&mut self) {
+        if self.waypoints_by_helper() {
+            self.waypoints_begin();
+        }
+    }
+
+    /// At the end of the level's tick: whoever was moved or changed since `waypoints_soon` (by a command block,
+    /// for one) has it done once more.
+    pub(in crate::game::sim) fn waypoints_settle(&mut self) {
+        let begun = if self.waypoints_by_helper() { self.cmd.waypoints.away.iter().find(|a| a.dim == self.dim()).map(|a| a.sides.clone()) } else { None };
+        if begun.is_none_or(|b| !self.waypoint_sides_are(&b)) {
+            // (What was found out early goes out first: the second time it may be sent at once. Areas have no helper
+            // at it, and asking would put them together.)
+            if self.knows().is_none() {
+                self.waypoints_told();
+            }
+            self.waypoints_begin();
+        }
+    }
+
+    fn waypoints_begin(&mut self) {
+        if !self.waypoints_by_helper() {
             return self.tick_waypoints();
         }
         let mut out = Outbox::default();
         self.waypoint_leave_levels(&mut out);
         self.send_waypoints(out);
-        let (dim, (txs, rxs)) = (self.dim(), self.waypoint_sides());
+        let (dim, sides) = (self.dim(), Arc::new(self.waypoint_sides()));
         let Some(bodies) = self.bodies().kept() else { return self.tick_waypoints() };
         let level = self.cmd.waypoints.take_level(dim);
         let done = Arc::new(Mutex::new(None));
-        let (job, to) = (Mutex::new(Some((level, txs, rxs, bodies))), done.clone());
+        let (job, to) = (Mutex::new(Some((level, sides.clone(), bodies))), done.clone());
         let work = crew().soon(1, move |_| {
-            let Some((mut level, txs, rxs, bodies)) = job.lock().take() else { return };
+            let Some((mut level, sides, bodies)) = job.lock().take() else { return };
             let mut out = Outbox::default();
-            level.update(&txs, &rxs, &bodies, &mut out);
+            level.update(&sides.0, &sides.1, &bodies, &mut out);
             *to.lock() = Some((level, out));
         });
-        self.cmd.waypoints.away.push(Away { dim, work, done });
+        self.cmd.waypoints.away.push(Away { dim, work, done, sides });
     }
 
     /// What helpers have found out for the locator bars goes out. (Before somebody goes to another level, too:
@@ -1017,6 +1068,65 @@ mod tests {
     use crate::game::sim::environment_tests::join;
     use crate::game::sim::redstone_tests::sim;
 
+    /// The bar is switched off, or nobody knows any more who is shown whose body, after the helper has begun:
+    /// what it says then goes out before what is newer.
+    #[test]
+    fn what_was_found_out_early_is_sent_before_what_is_newer() {
+        for off in [true, false] {
+            let mut t = sim("waypoint-late");
+            let mut clients = BTreeMap::new();
+            for i in 0..3 {
+                let (id, q) = join(&mut t, [i as f64 * 20.0, -60.0, 0.0]);
+                let p = t.players.get_mut(&id).unwrap();
+                (p.view, p.age) = (10, 1);
+                clients.insert(id, (q, HashMap::<Uuid, WaypointKind>::new()));
+            }
+            let first = *clients.keys().next().unwrap();
+            for tick in 0..20 {
+                t.players.values_mut().for_each(|p| p.snap.pos.x += 3.0);
+                t.track_players();
+                t.waypoints_soon();
+                assert!(!t.cmd.waypoints.away.is_empty(), "a helper has begun");
+                let late = tick % 5 == 4;
+                if late && off {
+                    t.console_command("gamerule locator_bar false", true);
+                } else if late {
+                    t.take_body(first);
+                    assert!(t.bodies().kept().is_none());
+                    t.players.get_mut(&first).unwrap().snap.pos.x += 7.0;
+                }
+                t.waypoints_settle();
+                t.waypoints_told();
+                for (&id, (q, shown)) in clients.iter_mut() {
+                    while let Ok(e) = q.try_recv() {
+                        let Event::Cmd(c) = &*e else { continue };
+                        let CmdEvent::Waypoints { batch, picks } = &**c else { continue };
+                        for m in picks.iter().map(|&i| &batch.msgs[i as usize]) {
+                            match (m.op, &m.body) {
+                                (0, Some((_, k))) => _ = shown.insert(m.uuid, *k),
+                                (1, None) => _ = shown.remove(&m.uuid).expect("it was shown"),
+                                (2, Some((_, k))) => *shown.get_mut(&m.uuid).expect("it is shown") = *k,
+                                _ => panic!("an operation nobody knows"),
+                            }
+                        }
+                    }
+                    if late && off {
+                        assert!(shown.is_empty(), "tick {tick}: dots stay without a bar: {shown:?}");
+                        continue;
+                    }
+                    for p in t.players.values().filter(|p| p.snap.id != id) {
+                        let b = block_of([p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
+                        let Some(WaypointKind::Block(s)) = shown.get(&p.snap.uuid) else { panic!("tick {tick}: {:?} for {b:?}", shown.get(&p.snap.uuid)) };
+                        assert!((0..3).map(|k| (s[k] - b[k]).abs()).sum::<i32>() <= 2, "tick {tick}: {s:?} for {b:?}");
+                    }
+                }
+                if late && off {
+                    t.console_command("gamerule locator_bar true", true);
+                }
+            }
+        }
+    }
+
     /// What a client shows after its updates: every other player where they are, as exactly
     /// as its view allows, in the colour they had when they were tracked. Where a client has
     /// the body of someone who walks, the block may be an older one as long as the client goes
@@ -1027,7 +1137,7 @@ mod tests {
         let mut r = fastrand::Rng::with_seed(3);
         let mut rx = BTreeMap::new();
         let far = 1200.0;
-        let (mut heading, mut behind, mut exact) = (HashMap::new(), 0, 0);
+        let (mut heading, mut behind, mut exact, mut again) = (HashMap::new(), 0, 0, 0);
         for i in 0..12 {
             let (id, q) = join(&mut t, [(r.f64() - 0.5) * far, -60.0, (r.f64() - 0.5) * far]);
             let p = t.players.get_mut(&id).unwrap();
@@ -1089,12 +1199,30 @@ mod tests {
                 }
             }
             t.track_players();
-            // By a helper every other time: who moves before it is told changes nothing of what it says.
-            if tick % 2 == 0 {
-                t.waypoints_begin();
-                t.waypoints_told();
-            } else {
+            // By a helper two times in three, and then something changes at times before the level's tick is over.
+            if tick % 3 == 0 {
                 t.tick_waypoints();
+            } else {
+                t.waypoints_soon();
+                if !rest && tick % 3 == 2 && r.u8(0..4) == 0 {
+                    let id = *rx.keys().nth(r.usize(0..rx.len())).unwrap();
+                    let p = t.players.get_mut(&id).unwrap();
+                    match r.u8(0..5) {
+                        0 => (p.snap.pos.x, p.snap.pos.z) = ((r.f64() - 0.5) * 300.0, (r.f64() - 0.5) * 300.0),
+                        1 => p.gamemode = if p.gamemode == 3 { 1 } else { 3 },
+                        2 => p.env.sneaking = !p.env.sneaking,
+                        3 => {
+                            t.console_command(&format!("waypoint modify p{id} style set late{tick}"), true);
+                        }
+                        _ => {
+                            let hide = p.hidden.is_none().then_some(SeenBy::Nobody);
+                            t.plug_hide(id, hide);
+                        }
+                    }
+                    again += 1;
+                }
+                t.waypoints_settle();
+                t.waypoints_told();
             }
             for (&id, (q, shown)) in rx.iter_mut() {
                 while let Ok(e) = q.try_recv() {
@@ -1149,7 +1277,7 @@ mod tests {
                 }
             }
         }
-        assert!(behind > 1000 && exact > 1000, "both happen: {behind} {exact}");
+        assert!(behind > 1000 && exact > 1000 && again > 100, "all of it happens: {behind} {exact} {again}");
     }
 
     /// `LevelWaypoints::update` the way vanilla goes about it: whoever moved looks at everyone,
