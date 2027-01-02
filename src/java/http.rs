@@ -18,11 +18,14 @@ use tokio::net::TcpStream;
 
 /// The folder part of the pack's address: `http://<host>:<port>/flint-pack/<sha1>.zip`.
 const PATH: &str = "flint-pack";
+/// How long a request may take to come, all of it.
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// A request's head is a few hundred bytes; anything much longer is not one of ours.
 const MAX_HEAD: usize = 8192;
 /// How long a download of the pack may take.
 const LONGEST: Duration = Duration::from_secs(3600);
+/// How long a piece of it may wait for room on the line.
+const STANDS_STILL: Duration = Duration::from_secs(120);
 
 /// The pack's address for a client that connected to `host`:`port` (what its handshake
 /// says it dialled), or None when the handshake names nothing usable.
@@ -52,17 +55,23 @@ pub async fn is_request(sock: &TcpStream) -> bool {
     false
 }
 
-/// Answer one request and close: the pack for its own address, 404 for anything else.
-pub async fn serve(mut sock: TcpStream) -> io::Result<()> {
+/// A request's head, or None if it is none.
+async fn read_head(sock: &mut TcpStream) -> io::Result<Option<Vec<u8>>> {
     let mut head = Vec::with_capacity(512);
     let mut buf = [0u8; 1024];
     while !head.windows(4).any(|w| w == b"\r\n\r\n") {
-        let n = tokio::time::timeout(TIMEOUT, sock.read(&mut buf)).await.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "http request timeout"))??;
+        let n = sock.read(&mut buf).await?;
         if n == 0 || head.len() + n > MAX_HEAD {
-            return Ok(());
+            return Ok(None);
         }
         head.extend_from_slice(&buf[..n]);
     }
+    Ok(Some(head))
+}
+
+/// Answer one request and close: the pack for its own address, 404 for anything else.
+pub async fn serve(mut sock: TcpStream) -> io::Result<()> {
+    let Some(head) = tokio::time::timeout(TIMEOUT, read_head(&mut sock)).await?? else { return Ok(()) };
     let head = String::from_utf8_lossy(&head);
     let mut words = head.lines().next().unwrap_or("").split(' ');
     let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
@@ -92,7 +101,7 @@ async fn send(sock: &mut TcpStream, zip: &Cold) -> io::Result<()> {
     const PIECE: usize = 64 << 10;
     let mut line = crate::net::line::Line::default();
     for from in (0..zip.len()).step_by(PIECE) {
-        sock.write_all(&zip.part(from, PIECE)?).await?;
+        tokio::time::timeout(STANDS_STILL, sock.write_all(&zip.part(from, PIECE)?)).await??;
         line.busy(sock, "A player");
     }
     Ok(())
@@ -101,6 +110,36 @@ async fn send(sock: &mut TcpStream, zip: &Cold) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two ends of a connection.
+    async fn line() -> (TcpStream, TcpStream) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        (client, listener.accept().await.unwrap().0)
+    }
+
+    /// Whoever asks gets an answer, and a request has to be there in time as a whole.
+    #[tokio::test]
+    async fn a_request_comes_in_time() {
+        let (mut client, server) = line().await;
+        client.write_all(b"GET /other HTTP/1.1\r\n").await.unwrap();
+        let answering = tokio::spawn(serve(server));
+        client.write_all(b"Host: a\r\n\r\n").await.unwrap();
+        let mut said = String::new();
+        client.read_to_string(&mut said).await.unwrap();
+        assert!(said.starts_with("HTTP/1.1 404 "), "{said}");
+        answering.await.unwrap().unwrap();
+
+        let (mut client, server) = line().await;
+        let answering = tokio::spawn(serve(server));
+        let began = std::time::Instant::now();
+        while !answering.is_finished() {
+            assert!(began.elapsed() < TIMEOUT + Duration::from_secs(5), "it is still waited for");
+            let _ = client.write_all(b"a").await;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        assert_eq!(answering.await.unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
+    }
 
     #[test]
     fn the_pack_address_is_where_the_client_connected() {
