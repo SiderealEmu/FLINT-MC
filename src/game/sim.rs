@@ -4160,6 +4160,9 @@ impl Sim {
         } else {
             self.tick_frozen_entities();
         }
+        if !area {
+            self.waypoints_soon();
+        }
         self.refresh_tickers();
         if runs {
             self.changes_by(Some(crate::plugin::BlockCause::Piston));
@@ -4183,7 +4186,7 @@ impl Sim {
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         if !area {
-            self.waypoints_begin();
+            self.waypoints_settle();
         }
     }
 
@@ -4216,7 +4219,7 @@ impl Sim {
             if quiet.binary_search(&id).is_err() && !self.trip_goes_on(id) && self.has_land(id) {
                 let by_x = &by_x[near].1;
                 #[cfg(test)]
-                let foreseen = self.foresee_turn(id, by_x);
+                let foreseen = self.foresee_turn(id);
                 let began = self.turn_begins(id);
                 self.doing(id, |s| {
                     s.sleep_tick(id);
