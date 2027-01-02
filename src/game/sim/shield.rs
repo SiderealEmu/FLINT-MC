@@ -253,12 +253,17 @@ impl Sim {
             if let Some(p) = self.players.get_mut(&id) {
                 damage_item(p, slot, wear.min(u16::MAX as i32) as u16);
                 broke = p.inv.slots[slot].is_empty();
+                // (A Java player goes on using nothing until letting go, as after the last eye of ender.)
+                if let Some(u) = p.using.as_mut().filter(|_| broke && p.snap.edition == Edition::Java) {
+                    u.item = 0;
+                    p.emit.using = None;
+                }
             }
         }
         let mut rests = 0;
         if let (Some(b), Some(attacker)) = (blocked, from.and_then(|f| f.direct_living)) {
             if !kind.is_projectile() {
-                rests = self.block_using_item(id, attacker, &stack, &ba, b >= amount);
+                rests = self.block_using_item(id, attacker, &stack, &ba, b >= amount, broke);
             }
         }
         blocked.map(|amount| Blocked { amount, sound, broke, rests })
@@ -267,7 +272,7 @@ impl Sim {
     /// `Player.blockUsingItem`: a hit that got through pushes the defender (as vanilla's
     /// `blockedByItem` does), and an axe puts the shield on cooldown and lowers it:
     /// for how many ticks.
-    fn block_using_item(&mut self, id: i32, attacker: i32, stack: &ItemStack, ba: &BlocksAttacks, fully: bool) -> i32 {
+    fn block_using_item(&mut self, id: i32, attacker: i32, stack: &ItemStack, ba: &BlocksAttacks, fully: bool, broke: bool) -> i32 {
         let Some(apos) = self.entity_pos(attacker) else { return 0 };
         let Some(p) = self.players.get(&id) else { return 0 };
         let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
@@ -301,7 +306,8 @@ impl Sim {
         let own = self.mobs.list.get(&attacker).map_or(0.0, |m| m.b.disables_blocking());
         let seconds = if own > 0.0 { own } else { disable_seconds(&weapon) } * ba.disable_scale;
         let ticks = if seconds > 0.0 { (seconds * 20.0).round() as i32 } else { 0 };
-        if ticks <= 0 {
+        // (Nothing is left to knock aside of a shield that this very blow wore out.)
+        if ticks <= 0 || broke {
             return 0;
         }
         self.start_cooldown(id, &stack, ticks);

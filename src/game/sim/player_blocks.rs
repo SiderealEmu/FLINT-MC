@@ -364,11 +364,16 @@ impl Sim {
             matches!(special(s), Special::Magma | Special::TurtleEgg | Special::Sculk | Special::BrittleIce | Special::Slime)
                 || super::redstone_ore::is_redstone_ore(s)
         };
-        if !(x0..=x1).any(|x| (z0..=z1).any(|z| acts(self.bs([x, y, z])))) {
-            return;
-        }
         let Some(p) = self.players.get(&id) else { return };
-        let (at, state) = self.player_on_pos(pos, width, p.footing());
+        // Who lies in a bed is still held by what they stood on before, since no move of theirs
+        // counts until they get up (`mainSupportingBlockPos`): in that column it looks beside the bed.
+        let (footing, width) = match p.sleep.bed {
+            // (One who joined in bed has stood on nothing yet.)
+            Some(_) if p.melee.footing != Default::default() => (Some(p.melee.footing), p.scaled(crate::game::stance::width(crate::game::stance::pose::STANDING))),
+            _ if (x0..=x1).any(|x| (z0..=z1).any(|z| acts(self.bs([x, y, z])))) => (p.footing(), width),
+            _ => return,
+        };
+        let (at, state) = self.player_on_pos(pos, width, footing);
         let Some(p) = self.players.get_mut(&id) else { return };
         let (careful, stirs) = (p.env.sneaking, p.stirs_blocks());
         match special(state) {

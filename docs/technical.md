@@ -93,6 +93,8 @@ cargo build --release
 ./target/release/flint   # writes flint.toml with defaults on first run
 ```
 
+The downloads are made with `python3 tools/profiled_build.py` instead: it builds a server that counts which code runs how often, has bots play on it for some minutes, and then builds the real one with what was seen, so that busy code lies close together. Ticks are about a tenth shorter that way, and the whole server needs about a tenth less CPU. It takes half an hour on four cores (`rustup component add llvm-tools` first).
+
 ### Vanilla Asset Extraction
 
 Flint ships none of Mojang's files. On first start, it downloads Mojang's official 26.4.1 server jar (~65 MB, once, SHA-1 verified), extracts what it needs into `cache/vanilla-26.4.1/` (~6 MB: structure templates, vanilla data pack, English strings), and deletes the jar. Built-in default player skins (~1 KB each) and vanilla item models (~0.9 MB, for translating resource packs to Bedrock) are fetched lazily from Mojang's client jar when needed.

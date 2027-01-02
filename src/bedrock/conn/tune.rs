@@ -15,6 +15,7 @@ const FIRST_BACKLOG: usize = 128 * 1024;
 /// While chunks wait for the line, changes of the blocks that plugins show go out once in this many
 /// ticks.
 const WITH_CHUNKS: u8 = 10;
+const TICK: Duration = Duration::from_millis(50);
 /// RakNet's window grows by what is confirmed while it is full, so it is kept full.
 const RAKNET_BACKLOG: usize = 256 * 1024;
 /// As much may still wait on the connection when a picture for the screen is sent.
@@ -24,6 +25,24 @@ const PROBE_EVERY: Duration = Duration::from_secs(5);
 /// The same while chunks are on their way, whose pace goes by the answers.
 const PROBE_FILLING: Duration = Duration::from_secs(1);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// How many cubes of 16 blocks the client was asked to draw at once in the tick that began then. (A whole
+/// sea is told of in shares, many of them in a tick.)
+#[derive(Default)]
+struct Drawn {
+    since: Option<Instant>,
+    cubes: usize,
+}
+
+impl Drawn {
+    /// How many more it may be asked for, if it may be `most` in a tick.
+    fn left(&mut self, now: Instant, most: usize) -> usize {
+        if self.since.is_none_or(|t| now - t >= TICK) {
+            (self.since, self.cubes) = (Some(now), 0);
+        }
+        most.saturating_sub(self.cubes)
+    }
+}
 
 /// One connection's tuning state.
 pub(super) struct Tune {
@@ -46,6 +65,7 @@ pub(super) struct Tune {
     probe: Option<Instant>,
     next_probe: Instant,
     unanswered: u8,
+    drawn: Drawn,
     /// The device line was logged.
     pub logged: bool,
     /// Carried over a live update: the view distance the client was last told may differ
@@ -59,12 +79,13 @@ impl Tune {
         self.probe.is_some()
     }
 
-    /// How many cubes of 16 blocks the client may be asked to draw at once. One that is told of what
-    /// changes once in some ticks, because it is weak or does not keep up, hears of more of them in one go
-    /// (40 of a sea with waves), and would stand still for them.
-    fn at_once(&self) -> usize {
+    /// How many cubes of 16 blocks the client may now be asked to draw at once, in one tick altogether.
+    /// One that is told of what changes once in some ticks, because it is weak or does not keep up, hears
+    /// of more of them in one go (40 of a sea with waves), and would stand still for them.
+    fn at_once(&mut self, now: Instant) -> usize {
         let most = if self.tuner.class() == Class::High { 48 } else { 24 };
-        (most / self.tuner.profile().entity_every.max(1) as usize).max(8)
+        let most = (most / self.tuner.profile().entity_every.max(1) as usize).max(8);
+        self.drawn.left(now, most)
     }
 
     /// Whether this client gets every movement as it comes.
@@ -75,7 +96,7 @@ impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, raknet: bool) -> Self {
         let room = if raknet { RAKNET_BACKLOG } else { FIRST_BACKLOG };
         let tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::unknown(), crate::net::tune::is_local(peer));
-        Self { tuner, throttle: Throttle::default(), blocked: false, room, measured: !raknet, held: None, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, logged: false, resumed: false }
+        Self { tuner, throttle: Throttle::default(), blocked: false, room, measured: !raknet, held: None, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, drawn: Drawn::default(), logged: false, resumed: false }
     }
 }
 
@@ -345,7 +366,9 @@ impl Conn {
 
     /// Tell of these places as they are to look now.
     pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
-        let prompt = self.center.map(|c| self.mirages.prompt(&late, self.tune.at_once(), c)).unwrap_or_default();
+        let most = self.tune.at_once(Instant::now());
+        let prompt = self.center.map(|c| self.mirages.prompt(&late, most, c)).unwrap_or_default();
+        self.tune.drawn.cubes += prompt.len();
         let mut list = self.mirages.told(late, true, &self.world);
         self.mirages.tells(list.iter().map(|b| b.0));
         self.show_mirages(&mut list, &prompt);
@@ -373,6 +396,19 @@ impl Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The shares of a whole sea that go out in one tick have together as many cubes drawn at once as one
+    /// wave near the player.
+    #[test]
+    fn a_tick_has_so_many_cubes_drawn_at_once() {
+        let (mut drawn, now) = (Drawn::default(), Instant::now());
+        assert_eq!(drawn.left(now, 48), 48);
+        drawn.cubes += 40;
+        assert_eq!(drawn.left(now + TICK / 5, 48), 8);
+        drawn.cubes += 8;
+        assert_eq!((drawn.left(now + TICK / 2, 48), drawn.left(now + TICK / 2, 24)), (0, 0));
+        assert_eq!(drawn.left(now + TICK, 24), 24);
+    }
 
     #[test]
     fn what_waits_is_a_tenth_of_a_second_of_the_connection() {
