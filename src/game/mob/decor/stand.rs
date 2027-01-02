@@ -573,7 +573,7 @@ impl Behavior for ArmorStand {
         m.no_physics = !has_physics(m);
         if let Some(poses) = c.compound("Pose") {
             for (key, id, default) in POSES {
-                let r = poses.numbers::<3>(key).map_or(default, |r| r.map(|v| v as f32));
+                let r = poses.numbers::<3>(key).map_or(default, |r| r.map(|v| v as f32).map(|v| if v.is_finite() { v % 360.0 } else { 0.0 }));
                 m.data.set(id, Value::Rotations(r));
             }
         }
