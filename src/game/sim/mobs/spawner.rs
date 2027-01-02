@@ -12,7 +12,7 @@
 //! alone, and leaves open whatever players may still change by a step.
 
 use crate::game::sim::areas::Census;
-use super::{Env, Saved};
+use super::Env;
 use crate::game::envattr::{self, Attr};
 use crate::game::mob::spawn::{self, Entry, Group, Level, List, Rand};
 use crate::game::mob::types::{self, Category, Heightmap, MobType};
@@ -22,7 +22,7 @@ use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason, own};
 use crate::game::physics::Aabb;
 use crate::game::rules::Spawning;
 use crate::game::sim::Sim;
-use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby, dist_sqr};
+use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby, close, dist_sqr};
 use crate::world::border::Edges;
 use crate::world::{ChunkPos, Ear, LiveChunk, World, dim::Dim};
 use crate::world::worldgen::rand::Random;
@@ -91,6 +91,24 @@ enum Then {
     Stop,
 }
 
+/// A mob that counts for the mob caps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::game::sim) struct Capped {
+    id: i32,
+    ty: u16,
+    cat: Category,
+    at: [i32; 3],
+}
+
+impl Capped {
+    pub(super) fn of(id: i32, m: &Mob) -> Option<Capped> {
+        if m.removed || m.persistent || m.t.category == Category::Misc || m.b.requires_persistence(m) {
+            return None;
+        }
+        Some(Capped { id, ty: m.ty, cat: m.t.category, at: m.block_pos() })
+    }
+}
+
 /// From this many chunks on the cores look side by side.
 const MANY: usize = if cfg!(test) { 2 } else { 320 };
 /// How many a core takes at a time.
@@ -104,7 +122,7 @@ impl State<'_> {
     /// `ChunkMap.getPlayersCloseForSpawning`: players within 128 blocks of the chunk's
     /// middle (their own chunk is then within 8 of it, so `by_chunk` has them all).
     fn players_near<'a>(players: &'a Nearby, c: (i32, i32)) -> impl Iterator<Item = usize> + 'a {
-        players.by_chunk(c).filter(move |&i| Self::euclid_sqr(c, players.all[i]) < 16384.0)
+        players.by_chunk(c).filter(move |&i| close(c, players.all[i]))
     }
     fn add_local(&mut self, c: (i32, i32), cat: Category) {
         for i in Self::players_near(self.players, c) {
@@ -117,7 +135,7 @@ impl State<'_> {
     }
     /// `LocalMobCapCalculator.canSpawn`.
     fn local_ok(&self, cat: Category, c: (i32, i32)) -> bool {
-        self.players.by_chunk(c).any(|i| self.local[i][cat.index()] < self.most[cat.index()] && Self::euclid_sqr(c, self.players.all[i]) < 16384.0)
+        self.players.by_chunk(c).any(|i| self.local[i][cat.index()] < self.most[cat.index()] && close(c, self.players.all[i]))
     }
     /// `SpawnState.canSpawn`: the spawn potential at the spot stays within the type's budget.
     fn potential_ok(&self, cost: Option<spawn::Cost>, p: [i32; 3]) -> bool {
@@ -189,7 +207,7 @@ impl Sim {
         let reach = SPAWN_CHUNKS.min(self.spawn_reach() + 1);
         let chunk_of = |p: &[f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
         for c in ChunkSet::around(at.iter().map(chunk_of), reach).iter() {
-            if at.iter().any(|&p| State::euclid_sqr(c, p) < 16384.0) {
+            if at.iter().any(|&p| close(c, p)) {
                 self.world.inhabit(ChunkPos { x: c.0, z: c.1 }, EVERY);
             }
         }
@@ -240,36 +258,23 @@ impl Sim {
         let mut costly: Vec<u16> = biomes.iter().flat_map(|b| b.costly()).collect();
         costly.sort_unstable();
         costly.dedup();
-        let counted_mobs = self.mobs.list.seen_of_busy(|_, m, counted| {
-            if m.removed || m.persistent || m.t.category == Category::Misc || m.b.requires_persistence(m) {
-                return;
-            }
-            let p = m.block_pos();
-            let cp = ChunkPos::of_block(p[0], p[2]);
-            let charge = if costly.contains(&m.ty) {
-                let Some(biome) = world.with_loaded_chunk(cp, |c| c.biome(p[0], p[1], p[2])) else { return };
-                biomes[biome as usize].cost(m.ty).map(|c| c.charge)
-            } else if world.is_loaded(cp) {
-                None
-            } else {
-                return;
-            };
-            counted.push((m.t.category, p, charge));
-        });
-        // (Who is near is asked once for all mobs of a chunk.)
+        let capped = self.capped();
+        // (Who is near and whether the chunk is there is asked once for all mobs of a chunk.)
         let mut by_chunk: FxHashMap<(i32, i32), [i32; 8]> = FxHashMap::default();
-        for (cat, p, charge) in counted_mobs {
-            if let Some(charge) = charge {
-                st.add_charge(p, charge);
-            }
-            by_chunk.entry((p[0] >> 4, p[2] >> 4)).or_default()[cat.index()] += 1;
-            st.counts[cat.index()] += 1;
+        for m in &capped {
+            by_chunk.entry((m.at[0] >> 4, m.at[2] >> 4)).or_default()[m.cat.index()] += 1;
         }
-        for (c, there) in by_chunk {
-            for i in State::players_near(&players, c) {
-                st.local[i].iter_mut().zip(there).for_each(|(n, more)| *n += more);
+        by_chunk.retain(|c, _| world.is_loaded(ChunkPos { x: c.0, z: c.1 }));
+        for there in by_chunk.values() {
+            st.counts.iter_mut().zip(there).for_each(|(n, more)| *n += more);
+        }
+        for &Capped { ty, at: p, .. } in capped.iter().filter(|m| costly.contains(&m.ty)) {
+            let biome = world.with_loaded_chunk(ChunkPos::of_block(p[0], p[2]), |c| c.biome(p[0], p[1], p[2]));
+            if let Some(cost) = biome.and_then(|b| biomes[b as usize].cost(ty)) {
+                st.add_charge(p, cost.charge);
             }
         }
+        st.local = players.tally(&by_chunk);
         // The whole level has one limit, whichever area they are in (areas.rs).
         self.mobs.counted = Census { mobs: st.counts, chunks: st.chunk_count };
         let others = self.mobs.census;
@@ -286,16 +291,15 @@ impl Sim {
         let ticking = ChunkSet::around(centers.iter().copied(), view);
         // `collectSpawningChunks`: ticking chunks, shuffled. (Whether a player is close enough and
         // whether it is loaded is seen when its turn comes.)
-        let around = ChunkSet::around(centers, view + 1);
-        let mut chunks: Vec<(i32, i32)> = counted.iter().filter(|&c| around.contains(c)).collect();
-        chunks.sort_unstable();
-        // (Shuffled by their numbers: the cores look through them side by side, neighbours one
-        // after another.)
-        let mut rng = std::mem::take(&mut self.mobs.rng);
-        let mut order: Vec<u32> = (0..chunks.len() as u32).collect();
-        for i in (1..order.len()).rev() {
-            order.swap(i, rng.int(i as i32 + 1) as usize);
+        let around = counted.common(&ChunkSet::around(centers, view + 1));
+        // (Mostly the same as in the last tick.)
+        if self.mobs.spawn_chunks.0 != around {
+            let mut chunks: Vec<(i32, i32)> = around.iter().collect();
+            chunks.sort_unstable();
+            self.mobs.spawn_chunks = (around, Arc::new(chunks));
         }
+        let chunks = self.mobs.spawn_chunks.1.clone();
+        let mut rng = std::mem::take(&mut self.mobs.rng);
         // (Thrown a tick ahead, whether anybody looks what comes of them or not.)
         let dice = self.mobs.next_dice.take().unwrap_or_else(|| rng.u64());
         let next = rng.u64();
@@ -308,8 +312,7 @@ impl Sim {
             // Another dimension's keeps nothing away here.
             if s.dim == self.dim() { [s.pos[0] as f64 + 0.5, s.pos[1] as f64 + 0.5, s.pos[2] as f64 + 0.5] } else { [f64::INFINITY; 3] }
         };
-        let open = self.mobs.chunks.iter().filter(|(c, saved)| matches!(saved, Saved::Loaded { .. }) && ticking.contains(**c)).map(|(&c, _)| c).collect();
-        let open = Arc::new(open);
+        let open = Arc::new(self.mobs.chunks.loaded().common(&ticking));
         let places = Places { env, world: &world, scene: &scene, lv: self.spawn_level(), players: &players, open: &open, biomes: &biomes, spawn_point, dice };
         // Every core looks: which kinds may find a place in which chunk.
         let crew = (chunks.len() >= MANY && !self.mobs.luck.never).then(crew).filter(|c| c.helpers() > 0);
@@ -330,13 +333,25 @@ impl Sim {
         let edits = world.edits();
         let mut out = Vec::new();
         let mut fresh = Vec::new();
-        for i in order {
-            let (i, c) = (i as usize, chunks[i as usize]);
-            // (A plugin that hears of a new mob may change blocks. The rest is asked anew then.)
-            let known = maybe.as_ref().filter(|_| world.edits() == edits).map(|m| m[i].load(Ordering::Relaxed));
-            if known == Some(0) && !cfg!(test) {
-                continue;
+        // Chunks by their numbers: first those where there may be a place, shuffled. (Each draws its own lot,
+        // so that it doesn't matter how many others there are.)
+        let shuffle = |some: &mut [u32]| some.sort_by_cached_key(|&i| {
+            let c = chunks[i as usize];
+            Rng::of(dice, [c.0, c.1, 1]).u64()
+        });
+        let (mut order, mut others): (Vec<u32>, Vec<u32>) = (0..chunks.len() as u32).partition(|&i| maybe.as_ref().is_none_or(|m| m[i as usize].load(Ordering::Relaxed) != 0));
+        shuffle(&mut order);
+        let mut turn = 0;
+        loop {
+            // (A plugin that hears of a new mob may change blocks. All the others are asked anew then.)
+            if turn == order.len() && (cfg!(test) || world.edits() != edits) {
+                shuffle(&mut others);
+                order.append(&mut others);
             }
+            let Some(&i) = order.get(turn) else { break };
+            turn += 1;
+            let (i, c) = (i as usize, chunks[i as usize]);
+            let known = maybe.as_ref().filter(|_| world.edits() == edits).map(|m| m[i].load(Ordering::Relaxed));
             let Some(live) = world.look_in(ChunkPos { x: c.0, z: c.1 }) else { continue };
             let begins = Begin::new(dice, c);
             for &cat in &cats {
@@ -363,6 +378,24 @@ impl Sim {
             drop(scene);
             self.run_mob_actions(env, &region, out);
         }
+    }
+
+    /// Those that count for the mob caps now, lowest id first.
+    fn capped(&mut self) -> Vec<Capped> {
+        let list = &self.mobs.list;
+        let all = || list.seen_of_busy(|id, m, out: &mut Vec<Capped>| out.extend(Capped::of(id, m)));
+        let Some((mut capped, touched)) = self.mobs.for_caps.take().and_then(|(mark, c)| Some((c, list.touched.since(mark)?))) else { return all() };
+        if !touched.is_empty() {
+            let mut touched = touched.to_vec();
+            touched.sort_unstable();
+            touched.dedup();
+            capped.retain(|m| touched.binary_search(&m.id).is_err());
+            capped.extend(touched.iter().filter_map(|id| Capped::of(*id, list.get(id)?)));
+            capped.sort_unstable_by_key(|m| m.id);
+        }
+        #[cfg(test)]
+        assert_eq!(capped, all(), "a mob changed and nobody noticed");
+        capped
     }
 
     /// The end of `NaturalSpawner.spawnCategoryForPosition`: a mob comes to a place, if the others
@@ -797,9 +830,8 @@ const ANY: u8 = u8::MAX;
 impl Early {
     /// `cats`: who may still come then. Whoever is not among them is not looked for, nor who has
     /// enough of his kind around already.
-    fn begin(crew: &Crew, places: &Places, world: &Arc<World>, players: Arc<Nearby>, open: Arc<ChunkSet>, chunks: Vec<(i32, i32)>, cats: Vec<Category>, dice: u64, st: &State) -> Early {
+    fn begin(crew: &Crew, places: &Places, world: &Arc<World>, players: Arc<Nearby>, open: Arc<ChunkSet>, chunks: Arc<Vec<(i32, i32)>>, cats: Vec<Category>, dice: u64, st: &State) -> Early {
         world.listen(Ear::Spawning);
-        let chunks = Arc::new(chunks);
         let maybe: Arc<Vec<[AtomicU8; 2]>> = Arc::new(chunks.iter().map(|_| [AtomicU8::new(ANY), AtomicU8::new(0)]).collect());
         let mut e = Early {
             dice,
@@ -873,8 +905,8 @@ impl Early {
         let changed = places.world.heard(Ear::Spawning, &mut 0).into_iter().map(|c| (c.x, c.z));
         // (Where mobs cannot be added any more, the search takes another way. Where they can now, it
         // had ended.)
-        let closed = self.open.iter().filter(|&c| !places.open.contains(c));
-        for c in changed.chain(closed) {
+        let closed = self.open.without(places.open);
+        for c in changed.chain(closed.iter()) {
             for x in c.0 - REACH..=c.0 + REACH {
                 for z in c.1 - REACH..=c.1 + REACH {
                     let away = (x - c.0).abs().max((z - c.1).abs());

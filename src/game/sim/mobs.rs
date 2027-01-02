@@ -12,6 +12,7 @@ pub(super) mod spawner;
 mod traders;
 mod withers;
 use crate::game::sim::near::ChunkSet;
+use crate::game::sim::moblist::MobList;
 #[cfg(test)]
 pub(super) use traders::TraderData;
 pub(super) use spawner::spawn_box;
@@ -116,7 +117,7 @@ pub(super) struct Mobs {
     /// Entity region files (opened on first use).
     pub(super) store: Option<Arc<mob::store::Store>>,
     /// Chunks whose saved entities are being read or are in the world.
-    chunks: FxHashMap<(i32, i32), Saved>,
+    chunks: InPlay,
     /// Where the players of this level were when idle mobs were last asked whether they stay.
     pub watched_from: FxHashMap<i32, (i32, i32)>,
     /// The level's random for spawning.
@@ -124,6 +125,12 @@ pub(super) struct Mobs {
     /// The dice of the next tick's natural spawning, and what the crew has found out about it.
     next_dice: Option<u64>,
     pub early_spawns: Option<spawner::Early>,
+    /// The chunks the last natural spawning went through, and the same in order.
+    spawn_chunks: (ChunkSet, Arc<Vec<(i32, i32)>>),
+    /// None of them was to go then (`Sim::removed_mobs`).
+    none_gone: Option<super::moblist::Mark>,
+    /// Those that count for the mob caps, as they were after their last turns.
+    for_caps: Option<(super::moblist::Mark, Vec<spawner::Capped>)>,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
     /// the world: read and written with them (`poi.rs`).
     pub poi: super::meanwhile::Lent<mob::poi::Poi>,
@@ -190,7 +197,7 @@ impl Mobs {
         deal.keyed(&mut self.seen_entities, of, to, |l| &mut l.mobs.seen_entities);
         deal.keyed(&mut self.watched_from, of, to, |l| &mut l.mobs.watched_from);
         deal.keyed(&mut self.piston, of, to, |l| &mut l.mobs.piston);
-        deal.keyed(&mut self.chunks, |c| (deal.land)(*c), to, |l| &mut l.mobs.chunks);
+        deal.keyed(self.chunks.to_deal(), |c| (deal.land)(*c), to, |l| l.mobs.chunks.to_deal());
         self.poi.hand_over(|c| (deal.land)(c), |a, poi| areas::here(to, a).mobs.poi.take_over(poi));
         self.raids.hand_over(deal, to);
         for l in to.iter_mut().flatten() {
@@ -205,6 +212,7 @@ impl Mobs {
     pub(super) fn look_again(&mut self) {
         self.kept = None;
         self.early_spawns = None;
+        self.for_caps = None;
         self.sight = Default::default();
     }
 
@@ -293,6 +301,53 @@ enum Saved {
     Loaded {
         had: bool,
     },
+}
+
+/// The chunks whose saved entities are being read or are in the world.
+#[derive(Default)]
+struct InPlay {
+    all: FxHashMap<(i32, i32), Saved>,
+    /// Those whose entities are in the world; None: to be looked up.
+    loaded: Option<ChunkSet>,
+}
+
+impl std::ops::Deref for InPlay {
+    type Target = FxHashMap<(i32, i32), Saved>;
+    fn deref(&self) -> &Self::Target {
+        &self.all
+    }
+}
+
+impl InPlay {
+    fn insert(&mut self, c: (i32, i32), saved: Saved) {
+        if let Some(l) = &mut self.loaded {
+            match saved {
+                Saved::Loaded { .. } => l.insert(c),
+                Saved::Loading => l.remove(c),
+            }
+        }
+        self.all.insert(c, saved);
+    }
+
+    fn remove(&mut self, c: &(i32, i32)) {
+        if let Some(l) = &mut self.loaded {
+            l.remove(*c);
+        }
+        self.all.remove(c);
+    }
+
+    /// Many come or go at once.
+    fn to_deal(&mut self) -> &mut FxHashMap<(i32, i32), Saved> {
+        self.loaded = None;
+        &mut self.all
+    }
+
+    fn loaded(&mut self) -> &ChunkSet {
+        let look = || self.all.iter().filter(|(_, s)| matches!(s, Saved::Loaded { .. })).map(|(c, _)| *c).collect();
+        #[cfg(test)]
+        assert!(self.loaded.as_ref().is_none_or(|l| *l == look()), "a chunk came or went and nobody noticed");
+        self.loaded.get_or_insert_with(look)
+    }
 }
 
 /// The world state a mob tick reads, worked out once per tick.
@@ -2865,19 +2920,43 @@ impl Sim {
     /// Mobs that died, burst or left in the turns of the entities: the block entities do not
     /// meet them any more.
     fn gone_mobs_go(&mut self) {
-        let gone = self.mobs.list.seen_of_busy(|id, m, out| {
-            if m.removed {
-                out.push(id);
-            }
-        });
+        let gone = self.removed_mobs();
         self.mobs_go(&gone);
+    }
+
+    /// The mobs that are to go, lowest id first. Once there was none, only those that were lent out since
+    /// are asked.
+    pub(super) fn removed_mobs(&mut self) -> Vec<i32> {
+        let list = &mut self.mobs.list;
+        let all = |list: &MobList| {
+            list.seen_of_busy(|id, m, out: &mut Vec<_>| {
+                if m.removed {
+                    out.push(id);
+                }
+            })
+        };
+        let gone = match self.mobs.none_gone.and_then(|mark| list.touched.since(mark)) {
+            Some(touched) => {
+                let mut gone: Vec<i32> = touched.iter().copied().filter(|id| list.get(id).is_some_and(|m| m.removed)).collect();
+                gone.sort_unstable();
+                gone.dedup();
+                #[cfg(test)]
+                assert_eq!(gone, all(list), "a mob has gone and nobody noticed");
+                gone
+            }
+            None => all(list),
+        };
+        if gone.is_empty() {
+            self.mobs.none_gone = Some(list.touched.mark());
+        }
+        gone
     }
 
     fn mobs_go(&mut self, gone: &[i32]) {
         if gone.is_empty() {
             return;
         }
-        self.eject_from_removed();
+        self.eject_from(gone);
         for id in gone {
             if let Some(m) = self.mobs.list.remove(id) {
                 // A destroyed mob's scores and team place go with it (commands/scores.rs).
@@ -2897,7 +2976,7 @@ impl Sim {
         due.into_iter().for_each(|id| self.mobs.list.wake(id));
         let refused = std::mem::take(&mut self.mobs.list.rest.refused);
         // One look at them all, on every core: most of them only move.
-        let looks = self.mobs.list.of_busy(|id, m, out| {
+        let looks = self.mobs.list.of_busy(|id, m, out: &mut Vec<_>| {
             let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some() || m.unheard;
             out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !odd && mob::at_rest::may_rest(m) && !refused.has(id)));
         });
@@ -3032,7 +3111,12 @@ impl Sim {
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
         let bedrock = players.iter().any(|w| !w.java);
         let now = self.tick;
-        let mut updates = self.mobs.list.of_busy(|_, m, out| {
+        let caps = !self.players.is_empty();
+        let (mut updates, capped) = self.mobs.list.of_busy(|id, m, (out, capped): &mut (Vec<MobUpdate>, Vec<spawner::Capped>)| {
+            // (Each is looked at here anyhow, so the next tick's spawning need not do it again.)
+            if caps {
+                capped.extend(spawner::Capped::of(id, m));
+            }
             if m.unheard {
                 return;
             }
@@ -3044,6 +3128,7 @@ impl Sim {
             }
             track::Tracker::keep_time(m, now);
         });
+        self.mobs.for_caps = caps.then(|| (self.mobs.list.touched.mark(), capped));
         self.mobs.list.rest.round_ends();
         for u in &mut updates {
             if let MobUpdate::Passengers { id, seats, .. } = u {

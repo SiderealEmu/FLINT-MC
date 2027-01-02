@@ -413,12 +413,12 @@ impl Sim {
 
     /// `Entity.setRemoved` of mobs: whoever rides one that is going gets off.
     pub(super) fn eject_from_removed(&mut self) {
-        let going: Vec<i32> = self.mobs.list.seen_of_busy(|id, m, going| {
-            if m.removed && !m.passengers.is_empty() {
-                going.push(id);
-            }
-        });
-        for v in going {
+        let going = self.removed_mobs();
+        self.eject_from(&going);
+    }
+
+    pub(super) fn eject_from(&mut self, going: &[i32]) {
+        for &v in going {
             for p in self.passengers_of(v) {
                 if self.vehicle_of(p) == Some(v) {
                     self.stop_riding(p);
