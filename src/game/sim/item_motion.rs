@@ -12,6 +12,7 @@
 use super::bed::Live;
 use super::entity_save::UNLIMITED_AGE;
 use super::gameevent::GameCtx;
+use super::item_way::{Currents, plain_way};
 use super::update::{DOWN, P, UPDATE_LIMIT, sturdy};
 use super::*;
 use crate::game::collide::{Snow, Who};
@@ -96,12 +97,13 @@ impl Wet {
     }
 }
 
-/// Where a light entity ticks: the blocks around it, what else stops it (boats), and lists to
-/// fill: one for boxes, and one for the entities that go away.
+/// Where a light entity ticks: the blocks around it, what else stops it (boats), lists to fill
+/// (one for boxes, and one for the entities that go away), and the currents met so far.
 pub(super) struct Room<'a> {
     pub(super) v: Live<'a>,
     pub(super) solids: &'a [Aabb],
     pub(super) boxes: &'a mut Vec<Aabb>,
+    pub(super) currents: &'a mut Currents,
     pub(super) gone: &'a mut Vec<i32>,
 }
 
@@ -169,11 +171,18 @@ fn blocked(v: &dyn BlockView, solids: &[Aabb], who: &Who, area: &Aabb) -> bool {
 
 /// `FluidState.getHeightForCamera`: a source under a block with a sturdy bottom fills its
 /// block to the top.
-fn camera_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 {
+pub(super) fn camera_height(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> f32 {
     if f.is_source() && sturdy(v.block(x, y + 1, z), DOWN) {
         return 1.0;
     }
     motion::fluid_height(v, f, x, y, z)
+}
+
+/// Whether it is the block of water itself, not one that holds some.
+fn is_water_block(state: u16) -> bool {
+    static WATER: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    let water = *WATER.get_or_init(|| registry().block("water").map_or(0, |b| registry().block_index(b.default)));
+    registry().block_index(state) == water
 }
 
 impl Entity {
@@ -241,13 +250,13 @@ impl Entity {
 
     /// `EntityFluidInteraction.update` and `applyCurrentsTo` (fluids push all but falling
     /// blocks). Whether it went into water just now (and it is not its first tick).
-    pub(super) fn update_fluids(&mut self, v: &Live, first_tick: bool, fast_lava: bool) -> bool {
+    pub(super) fn update_fluids(&mut self, v: &Live, currents: &mut Currents, first_tick: bool, fast_lava: bool) -> bool {
         self.wet.1 = false;
         let entered = if self.same_fluids(v) {
             #[cfg(test)]
             let looked = {
                 let was = self.wet;
-                let entered = self.look_for_fluids(v);
+                let entered = self.look_for_fluids(v, currents);
                 (entered, std::mem::replace(&mut self.wet, was).0)
             };
             let entered = self.fluids_stay();
@@ -255,7 +264,7 @@ impl Entity {
             assert_eq!((Some(entered), self.wet.0), looked, "fluids that stayed the same at {:?}", self.pos);
             entered
         } else {
-            let Some(entered) = self.look_for_fluids(v) else { return false };
+            let Some(entered) = self.look_for_fluids(v, currents) else { return false };
             entered
         };
         self.pushed_by_fluids(fast_lava);
@@ -296,7 +305,7 @@ impl Entity {
 
     /// `EntityFluidInteraction.update`. Whether it went into water just now; None if it sits in a boat
     /// that keeps all of it dry.
-    fn look_for_fluids(&mut self, v: &Live) -> Option<bool> {
+    fn look_for_fluids(&mut self, v: &Live, currents: &mut Currents) -> Option<bool> {
         self.wet.2 = Some(Scan { pos: self.pos, dim: v.0.dim, changes: v.0.block_changes() });
         for t in self.wet.0.iter_mut().filter(|t| t.live) {
             if t.height == 0.0 && !t.eyes {
@@ -327,7 +336,8 @@ impl Entity {
                         continue;
                     }
                     let bottom = y as f64;
-                    let top = bottom + motion::fluid_height(v, f, x, y, z) as f64;
+                    let here = currents.at(v, f, [x, y, z]);
+                    let top = bottom + here.height as f64;
                     if top < bb.min[1] {
                         continue;
                     }
@@ -335,11 +345,11 @@ impl Entity {
                     if !t.live {
                         *t = Track { live: true, ..Track::default() };
                     }
-                    if x == ex && z == ez && eye_y >= bottom && eye_y <= bottom + camera_height(v, f, x, y, z) as f64 {
+                    if x == ex && z == ez && eye_y >= bottom && eye_y <= bottom + here.camera as f64 {
                         t.eyes = true;
                     }
                     t.height = (top - entity_y).max(t.height);
-                    let mut flow = motion::flow(v, f, x, y, z);
+                    let mut flow = here.flow;
                     t.cur_height = t.height.max(t.cur_height);
                     if t.cur_height < 0.4 {
                         flow = flow.map(|c| c * t.cur_height);
@@ -530,8 +540,7 @@ impl Entity {
     fn speed_factor(&self, v: &dyn BlockView) -> f32 {
         let here_state = state_at(v, floor3(self.pos));
         let here = motion::speed_factor(here_state);
-        let name = registry().block_of(here_state).name;
-        if name == "water" || name == "bubble_column" || here != 1.0 { here } else { motion::speed_factor(state_at(v, self.pos_below(v))) }
+        if here != 1.0 || mblocks::special(here_state) == Special::BubbleColumn || is_water_block(here_state) { here } else { motion::speed_factor(state_at(v, self.pos_below(v))) }
     }
 
     /// The moves the block effects follow (`applyEffectsFromBlocks()`): this tick's move,
@@ -540,6 +549,86 @@ impl Entity {
         self.moves.clear();
         self.moves.extend(made);
         way::complete(&mut self.moves, old, self.pos);
+    }
+
+    /// The part of `Entity.baseTick` nobody else hears of. None if that was all; else whether an item
+    /// has gone into water.
+    fn base_tick(&mut self, room: &mut Room, fast_lava: bool, min_y: i32) -> Option<bool> {
+        self.extinguish_cooldown -= 1;
+        let first = self.ticks == 1;
+        let splash = self.update_fluids(&room.v, room.currents, first, fast_lava) && self.is_item();
+        let calm = !splash && self.fire <= 0 && self.visual_fire == self.on_fire && self.pos[1] >= (min_y - 64) as f64;
+        (!calm).then_some(splash)
+    }
+
+    /// `Entity.move` at its own speed; `old` is where it was when its tick began.
+    fn goes(&mut self, old: [f64; 3], room: &mut Room) -> Hit {
+        let (made, hit) = self.do_move(&room.v, room.solids, self.vel, room.boxes, false);
+        self.record_moves(old, made);
+        hit
+    }
+
+    /// How far it has fallen once it went `dy` up or down, through water or not (`touched`).
+    fn fallen_by(&self, dy: f64, touched: bool) -> f64 {
+        let fell = if dy < 0.0 { self.fall - dy } else { self.fall };
+        if fell == 0.0 { fell } else { fell * Wet(self.wet.0, touched, None).fall_multiplier() }
+    }
+
+    /// `Sim::light_block_effects` for one that is not burning and has only met air, water and blocks
+    /// that do nothing to it: nobody has to hear of it. False if that is not so, and nothing has
+    /// changed yet.
+    pub(super) fn plain_effects(&mut self, v: &Live) -> bool {
+        if self.no_physics {
+            self.felt_nothing = false;
+            return true;
+        }
+        if self.fire > 0 {
+            return false;
+        }
+        if self.on_ground {
+            let on = state_at(v, self.on_pos(v, 0.2));
+            if mblocks::special(on) != Special::None || super::redstone_ore::is_redstone_ore(on) {
+                return false;
+            }
+        }
+        let way = plain_way(v, &self.moves, self.size());
+        #[cfg(test)]
+        if let Some(touched) = way {
+            self.assert_plain(v, touched);
+        }
+        let Some(touched) = way else { return false };
+        let dy: f64 = self.moves.iter().map(|m| m.to[1] - m.from[1]).sum();
+        let fell = self.fallen_by(dy, self.wet.1 || touched);
+        if self.on_ground && fell > 0.0 {
+            return false;
+        }
+        self.fall = if self.on_ground { 0.0 } else { fell };
+        self.wet.1 |= touched;
+        self.felt_nothing = !touched;
+        self.fire = 0;
+        true
+    }
+
+    /// The long way round finds the same as `plain_way`.
+    #[cfg(test)]
+    fn assert_plain(&self, v: &Live, touched: bool) {
+        struct Long(bool, bool);
+        impl way::Walker for Long {
+            fn alive(&self) -> bool {
+                true
+            }
+            fn fallen(&self) -> f64 {
+                0.0
+            }
+            fn meet(&mut self, met: &Met) {
+                self.0 |= met.fluid.is_some();
+                let plain = super::projectile::blocks::leaves_shots_alone(met.state) || met.fluid.is_some_and(|f| f.is_water()) || mfluid::of(met.state).is_water();
+                self.1 |= !plain || met.special != Special::None || met.breaks_fall;
+            }
+        }
+        let mut long = Long(false, false);
+        way::walk(v, &self.moves, [self.size(), self.size()], &mut long);
+        assert_eq!((long.0, long.1), (touched, false), "what {:?} meet at {:?}", self.moves, self.pos);
     }
 
     /// The ground friction after a move: `getAirDrag()` times the friction of the block
@@ -553,12 +642,14 @@ impl Sim {
     /// `Entity.baseTick` of an item or orb: fluids, burning, the void, the burning flag.
     /// Whether it is still there.
     fn item_base_tick(&mut self, id: i32, room: &mut Room) -> bool {
-        let fast_lava = self.fast_lava();
-        let min_y = self.dim().min_y();
+        let (fast_lava, min_y) = (self.fast_lava(), self.dim().min_y());
         let Some(e) = self.entities.get_mut(&id) else { return false };
-        e.extinguish_cooldown -= 1;
-        let first = e.ticks == 1;
-        if e.update_fluids(&room.v, first, fast_lava) && e.is_item() {
+        e.base_tick(room, fast_lava, min_y).is_none_or(|splash| self.item_base_told(id, splash, min_y, room))
+    }
+
+    /// The rest of it after `Entity::base_tick`, if there is any.
+    fn item_base_told(&mut self, id: i32, splash: bool, min_y: i32, room: &mut Room) -> bool {
+        if splash {
             self.item_splash(id);
         }
         let in_lava = self.entities.get(&id).is_some_and(|e| e.wet.in_lava());
@@ -576,16 +667,22 @@ impl Sim {
 
     /// `ItemEntity.tick`.
     pub(super) fn tick_item(&mut self, id: i32, room: &mut Room) {
-        if self.entities.get(&id).is_some_and(|e| matches!(&e.body, Body::Item { stack, .. } if stack.is_empty())) {
+        let (fast_lava, min_y, shown) = (self.fast_lava(), self.dim().min_y(), self.passes_are_watched());
+        // (It is looked up once, and again after whatever others hear of: that is rare.)
+        let Some(mut e) = self.entities.get_mut(&id) else { return };
+        if matches!(&e.body, Body::Item { stack, .. } if stack.is_empty()) {
             self.remove_light(id);
             room.gone.push(id);
             return;
         }
-        if !self.item_base_tick(id, room) {
-            return;
+        if let Some(splash) = e.base_tick(room, fast_lava, min_y) {
+            if !self.item_base_told(id, splash, min_y, room) {
+                return;
+            }
+            let Some(again) = self.entities.get_mut(&id) else { return };
+            e = again;
         }
         let speed = fastrand::f32() * 0.2 + 0.1;
-        let Some(e) = self.entities.get_mut(&id) else { return };
         if let Body::Item { pickup_delay, .. } = &mut e.body
             && *pickup_delay > 0
             && *pickup_delay != 32767
@@ -608,36 +705,51 @@ impl Sim {
         let h2 = e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2];
         if e.on_ground && !(h2 > 1.0e-5_f32 as f64) && (e.ticks as i64 + id as i64) % 4 != 0 {
             // A resting item feels the blocks of its last move again.
-            self.light_block_effects(id, &room.v);
+            if shown || !e.plain_effects(&room.v) {
+                self.light_felt_on_way(id, &room.v);
+                let Some(again) = self.entities.get_mut(&id) else { return };
+                e = again;
+            }
         } else {
-            self.light_move(id, old, room);
-            let Some(e) = self.entities.get_mut(&id) else { return };
+            let bounced = e.goes(old, room).bounced;
+            if bounced.is_some() || shown || !e.plain_effects(&room.v) {
+                self.item_bounced(id, bounced);
+                self.light_felt_on_way(id, &room.v);
+                let Some(again) = self.entities.get_mut(&id) else { return };
+                e = again;
+            }
             let ground = e.ground_friction(&room.v) as f64;
             let factor = e.speed_factor(&room.v) as f64;
             e.vel = [e.vel[0] * ground, e.vel[1] * AIR_DRAG as f64, e.vel[2] * ground];
             if e.on_ground && e.vel[1] < 0.0 {
                 e.vel[1] *= -0.5;
             }
-            self.item_settles(id, old, h2, factor, ground);
+            if e.on_ground && e.pos == old {
+                self.item_settles(id, old, h2, factor, ground);
+                let Some(again) = self.entities.get_mut(&id) else { return };
+                e = again;
+            } else {
+                e.rest = None;
+            }
         }
-        let Some(e) = self.entities.get(&id) else { return };
         let moved = floor3(old) != floor3(e.pos);
         if e.ticks % if moved { 2 } else { 40 } == 0 && e.mergable() {
             self.merge_item(id, room.gone);
+            let Some(again) = self.entities.get_mut(&id) else { return };
+            e = again;
         }
-        let fast_lava = self.fast_lava();
-        let Some(e) = self.entities.get_mut(&id) else { return };
         if e.age != UNLIMITED_AGE {
             e.age += 1;
         }
-        let splash = e.update_fluids(&room.v, false, fast_lava);
+        let splash = e.update_fluids(&room.v, room.currents, false, fast_lava);
         // (Vanilla says where it is every tick that it is in a fluid: `light_tracker.rs`.)
         let wet = e.wet.is_in(WATER) || e.wet.is_in(LAVA);
         e.told.due |= std::mem::replace(&mut e.told.wet, wet) != wet || len2([e.vel[0] - before[0], e.vel[1] - before[1], e.vel[2] - before[2]]) > 0.01;
+        let old_enough = e.age >= DESPAWN_AGE;
         if splash {
             self.item_splash(id);
         }
-        if self.entities.get(&id).is_some_and(|e| e.age >= DESPAWN_AGE) {
+        if old_enough {
             if !self.plugin_despawn(id) {
                 if let Some(e) = self.entities.get_mut(&id) {
                     e.age = 0;
@@ -852,12 +964,14 @@ impl Sim {
     /// `Entity.move` at its own speed, then `applyEffectsFromBlocks`; `old` is where it was when
     /// its tick began. What the move ran into, or none if the entity is gone.
     pub(super) fn light_move(&mut self, id: i32, old: [f64; 3], room: &mut Room) -> Option<Hit> {
+        let shown = self.passes_are_watched();
         let e = self.entities.get_mut(&id)?;
-        let vel = e.vel;
-        let (made, hit) = e.do_move(&room.v, room.solids, vel, room.boxes, false);
-        e.record_moves(old, made);
+        let hit = e.goes(old, room);
+        if hit.bounced.is_none() && !shown && e.plain_effects(&room.v) {
+            return Some(hit);
+        }
         self.item_bounced(id, hit.bounced);
-        self.light_block_effects(id, &room.v);
+        self.light_felt_on_way(id, &room.v);
         self.entities.contains_key(&id).then_some(hit)
     }
 
@@ -920,6 +1034,15 @@ impl Sim {
     /// it alight and hurt it, water and rain put it out (sim/entity_fire.rs). Last its fall:
     /// a resting item feels the last bit of it up to three times, as in vanilla.
     fn light_block_effects(&mut self, id: i32, v: &Live) {
+        let shown = self.passes_are_watched();
+        let Some(e) = self.entities.get_mut(&id) else { return };
+        if shown || !e.plain_effects(v) {
+            self.light_felt_on_way(id, v);
+        }
+    }
+
+    /// All of that, where there is more to it than `Entity::plain_effects` knows.
+    fn light_felt_on_way(&mut self, id: i32, v: &Live) {
         let Some(e) = self.entities.get_mut(&id) else { return };
         e.felt_nothing = false;
         if e.no_physics {
@@ -963,17 +1086,12 @@ impl Sim {
     /// down, over (or onto) the block `on`.
     fn light_fell(&mut self, id: i32, on: u16, dy: f64) {
         let Some(e) = self.entities.get_mut(&id) else { return };
-        if dy < 0.0 {
-            e.fall -= dy;
-        }
-        if e.fall == 0.0 {
-            return;
-        }
-        e.fall *= e.wet.fall_multiplier();
+        let fell = e.fallen_by(dy, e.wet.1);
         if !e.on_ground {
+            e.fall = fell;
             return;
         }
-        let fell = std::mem::take(&mut e.fall);
+        e.fall = 0.0;
         if fell <= 0.0 {
             return;
         }

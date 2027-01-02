@@ -99,6 +99,12 @@ impl DebugViews {
         self.on & 1 << what != 0
     }
 
+    /// As if somebody wanted to see what things go through, or nobody.
+    #[cfg(test)]
+    pub(super) fn show_passes(&mut self, on: bool) {
+        self.on = (self.on & !(1 << PASSES)) | (on as u16) << PASSES;
+    }
+
     /// Something the server did between two ticks.
     pub(super) fn between_ticks(&mut self, started: std::time::Instant) {
         if self.ticks.began.is_some() {

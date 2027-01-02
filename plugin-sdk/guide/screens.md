@@ -731,11 +731,12 @@ server::give_item(p.id, &item)?;
   somebody has to see in a fight, such as how long a move rests. It takes two pictures, which do not count among the four, and items too. It
   is there in every game mode, and on Java it comes with the text above the hotbar as those over the bars do. Java's attack
   indicator stands there for those who have set it to the hotbar, and so does what left-handed players have in their other hand.
-- The whole picture travels with every change (a map of 64x64 pixels is some 5 to 15 KB
-  before packing), so change it a few times a second at most, and draw long runs of one
-  colour where you can.
+- The whole picture travels with every change (once it is packed, a map of 70x77 pixels
+  is some 2 to 3 KB, and a picture of that size in which hardly any pixel is like the next
+  10 KB), so change it a few times a second at most, and draw patches of one colour where
+  you can.
 - No game has a call for it, so Flint draws the picture as text, with characters from the
-  server's pack. On Java they are small blocks, in the title of a boss bar whose bar is blank. For that the
+  server's pack. On Java they are small columns, in the title of a boss bar whose bar is blank. For that the
   yellow boss bar is given up: players with such a pack see yellow bars as white ones. The
   blank bar is always the first, so pictures stay in place whatever bars come and go;
   while there are pictures, the bars one sees start 19 pixels lower.
