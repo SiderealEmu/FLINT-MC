@@ -1138,6 +1138,44 @@ impl Sim {
         self.run_mob_actions(env, &region, out);
     }
 
+    /// The chunks whose entities are here.
+    pub(super) fn entity_chunks(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.mobs.chunks.keys().copied()
+    }
+
+    /// Another machine gets this land: its entities are written down and go, whoever is near.
+    pub(super) fn entities_go(&mut self, of: impl Fn((i32, i32)) -> bool) {
+        let mut by_chunk: BTreeMap<(i32, i32), Vec<i32>> = BTreeMap::new();
+        for (id, c) in self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(id, m)| (*id, chunk_at(m.pos))).chain(self.entities.iter().map(|(id, e)| (*id, e.chunk()))) {
+            if of(c) {
+                by_chunk.entry(c).or_default().push(id);
+            }
+        }
+        by_chunk.values_mut().for_each(|ids| ids.sort_unstable());
+        let mut there: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| of(**c)).map(|(c, s)| (*c, *s)).collect();
+        there.sort_unstable_by_key(|f| f.0);
+        for (c, state) in there {
+            self.mobs.chunks.remove(&c);
+            if let Some(poi) = self.mobs.poi.unload_column(c.0, c.1) {
+                self.mob_store().write_poi(c.0, c.1, poi);
+            }
+            if let Saved::Loaded { had } = state {
+                let ids = by_chunk.remove(&c).unwrap_or_default();
+                if had || !ids.is_empty() {
+                    let list = self.put_away(&ids);
+                    self.mob_store().write(c.0, c.1, list);
+                }
+            }
+        }
+        for (c, ids) in by_chunk {
+            let list = self.put_away(&ids);
+            if !list.is_empty() {
+                self.mob_store().append(c.0, c.1, list);
+            }
+        }
+        self.mob_store().flush();
+    }
+
     /// Save entities and take them out of the world (players stop seeing them).
     /// A mob goes with its passengers (saved under it); a passenger goes with its vehicle, so
     /// it stays while the vehicle does.

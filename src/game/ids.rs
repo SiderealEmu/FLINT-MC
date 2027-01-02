@@ -18,6 +18,10 @@ thread_local! {
 
 /// A new random UUID (version 4).
 pub fn new_uuid() -> Uuid {
+    // (When the game is written down it must come out the same the next time.)
+    if crate::journal::here().is_some() {
+        return uuid::Builder::from_random_bytes(fastrand::u128(..).to_le_bytes()).into_uuid();
+    }
     POOL.with_borrow_mut(|p| {
         if p.left == 0 {
             OsRng.fill_bytes(&mut p.bytes);

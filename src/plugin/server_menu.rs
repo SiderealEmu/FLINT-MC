@@ -38,6 +38,7 @@ pub struct ServerMenu {
 
 /// One entry as a player reads it.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Shown {
     /// Its plugin and what that calls it: `bank:shop`.
     pub key: String,

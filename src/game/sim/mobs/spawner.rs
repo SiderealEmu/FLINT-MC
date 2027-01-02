@@ -646,6 +646,9 @@ impl<V: BlockView> Seek<'_, V> {
                     continue;
                 }
                 let biome = self.view.biome(x, y0, z);
+                if self.steps > 0.0 && plain != Some(pc) && !self.world.sites_known(ChunkPos { x: pc.0, z: pc.1 }) {
+                    return false;
+                }
                 if plain != Some(pc) && self.world.with_sites(ChunkPos { x: pc.0, z: pc.1 }, |sites| sites.is_empty()) != Some(false) {
                     plain = Some(pc);
                 }

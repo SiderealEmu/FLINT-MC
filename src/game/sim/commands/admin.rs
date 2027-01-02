@@ -207,8 +207,33 @@ fn ban_from(v: &Value, key: &str) -> Option<BanEntry> {
 
 /// Where the lists are: the server's working directory.
 pub(crate) fn admin_dir(world: &Path) -> PathBuf {
+    if let Some(d) = ELSEWHERE.get() {
+        return d.clone();
+    }
     // Tests keep their files inside their own world folder.
     if cfg!(test) { world.to_path_buf() } else { std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")) }
+}
+
+/// Where the lists are of a server that is played again from its journal.
+pub(crate) static ELSEWHERE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The lists that are in `admin_dir`.
+pub(crate) const LISTS: [&str; 6] = ["ops.json", "whitelist.json", "banned-players.json", "banned-ips.json", "usercache.json", crate::game::links::FILE];
+
+/// The name of a file that is one of them, where they are.
+pub(crate) fn server_list(path: &Path) -> Option<&'static str> {
+    let name = LISTS.into_iter().find(|n| path.file_name().is_some_and(|f| f == *n))?;
+    let dir = match ELSEWHERE.get() {
+        Some(d) => d.clone(),
+        None => std::env::current_dir().ok()?,
+    };
+    (path.parent() == Some(&dir) || path.parent() == Some(Path::new(""))).then_some(name)
+}
+
+/// What they say.
+pub(crate) fn server_lists(world: &Path) -> Vec<(String, Vec<u8>)> {
+    let dir = admin_dir(world);
+    LISTS.iter().filter_map(|n| Some((n.to_string(), crate::files::read(&dir.join(n)).ok()?))).collect()
 }
 
 impl Admin {
@@ -488,6 +513,15 @@ impl Sim {
         }
     }
 
+    /// The operators, as the lead has them.
+    pub(in crate::game::sim) fn ops_are(&mut self, all: &[(Uuid, String, u8, bool)]) {
+        let new = all.iter().map(|(uuid, name, level, bypasses_limit)| OpEntry { uuid: *uuid, name: name.clone(), level: *level, bypasses_limit: *bypasses_limit }).collect();
+        let old = std::mem::replace(&mut self.cmd.admin.ops, new);
+        let level = |ops: &[OpEntry], who: Uuid| ops.iter().find(|o| o.uuid == who).map(|o| o.level);
+        let other: Vec<Uuid> = self.players.all().map(|p| p.snap.uuid).filter(|u| level(&old, *u) != level(&self.cmd.admin.ops, *u)).collect();
+        other.into_iter().for_each(|u| self.op_changed(u));
+    }
+
     /// An online player's permission level may have changed: send their commands again.
     fn op_changed(&mut self, uuid: Uuid) {
         let level = |p: &Player, s: &Sim| s.cmd.admin.level(p.snap.uuid, &p.snap.name);
@@ -625,6 +659,7 @@ impl Sim {
             Some(id) => self.ent_plain_name(id),
             None => match src.origin {
                 Origin::Rcon => "Rcon".into(),
+                Origin::Player(id) => self.other(id).map_or("Somebody".into(), |p| p.name.to_string()),
                 Origin::Block => self.cb_name().to_plain(),
                 _ => "Server".into(),
             },

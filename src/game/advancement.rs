@@ -12,6 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 /// `AdvancementType`: task, challenge or goal (its network id).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Frame {
     Task = 0,
     Challenge = 1,
@@ -36,6 +37,7 @@ impl Frame {
 }
 
 /// `DisplayInfo`.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Display {
     pub icon: ItemStack,
     pub title: Text,
@@ -62,6 +64,7 @@ impl Display {
 }
 
 #[derive(Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Rewards {
     pub experience: i32,
     /// Ids, or tables that are written out.
@@ -70,6 +73,7 @@ pub struct Rewards {
     pub function: Option<String>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Advancement {
     pub id: Arc<str>,
     pub parent: Option<usize>,
@@ -113,6 +117,21 @@ pub struct Tree {
     pub by_id: rustc_hash::FxHashMap<Arc<str>, usize>,
     /// How many criteria all advancements have together.
     pub criteria: usize,
+}
+
+impl serde::Serialize for Tree {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.list.serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Tree {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Tree, D::Error> {
+        let list = Vec::<Advancement>::deserialize(d)?;
+        let by_id = list.iter().enumerate().map(|(i, a)| (a.id.clone(), i)).collect();
+        let criteria = list.iter().map(|a| a.criteria.len()).sum();
+        Ok(Tree { list, by_id, criteria })
+    }
 }
 
 impl std::fmt::Debug for Tree {

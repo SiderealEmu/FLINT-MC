@@ -13,7 +13,9 @@ use std::time::Instant;
 /// `Util.getMillis()`: a monotonic clock in milliseconds.
 fn now_ms() -> i64 {
     static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_millis() as i64
+    let (start, now) = (*START.get_or_init(Instant::now), crate::journal::instant());
+    // (The time of a turn that is written down may lie a little before.)
+    now.saturating_duration_since(start).as_millis() as i64 - start.saturating_duration_since(now).as_millis() as i64
 }
 
 /// `Stopwatch`: when it was (re)started on this clock, plus time it ran before (a save).

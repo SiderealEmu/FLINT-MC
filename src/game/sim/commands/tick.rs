@@ -30,7 +30,18 @@ impl Default for TickRate {
     }
 }
 
+/// How fast all machines of a world go.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Pace {
+    rate: f32,
+    frozen: bool,
+    steps: i32,
+}
+
 impl TickRate {
+    pub fn pace(&self) -> Pace {
+        Pace { rate: self.rate, frozen: self.frozen, steps: self.frozen_ticks_to_run }
+    }
     pub fn period(&self) -> Duration {
         Duration::from_nanos(self.nanos_per_tick())
     }
@@ -145,6 +156,19 @@ impl Sim {
 
     fn tick_steps_changed(&self) {
         self.broadcast(Event::Cmd(Arc::new(CmdEvent::TickingStep(self.cmd.tick.frozen_ticks_to_run))));
+    }
+
+    /// As the lead has it.
+    pub(in crate::game::sim) fn keep_pace(&mut self, p: &Pace) {
+        let was = self.cmd.tick.pace();
+        let tr = &mut self.cmd.tick;
+        (tr.rate, tr.frozen, tr.frozen_ticks_to_run) = (p.rate, p.frozen, p.steps);
+        if (was.rate, was.frozen) != (p.rate, p.frozen) {
+            self.tick_state_changed();
+        }
+        if was.steps != p.steps {
+            self.tick_steps_changed();
+        }
     }
 
     fn set_frozen(&mut self, frozen: bool) {

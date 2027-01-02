@@ -23,6 +23,7 @@ use crate::game::mob::{self, Mob};
 use crate::game::player::PortalKind;
 use crate::nbt::Compound;
 use crate::world::SpawnPoint;
+use crate::world::deeds::on_behalf;
 use crate::world::dim::Dim;
 use crate::world::ready::{near_column, without_waiting};
 use crate::world::view::Viewer;
@@ -114,6 +115,44 @@ impl Waiting {
     pub fn forget(&mut self, id: i32) {
         self.mail.remove(&id);
         self.views.remove(&id);
+    }
+
+    /// What a player's client said since they stand still.
+    pub fn mail_of(&mut self, id: i32) -> Vec<ToGame> {
+        self.mail.remove(&id).map(Vec::from).unwrap_or_default()
+    }
+
+    /// Players come from another machine, where this was still to be done.
+    pub fn take_mail(&mut self, id: i32, mail: Vec<ToGame>) {
+        if !mail.is_empty() {
+            self.mail.insert(id, mail.into());
+        }
+    }
+
+    /// Who wants to join in this land is sent to the machine that has it.
+    pub fn send_elsewhere(&mut self, to: u32, there: impl Fn(Dim, i32, i32) -> bool, spawn: SpawnPoint) {
+        for j in std::mem::take(&mut self.joins) {
+            let ToGame::Join { saved, .. } = &j else { continue };
+            let guest = is_guest(&j);
+            let goes = match saved.as_ref().and_then(saved_place) {
+                Some((d, [x, z])) => there(d, block(x), block(z)),
+                // (Somewhere around the spawn.)
+                None => (-2..=2).any(|i| (-2..=2).any(|k| there(spawn.dim, spawn.pos[0] + i * 16, spawn.pos[2] + k * 16))),
+            };
+            match j {
+                ToGame::Join { reply, .. } if goes && !guest => _ = reply.send(Err(crate::game::Refusal::Elsewhere(to))),
+                j => self.joins.push(j),
+            }
+        }
+    }
+
+    /// Where those want to come in who share a connection with somebody.
+    pub fn guests_at(&self, spawn: SpawnPoint) -> Vec<(Dim, (i32, i32))> {
+        let at = |j: &ToGame| match j {
+            ToGame::Join { saved, .. } => saved.as_ref().and_then(saved_place).map_or((spawn.dim, (spawn.pos[0] >> 4, spawn.pos[2] >> 4)), |(d, [x, z])| (d, (block(x) >> 4, block(z) >> 4))),
+            _ => unreachable!("only who joins waits here"),
+        };
+        self.joins.iter().filter(|j| is_guest(j)).map(at).collect()
     }
 
     /// The server stops or makes way for its next version: nobody is let in any more.
@@ -214,13 +253,25 @@ impl Sim {
     /// The message, if it can be handled now. If not, it waits for the land it needs.
     pub(super) fn hold_back(&mut self, msg: ToGame) -> Option<ToGame> {
         if matches!(msg, ToGame::Join { .. }) {
-            if self.join_ready(&msg) {
+            // (The lead has to know first that they stay here.)
+            if !(self.s.seat.is_some() && is_guest(&msg)) && self.join_ready(&msg) {
                 return Some(msg);
             }
+            let guest = is_guest(&msg);
             self.land.joins.push(msg);
+            if guest {
+                self.guest_comes();
+            }
             return None;
         }
         let Some(id) = msg.player() else { return Some(msg) };
+        if self.s.seat.is_some() {
+            match msg {
+                ToGame::Stands { .. } | ToGame::Together { .. } => return Some(msg),
+                ToGame::Arriving { on, .. } => self.is_coming(id, on),
+                _ => {}
+            }
+        }
         if let Some(mail) = self.land.mail.get_mut(&id) {
             mail.push_back(msg);
             if mail.len() > MOST_MAIL {
@@ -279,10 +330,15 @@ impl Sim {
 
     /// Whether the place a player joins at is known and there.
     fn join_ready(&mut self, msg: &ToGame) -> bool {
-        let ToGame::Join { uuid, saved, .. } = msg else { return true };
+        let ToGame::Join { uuid, saved, resume, .. } = msg else { return true };
         // (Who logs in again goes on where the old connection's player is.)
         if self.players.all().any(|p| p.snap.uuid == *uuid) {
             return true;
+        }
+        // (Two at once with one account: the first is saved and gone before the other comes.)
+        if resume.is_none() && self.is_elsewhere(*uuid) {
+            self.send_away_elsewhere(*uuid);
+            return false;
         }
         match saved {
             Some(c) => match saved_place(c) {
@@ -342,7 +398,13 @@ impl Sim {
                     return true;
                 }
                 let approx = self.approximate_exit(pos, from, to);
-                self.worlds.get(to).ready(super::portal::build_chunks(approx))
+                let there = self.worlds.get(to);
+                // (Another machine may know of a portal there.)
+                let all = || there.has_land_around(ChunkPos::of_block(approx[0], approx[2]), super::portal::search_chunks(to));
+                if there.is_shared() && !on_behalf(from, pos, all) {
+                    return false;
+                }
+                there.ready(super::portal::build_chunks(approx))
             }
             (PortalKind::End, Dim::End) => match player {
                 Some(id) => self.respawn_ready(id),
@@ -418,6 +480,11 @@ impl Sim {
 /// Where a mob that is about to go through a portal stands, and which portal.
 fn at_portal(m: &Mob) -> Option<([f64; 3], (PortalKind, P))> {
     m.portal.inside.filter(|_| mob::portal::can_use(m, false)).map(|p| (m.pos, p))
+}
+
+/// Whether somebody who joins shares the connection of another player.
+fn is_guest(j: &ToGame) -> bool {
+    matches!(j, ToGame::Join { bedrock: Some(b), .. } if b.sub > 0)
 }
 
 /// Where a saved player is (what `Player::load_nbt` makes of it).

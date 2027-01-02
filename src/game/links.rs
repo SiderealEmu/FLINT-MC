@@ -15,12 +15,14 @@ use uuid::Uuid;
 pub const FILE: &str = "linked-accounts.json";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Account {
     pub uuid: Uuid,
     pub name: Arc<str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Link {
     pub java: Account,
     pub bedrock: Account,
@@ -78,6 +80,12 @@ impl Links {
 
     pub fn all(&self) -> Vec<Link> {
         self.list.read().values().cloned().collect()
+    }
+
+    /// At a door: what the machine behind it says.
+    pub fn know(&self, all: Vec<Link>, on: bool) {
+        *self.list.write() = all.into_iter().map(|l| (l.bedrock.uuid, l)).collect();
+        self.set_on(on);
     }
 
     pub fn add(&self, link: Link) -> std::io::Result<()> {

@@ -91,7 +91,8 @@ thread_local! {
     static FAMILY: Cell<u64> = const { Cell::new(0) };
 }
 
-fn family() -> u64 {
+/// Which game this thread works for: the number of the thread that game runs on.
+pub fn family() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     if FAMILY.get() == 0 {
         FAMILY.set(NEXT.fetch_add(1, Ordering::Relaxed));

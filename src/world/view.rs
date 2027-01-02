@@ -21,6 +21,7 @@ pub fn nearest_first(list: &mut Vec<ChunkPos>, center: ChunkPos) {
 
 /// What one player is being sent: the chunks around `center`.
 #[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct View {
     pub center: ChunkPos,
     pub radius: i32,
@@ -29,6 +30,7 @@ pub struct View {
     /// How far the player sees, chunks as seen from afar included (`world::far`).
     pub far: i32,
     /// When a player in a hurry came into the chunk they are in (`Viewer::hurries`).
+    #[serde(with = "ago")]
     pub hurried: Option<Instant>,
     /// How many chunks the player went lately, and which way (up to `LATELY`).
     pub way: [i32; 2],
@@ -98,6 +100,20 @@ impl View {
     }
 }
 
+/// A moment, for another machine: how long ago it was.
+mod ago {
+    use super::*;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    pub fn serialize<S: Serializer>(t: &Option<Instant>, s: S) -> Result<S::Ok, S::Error> {
+        t.map(|t| t.elapsed().as_millis() as u64).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Instant>, D::Error> {
+        Ok(Option::<u64>::deserialize(d)?.and_then(|ms| Instant::now().checked_sub(Duration::from_millis(ms))))
+    }
+}
+
 /// The views of one world's players, by an id of their own.
 #[derive(Default)]
 pub(super) struct Views(Mutex<(u64, HashMap<u64, View>)>);
@@ -110,6 +126,21 @@ impl Views {
     /// Whether some player's view has its centre within `r` chunks.
     pub fn near(&self, p: ChunkPos, r: i32) -> bool {
         self.0.lock().1.values().any(|v| (v.center.x - p.x).abs().max((v.center.z - p.z).abs()) <= r)
+    }
+
+    /// A view from now on, in place of the one with this id. Its id, and what that was.
+    pub fn put(&self, id: Option<u64>, view: View) -> (u64, Option<View>) {
+        let mut v = self.0.lock();
+        let id = id.unwrap_or_else(|| {
+            v.0 += 1;
+            v.0
+        });
+        let was = v.1.insert(id, view);
+        (id, was)
+    }
+
+    pub fn remove(&self, id: u64) {
+        self.0.lock().1.remove(&id);
     }
 
     pub fn contain(&self, p: ChunkPos) -> bool {
@@ -193,24 +224,20 @@ impl Viewer {
             *from = ChunkPos { x: view.center.x - way[0], z: view.center.z - way[1] };
         }
         let view = View { hurried: self.center.filter(|_| self.fast).map(|(_, since)| since), way, ..view };
-        if let Some((w, id)) = &self.at {
-            if Arc::ptr_eq(w, world) {
-                world.views.0.lock().1.insert(*id, view);
-                return;
-            }
+        if self.at.as_ref().is_some_and(|(w, _)| !Arc::ptr_eq(w, world)) {
+            self.leave();
         }
-        self.leave();
-        let mut v = world.views.0.lock();
-        v.0 += 1;
-        let id = v.0;
-        v.1.insert(id, view);
-        drop(v);
+        let (id, was) = world.views.put(self.at.as_ref().map(|a| a.1), view);
+        if was != Some(view) {
+            world.view_behind(id, Some(view));
+        }
         self.at = Some((world.clone(), id));
     }
 
     fn leave(&mut self) {
         if let Some((w, id)) = self.at.take() {
-            w.views.0.lock().1.remove(&id);
+            w.views.remove(id);
+            w.view_behind(id, None);
         }
     }
 }

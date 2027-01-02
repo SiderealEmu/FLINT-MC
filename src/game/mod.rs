@@ -80,6 +80,10 @@ pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
 pub(crate) mod sim;
+pub use sim::cluster::Shared;
+pub use sim::commands::board_told::Told as ScoresTold;
+pub use sim::journaled;
+pub(crate) use sim::{LISTS_ELSEWHERE, server_list, server_lists};
 pub mod command_out;
 pub mod skies;
 pub mod time;
@@ -171,12 +175,13 @@ pub struct PlayerSnapshot {
     #[serde(default)]
     pub op: bool,
     /// The key a Java player's chat messages are signed with.
-    #[serde(skip)]
+    #[serde(default, with = "crate::link::wire::only")]
     pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
 }
 
 /// How a plugin lets a player fly; creative and spectator players may fly anyway.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Flight {
     pub allowed: bool,
     pub flying: bool,
@@ -296,7 +301,7 @@ pub struct MobUpdates {
     #[serde(skip)]
     pub bedrock: std::sync::OnceLock<crate::bedrock::shared::Shared>,
     /// Those far from a mob need not hear of each move: `MobUpdate::Far` follows for them.
-    #[serde(skip)]
+    #[serde(default, with = "crate::link::wire::only")]
     pub far: bool,
 }
 
@@ -461,6 +466,7 @@ impl Blast {
 
 /// What a debug value (`Event::DebugValue`) is about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum DebugOf {
     Entity(i32),
     Block([i32; 3]),
@@ -517,6 +523,7 @@ pub struct Landing {
 /// A block that begins to fall as a thing of its own, or such a thing that has become a block
 /// again, for Bedrock clients.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Fall {
     pub id: i32,
     pub at: [i32; 3],
@@ -527,9 +534,11 @@ pub struct Fall {
 
 /// Many blocks that changed together.
 #[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ManyBlocks {
     pub sections: Vec<SectionChange>,
     /// The packets for Bedrock clients, made by the first that needs them.
+    #[serde(skip)]
     pub bedrock: std::sync::OnceLock<crate::bedrock::blocks::Shared>,
 }
 
@@ -562,9 +571,7 @@ pub const JAVA_ONLY: i32 = -2;
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Event {
     /// Someone came online, in whatever dimension: the player list.
-    #[serde(skip)]
     PlayerJoined(PlayerSnapshot),
-    #[serde(skip)]
     PlayerLeft { id: i32, uuid: Uuid },
     /// Players that moved this tick (Bedrock viewers), and what Java viewers are sent about
     /// players this tick (`mob::track::PlayerTracker`: moves relative to a shared base).
@@ -573,7 +580,6 @@ pub enum Event {
     /// packets for `moved`, made by the first Bedrock connection.
     Moves { moved: Vec<MoveUpdate>, java: Vec<mob::track::MobUpdate>, #[serde(skip)] wire: std::sync::OnceLock<Wire>, #[serde(skip)] bedrock: std::sync::OnceLock<crate::net::pieces::Pieces> },
     /// A chat line, already formatted as plain text.
-    #[serde(skip)]
     Chat(Arc<str>),
     /// `layer`: the spot held water before or holds it now inside another block, so a
     /// Bedrock client is also told what its second block layer holds there
@@ -582,73 +588,53 @@ pub enum Event {
     /// Two or more blocks of one chunk section that changed together.
     BlocksChanged(SectionChange),
     /// So much has changed in these chunks that whoever has them is sent them again, whole.
-    #[serde(skip)]
     ChunksAgain(Arc<[crate::world::ChunkPos]>),
     /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
     /// those (None: no longer; the real one follows), and `Event::BlockChanged::layer`. In the
     /// dimension they are in.
-    #[serde(skip)]
     Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
     /// The same for a plugin that needs them there at once (`show-blocks-now`). None: the real one, which the
     /// connection tells of itself.
-    #[serde(skip)]
     MiragesNow(Arc<[([i32; 3], Option<u16>, bool)]>),
     /// The sea as this player is shown it from now on in these chunks of their dimension (None: as
     /// it is). The connection finds out what is different.
-    #[serde(skip)]
     Seas(Arc<[(crate::world::ChunkPos, Option<Arc<mirage::Sea>>)]>),
     /// The chunks of their dimension whose leaves this player sees shake as in a storm from now on.
-    #[serde(skip)]
     StormLeaves(Arc<std::collections::HashSet<crate::world::ChunkPos>>),
     /// The lights this player is shown from now on, in the dimension they are in (`show-lights`).
-    #[serde(skip)]
     Lights(Arc<mirage::Lights>),
     /// What plugins draw into the world for this player from now on, in the dimension they are in, and
     /// what no longer (`draw`).
-    #[serde(skip)]
     Drawings(Arc<drawing::News>),
     /// A moving structure as blocks, for those too far away to see its entities.
-    #[serde(skip)]
     Shade(shade::Shade),
     /// Block light as the server worked it out, for clients that cannot work it out
     /// themselves (`Sim::plugin_glow_keep`): chunks, each with the lowest and the highest
     /// block height whose light is to be sent again.
-    #[serde(skip)]
     BlockLight(Vec<(crate::world::ChunkPos, i32, i32)>),
     /// A form for this player to answer (`ToGame::FormAnswer` with the same number).
-    #[serde(skip)]
     Form { id: u32, form: Arc<form::Form> },
     /// What a Java player finds in the server's menu.
-    #[serde(skip)]
     ServerMenu(crate::plugin::server_menu::Menu),
     /// The server's page in a Bedrock game's settings.
-    #[serde(skip)]
     SettingsPage { id: u32, form: Arc<form::Form> },
     /// Close the form the player has open.
-    #[serde(skip)]
     CloseForm,
     /// This player's own flight changed (a plugin's doing).
-    #[serde(skip)]
     Flight(Flight),
     /// The player list shows another name for this player now (`list_name`).
-    #[serde(skip)]
     ListName(PlayerSnapshot),
     /// Where they stand in it (Java).
-    #[serde(skip)]
     ListOrder { uuid: Uuid, order: i32 },
     /// The name above a player's head, for clients that know no teams (`shown_name`).
-    #[serde(skip)]
     ShownName { id: i32, name: Option<Arc<str>> },
     /// Text above and below the player list (Java's Tab key screen).
-    #[serde(skip)]
     TabList { header: crate::text::Text, footer: crate::text::Text },
     /// A notice at the top of the screen that leaves by itself: two lines of text and
     /// the item pictured beside them (Java shows the picture, Bedrock only the text).
-    #[serde(skip)]
     Toast { title: String, message: String, icon: ItemStack },
     /// A written book to read for a client that opens one by itself only from the player's own hand (Bedrock; a Java
     /// player is shown it through the slot they hold instead), and its window.
-    #[serde(skip)]
     Book { window: u8, book: Box<ItemStack> },
     /// A block entity the clients draw changed (food on a campfire): its type and saved data.
     BlockEntityData { x: i32, y: i32, z: i32, state: u16, #[serde(deserialize_with = "known")] ty: Known, data: Arc<crate::nbt::Compound> },
@@ -732,7 +718,6 @@ pub enum Event {
     /// enchantment (Sharpness...) instead.
     Crit { id: i32, magic: bool },
     /// Java's attack indicator for a Bedrock player whose client has its look (src/looks).
-    #[serde(skip)]
     AttackMeter(combat::Meter),
     /// Death animation for others.
     Died { id: i32 },
@@ -755,24 +740,18 @@ pub enum Event {
     SpinAttack { id: i32, on: bool },
     /// A player's body begins one of the plugins' animations, by its place among them
     /// (`plugin::player_moves`), or is done with it (None).
-    #[serde(skip)]
     PlayerMove { id: i32, play: Option<usize> },
     /// A player stands still, by themselves, on a structure that takes them along, or does no more. (For `Bedrock`: its
     /// game has everybody walk who gets from one place to another.)
-    #[serde(skip)]
     StandsAboard { id: i32, on: bool },
     /// Whether this player sees their own body when they look down (`plugin::own_body`).
-    #[serde(skip)]
     OwnBody { shown: bool },
     /// Whether this player's spyglasses are to look like themselves only, and which slot has the one
     /// they look through (`zoom`). Java only.
-    #[serde(skip)]
     Spyglass { other: bool, raised: Option<u8> },
     /// The fogs a plugin lays over the biome's for this player (`set-fogs`). Bedrock only.
-    #[serde(skip)]
     Fogs(Arc<[String]>),
     /// Something for a mod in this player's game (`plugin::mods`). Java only.
-    #[serde(skip)]
     ToMod { channel: Arc<str>, data: Arc<[u8]> },
     /// A held or worn item broke (`slot`: 0 main hand, 1 offhand, 2..=5 feet..head).
     ItemBroke { id: i32, slot: u8 },
@@ -785,10 +764,8 @@ pub enum Event {
     PlayerSkin { player: PlayerSnapshot, told: EntityToldAt, java: bool, bedrock: bool },
     /// Their own body is to be made anew where it is, as a Java client reads what skin its player
     /// wears just once for each. (Everything about the player goes out again after it.)
-    #[serde(skip)]
     NewBody,
     /// This player goes to another dimension (portal, command or respawn).
-    #[serde(skip)]
     ChangeDimension(Box<DimChange>),
     /// Vanilla `blockEvent`: a chest or shulker lid (action 1, param = viewers), a note...
     /// `block` is the block's registry index.
@@ -817,37 +794,28 @@ pub enum Event {
     /// events 54 and 53).
     HoneyDrops { id: i32, landed: bool },
     /// This player is out of breath: bubbles (Java entity event 67).
-    #[serde(skip)]
     Drowning { id: i32 },
     /// An explosion's effects: its sound and particles, and how many blocks it hit.
     Explosion { center: [f64; 3], radius: f32, blocks: i32, small: bool, #[serde(with = "crate::replay::codec::blast")] blast: Blast, silent: bool },
     /// A game state change for this player (`ClientboundGameEventPacket`), such as 6, an
     /// arrow of theirs hitting a player.
-    #[serde(skip)]
     GameEvent { event: u8, value: f32 },
     /// An item this player can't use for `ticks` (ender pearls, wind charges).
     /// (`ItemStack::cooldown_group`.)
-    #[serde(skip)]
     Cooldown { group: std::borrow::Cow<'static, str>, ticks: i32 },
     /// A push added to the player's own motion (explosion knockback).
-    #[serde(skip)]
     Impulse([f64; 3]),
     /// The same for the vehicle or mount the player steers; `vel` is its motion with the push.
-    #[serde(skip)]
     MountImpulse { id: i32, push: [f64; 3], vel: [f64; 3] },
     /// The motion a plugin gives the vehicle or mount this player steers.
-    #[serde(skip)]
     MountVelocity { id: i32, vel: [f64; 3] },
     /// What an operator's Java client asked to be told (sim/debug_views.rs): how long a tick
     /// took, in nanoseconds (all of it, the tick, what came after it, the rest)...
-    #[serde(skip)]
     DebugSample([i64; 4]),
     /// ...something about an entity, a block or a chunk, by debug subscription id, as the client
     /// reads it (None: there is no such thing any more)...
-    #[serde(skip)]
     DebugValue { of: DebugOf, what: u8, value: Option<Arc<[u8]>> },
     /// ...and something that happened.
-    #[serde(skip)]
     DebugEvent { what: u8, value: Arc<[u8]> },
     /// A Bedrock level sound event (registry name, such as "power.on") with its extra data.
     /// When `state` is not air its Bedrock block runtime id is sent as the extra data (door
@@ -885,20 +853,16 @@ pub enum Event {
     // ----- for one player only -----
     /// Changed inventory slots (internal numbering), the cursor if it changed, and the
     /// inventory state id; `window` is the open screen (0: the inventory).
-    #[serde(skip)]
     Inventory { window: u8, slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
     /// The pictures behind the items of the screen that opens next, a plugin's item menu.
-    #[serde(skip)]
     MenuPictures(crate::plugin::menu_pictures::Shown),
     /// A container screen opened (the inventory screen is never opened by the server).
     /// `title` is a custom name (text component) when the block has one.
-    #[serde(skip)]
     OpenScreen { window: u8, kind: menu::MenuKind, block: Option<[i32; 3]>, title: Option<crate::nbt::Tag>, /// The vehicle whose chest this is (chest boats). The player: a plugin's menu for one who is on the move (`goes_along`).
         entity: Option<i32> },
     /// The offers of the trading screen in `window` (`ClientboundMerchantOffersPacket`):
     /// sent when it opens and when the prices change. `merchant` is the villager and
     /// `title` its name (Bedrock opens its trading screen with the offers).
-    #[serde(skip)]
     MerchantOffers {
         window: u8,
         merchant: i32,
@@ -911,65 +875,46 @@ pub enum Event {
     },
     /// The player tapped a command block minecart it may edit. A Java client opens the
     /// editing screen itself; a Bedrock client has to be told to.
-    #[serde(skip)]
     CommandCartScreen { entity: i32 },
     /// What the interact button of a Bedrock touch screen says for the entity the player
     /// points at (`action.interact.*`; empty: no button). Java has no such button.
-    #[serde(skip)]
     InteractText { text: std::borrow::Cow<'static, str> },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
-    #[serde(skip)]
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.
-    #[serde(skip)]
     ScreenSlots { window: u8, state_id: i32, slots: Vec<(i16, ItemStack)> },
     /// Progress bars of the open screen (a furnace's or brewing stand's data slots, Java
     /// order) and which of them changed (bit per slot).
     /// Data slot values of a screen (progress bars, the anvil's cost, enchanting offers...);
     /// `changed` has a bit per value that changed.
-    #[serde(skip)]
     ScreenData { window: u8, data: [i32; 10], changed: u16 },
     /// The enchanting table's offers for Bedrock: (button, cost in levels, enchantments).
-    #[serde(skip)]
     EnchantOptions(Vec<(u8, i32, Vec<(u16, i32)>)>),
     /// The server closed the screen (too far away, block gone, death).
-    #[serde(skip)]
     ScreenClosed { window: u8 },
     /// The whole recipe book (join): settings and known recipes with their highlight flag.
-    #[serde(skip)]
     RecipeBook { settings: [[bool; 2]; 4], recipes: Vec<(u16, bool)> },
     /// The recipes changed (a data pack reload): Java's item property sets and stonecutter
     /// list again.
-    #[serde(skip)]
     UpdateRecipes,
     /// Recipes just learned.
-    #[serde(skip)]
     RecipesUnlocked(Vec<u16>),
     /// Recipes forgotten (`/recipe take`): Java recipe_book_remove.
-    #[serde(skip)]
     RecipesRemoved(Vec<u16>),
     /// Show a recipe as a ghost in the grid (its items are missing).
-    #[serde(skip)]
     GhostRecipe { window: u8, display: u32 },
     /// The outcome of a Bedrock item stack request and the contents of the slots it changed.
-    #[serde(skip)]
     StackResponse { req: i32, ok: bool, slots: Vec<(inventory::ReqSlot, ItemStack)> },
-    #[serde(skip)]
     SelectSlot(u8),
     /// Health (its maximum too), hunger, and absorption hearts.
-    #[serde(skip)]
     Health { health: f32, max: f32, food: u8, saturation: f32, absorption: f32 },
     /// The player's own breath (0..=300 ticks; below 0 while drowning).
-    #[serde(skip)]
     Air { air: i32 },
     /// One of the player's own effects started (`new`) or changed; `flags` as Java's
     /// `update_mob_effect` has them (ambient 1, particles 2, icon 4).
-    #[serde(skip)]
     EffectSet { effect: u8, amplifier: u8, duration: i32, flags: u8, new: bool },
-    #[serde(skip)]
     EffectRemoved { effect: u8 },
     /// An effect of the mount this Java player rides: amplifier, ticks and flags, or gone.
-    #[serde(skip)]
     MountEffect { mount: i32, effect: u8, now: Option<(u8, i32, u8)> },
     /// Attributes that changed (Java `update_attributes`) and the movement speed now.
     /// Others see them too: a player's scale, or the reach of its sweeps.
@@ -977,120 +922,91 @@ pub enum Event {
     /// Whether the player list shows a player's hat layer (Java `update_hat`).
     HatShown { uuid: Uuid, on: bool },
     /// The server moved the player.
-    #[serde(skip)]
     Teleport(Pos),
     /// The server moved the player to `pos`, some of it relative to where they are: the parts
     /// named in `rel` (vanilla's `Relative` bits) go to Java clients as `by`, to be added to
     /// their own place, turn and speed, so that a player on the move keeps moving.
-    #[serde(skip)]
     TeleportBy { pos: Pos, by: Pos, rel: u16 },
     /// Events a client is to take all at once: none of them a tick after another.
-    #[serde(skip)]
     Together(Vec<Event>),
     /// The client's own entities with these UUIDs do not shove its player (for `Java`; it is
     /// told once).
-    #[serde(skip)]
     ShoveNobody(Vec<uuid::Uuid>),
     /// Asks the client to say that it has seen everything up to here (`ToGame::Stamp` comes
     /// back with the same number).
-    #[serde(skip)]
     Stamp(u32),
     /// The same for the anti-cheat, of either edition (`ToGame::Fenced`).
-    #[serde(skip)]
     Fence(u32),
     /// The server turned the player to face as `pos` does (Java `player_rotation`; `rel`:
     /// the yaw and the pitch are sent as the turn `by`).
-    #[serde(skip)]
     Turned { pos: Pos, by: [f32; 2], rel: [bool; 2] },
     /// The server made the player look at a spot or an entity (its id, and whether at its
     /// eyes), from the eyes or the feet; they now face as `pos` does (Java `player_look_at`).
-    #[serde(skip)]
     LookAt { pos: Pos, from_eyes: bool, at: [f64; 3], entity: Option<(i32, bool)> },
     /// Block interactions up to this sequence number are processed (Java).
-    #[serde(skip)]
     BlockAck(i32),
     /// Statistics that changed since the player's last request: (stat type, value id,
     /// count) in vanilla's registry ids (Java's statistics screen; Bedrock has none).
-    #[serde(skip)]
     Stats(Vec<(u8, u32, i32)>),
     /// The player's own death: show the death screen with the death message (empty when
     /// the show_death_messages rule is off).
     /// `at`: where, for the recovery compass.
-    #[serde(skip)]
     YouDied { message: Arc<crate::text::Text>, at: DeathPlace },
     /// The player started fighting something living (Java `player_combat_enter`).
-    #[serde(skip)]
     CombatEnter,
     /// The fight ended after `duration` ticks (Java `player_combat_end`).
-    #[serde(skip)]
     CombatEnd { duration: u32 },
     /// The player respawned at `pos`.
-    #[serde(skip)]
     YouRespawned { pos: Pos, own: Box<SpawnInfo>, why: Crossing },
     /// The player went through a portal: the travel sound.
-    #[serde(skip)]
     PortalTravel,
     /// Roll the end credits; the client asks to respawn when they are over.
-    #[serde(skip)]
     ShowCredits,
     /// The player's spawn point is now this bed or respawn anchor (Bedrock SetSpawnPosition;
     /// Java clients are not told).
-    #[serde(skip)]
     SpawnPoint { dim: crate::world::dim::Dim, pos: [i32; 3] },
     /// The player's motion is now this (knockback).
-    #[serde(skip)]
     Velocity([f64; 3]),
     /// The player was hurt from a direction: its view tilts away from there (`yaw`: where
     /// from, against the way it looks). Java `HURT_ANIMATION`; Bedrock has no such thing.
-    #[serde(skip)]
     HurtTilt { yaw: f32 },
     /// Where the server has the vehicle the player steers (its client moved it somewhere
     /// it cannot be): Java `MOVE_VEHICLE`.
-    #[serde(skip)]
     VehicleMove { id: i32, pos: [f64; 3], yaw: f32, pitch: f32 },
     /// `lands`: who flew just above the ground stands on it with that.
-    #[serde(skip)]
     GameMode { mode: u8, lands: bool },
-    #[serde(skip)]
     Experience { progress: f32, level: i32, total: i32 },
     /// Eating or drinking finished: what was consumed, and whether it was a drink.
-    #[serde(skip)]
     UseFinished { stack: ItemStack, drink: bool },
     /// Changes to a map the player carries (picture rectangle and/or markers).
-    #[serde(skip)]
     MapData(Arc<map::Update>),
 
     // ----- commands (milestone 9) -----
     /// A system message: command feedback, /tellraw (`overlay`: above the hotbar).
     Message { text: Arc<crate::text::Text>, overlay: bool },
     /// A chat message: a player's, or what /say, /me, /msg and /teammsg say (chat.rs).
-    #[serde(skip)]
     ChatLine(Arc<chat::Line>),
     /// The key this player's messages are signed with from now on (Java clients).
-    #[serde(skip)]
     ChatKey { uuid: Uuid, key: Arc<crate::java::signed::ChatKey> },
     /// The commands this player may use: send the command tree for this permission level.
     /// `tree` is vanilla's with plugin commands added (None: vanilla's), `lists` the names of
     /// this world that commands take (None: a Java client, which asks for them).
-    #[serde(skip)]
-    Commands { level: u8, tree: Option<Arc<crate::command::tree::Tree>>, lists: Option<Arc<crate::command::live::Lists>> },
+    Commands { level: u8, #[serde(with = "crate::link::wire::once_if")] tree: Option<Arc<crate::command::tree::Tree>>, lists: Option<Arc<crate::command::live::Lists>> },
     /// Bedrock: some of those names are others now.
-    #[serde(skip)]
     CommandLists(Arc<crate::command::live::Lists>),
     /// The server's view and simulation distances are others now.
-    #[serde(skip)]
     /// `own`: a plugin has a view distance of this player's own instead. `set`: the view distance
     /// somebody has set while the server runs, which surface chunks keep to as well.
     Distances { view: i32, sim: i32, own: Option<i32>, set: Option<i32> },
     /// Java: the tags after a data pack reload (an update_tags packet body).
-    #[serde(skip)]
     Tags(Arc<Vec<u8>>),
     /// Java tab completion: replace `len` characters at `start` with one of `list`.
-    #[serde(skip)]
     Suggestions { transaction: i32, start: u32, len: u32, list: Vec<(String, Option<crate::text::Text>)> },
     /// Disconnect the player with this reason (/kick, /ban, whitelist).
-    #[serde(skip)]
     Kick(Arc<crate::text::Text>),
+    /// The player's land goes to another machine of this world, and the player with it. Their connection hears
+    /// nothing more from this game: it stops, and waits for that one (`upgrade::rest`).
+    StandStill,
     /// Something only commands cause (titles, sounds, scoreboards...), see `command_out`.
     Cmd(#[serde(with = "crate::replay::codec::cmd")] Arc<command_out::CmdEvent>),
     /// The game time, and world clocks that changed (Java SET_TIME; Bedrock SetTime).
@@ -1120,12 +1036,10 @@ pub enum Event {
 
     /// Many blocks that changed in one tick, by chunk section. (Few are told one by one or
     /// section by section, in the order they changed: `BlockChanged`, `BlocksChanged`.)
-    #[serde(skip)]
     ManyBlocks(ManyBlocks),
     /// Which of the blocks told next are where something began to fall or landed. A Bedrock
     /// client changes from the one to the other without a gap if it knows that they belong
     /// together.
-    #[serde(skip)]
     BedrockFalls(Vec<Fall>),
     /// Falling blocks that became blocks: Java draws them until their chunk is built anew, or
     /// there would be nothing for a moment. For those who saw them fall.
@@ -1133,7 +1047,6 @@ pub enum Event {
     /// The items, orbs, falling blocks and lit TNT that moved within the last `light_tracker::ROUND`
     /// ticks, for Bedrock's players, and how far into such a round this tick is. Each client
     /// hears of the near ones every tick and of the far ones now and then.
-    #[serde(skip)]
     ThingsGo { list: Vec<(i32, [f64; 3], [f64; 3])>, at: u8 },
 }
 
@@ -1162,6 +1075,7 @@ pub type DeathPlace = (crate::world::dim::Dim, [i32; 3]);
 /// What a player brings along to where they appear, told with the login and every respawn
 /// (vanilla `CommonPlayerSpawnInfo`).
 #[derive(Clone, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SpawnInfo {
     pub previous_gamemode: Option<u8>,
     /// Where the player last died: a dimension's id and a block (the recovery compass).
@@ -1177,11 +1091,13 @@ impl SpawnInfo {
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct JoinInfo {
     pub id: i32,
     pub spawn: Pos,
     /// The dimension the player is in, and its world (chunks come from it).
     pub dim: crate::world::dim::Dim,
+    #[serde(with = "crate::link::wire::place")]
     pub world: Arc<crate::world::World>,
     pub gamemode: u8,
     /// In the air as when they left (spectators always), and how fast their save lets them be.
@@ -1198,10 +1114,41 @@ pub struct JoinInfo {
     /// The game mode of newcomers.
     pub default_gamemode: u8,
     pub rules: rules::Values,
+    /// The game they are in, if that is not the one that was asked: another machine has the land they are in.
+    #[serde(skip)]
+    pub game: Option<GameHandle>,
+}
+
+/// Why somebody cannot join.
+#[derive(Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub enum Refusal {
+    Because(Text),
+    /// The land they are in is on this machine.
+    Elsewhere(crate::cluster::owners::Machine),
+    /// The game has ended before it said anything.
+    Gone,
+}
+
+impl Refusal {
+    pub fn text(self) -> Text {
+        match self {
+            Refusal::Because(t) => t,
+            Refusal::Elsewhere(m) => format!("This place is on machine {m}").into(),
+            Refusal::Gone => Text::key("multiplayer.disconnect.server_shutdown"),
+        }
+    }
+}
+
+impl<T: Into<Text>> From<T> for Refusal {
+    fn from(t: T) -> Refusal {
+        Refusal::Because(t.into())
+    }
 }
 
 /// What a client asks for by a key or in a menu: `ToGame::Ask`.
 #[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ClientAsk {
     /// F3 + F4 and F3 + N.
     GameMode(u8),
@@ -1225,6 +1172,7 @@ pub enum ClientAsk {
 
 /// Why a client makes a new body for its player.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Crossing {
     /// They died: the client starts over.
     Rebirth,
@@ -1246,9 +1194,11 @@ impl Crossing {
 }
 
 /// What a connection needs to move its player to another dimension.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct DimChange {
     pub dim: crate::world::dim::Dim,
     /// The new dimension's world (chunks come from it from now on).
+    #[serde(with = "crate::link::wire::place")]
     pub world: Arc<crate::world::World>,
     pub pos: Pos,
     /// `pos` as something for the client to add to its own state (`TeleportBy`'s `by`, `rel`).
@@ -1268,6 +1218,7 @@ impl std::fmt::Debug for DimChange {
 
 /// Mining actions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Dig {
     Start,
     /// They hit another side of the block by now.
@@ -1283,11 +1234,14 @@ pub enum Dig {
 /// back who claims more, and nobody asks for the land there.)
 pub const LONGEST_MOVE: f64 = 300.0;
 
+/// What comes to the game from outside, in the order it came. (Written down by `crate::journal`:
+/// whoever asks gets no answer when it is played again.)
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, #[serde(skip, default = "to_nobody")] tx: EventTx, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Result<JoinInfo, Refusal>> },
     /// Somebody logged in: may they come in (`canPlayerLogin`)? If so, whoever plays with
     /// their account is sent away first.
-    Admit { uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr, reply: oneshot::Sender<Option<Text>> },
+    Admit { uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Option<Text>> },
     Leave { id: i32 },
     /// A player's skin for the other edition is ready, or the player changed skins:
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
@@ -1312,7 +1266,7 @@ pub enum ToGame {
     FromMod { id: i32, channel: String, data: Vec<u8> },
     /// A Bedrock player's swing, with what their client says it was for. It does not restart
     /// the attack cooldown (see `Swing`).
-    SwingFor { id: i32, source: &'static str },
+    SwingFor { id: i32, #[serde(deserialize_with = "known")] source: Known },
     /// A Bedrock player does an emote.
     Emote { id: i32, emote: Emote },
     /// The emotes a Bedrock player has at hand (see `Event::Emotes`).
@@ -1358,7 +1312,7 @@ pub enum ToGame {
     /// They will not come.
     NotBack { uuid: Uuid },
     /// What somebody who is about to join on Java finds in the server's menu.
-    MenuFor { uuid: Uuid, name: String, language: String, reply: oneshot::Sender<crate::plugin::server_menu::Menu> },
+    MenuFor { uuid: Uuid, name: String, language: String, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<crate::plugin::server_menu::Menu> },
     /// A Java player picked something in the server's menu, or wants to see what is in it now.
     MenuPick { id: i32, entry: Option<String> },
     /// A Bedrock player opened the game's settings, where the server can have a page.
@@ -1385,6 +1339,10 @@ pub enum ToGame {
     /// in (`on`), or it is through now: only then vanilla would have let the player in, and the
     /// 60 ticks begin.
     Arriving { id: i32, on: bool },
+    /// The player's connection has stopped, as `Event::StandStill` asked, and said all it had to say.
+    Stands { id: i32 },
+    /// Somebody else is about to join on this player's connection: it has to go to the lead (`cluster`).
+    Together { id: i32 },
     /// Right-click in the air (start eating...).
     UseItem { id: i32, hand: u8, seq: i32 },
     /// Let go of the use button.
@@ -1487,29 +1445,30 @@ pub enum ToGame {
     /// The inventory key while riding something with a screen of its own (chest boats).
     VehicleInventory { id: i32 },
     /// Hand over everything as it is right now, for a backup. `dirs`: all folders of region files.
-    Hold { dirs: Vec<std::path::PathBuf>, reply: oneshot::Sender<crate::backup::take::Moment> },
+    Hold { dirs: Vec<std::path::PathBuf>, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<crate::backup::take::Moment> },
     /// From now on note down who changes what (`crate::history`).
+    #[serde(skip)]
     KeepHistory(crate::history::Pen),
     /// Something a player (or who else runs the server) asked for is done.
     Tell { who: Option<Uuid>, text: Text },
     /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
     /// comes (so the runtime outlives the game thread's timers and plugin calls).
-    Stop { reply: oneshot::Sender<()> },
+    Stop { #[serde(skip, default = "unanswered")] reply: oneshot::Sender<()> },
     /// A live update starts: every player is saved and taken out without a word (their
     /// connections carry on in the next server process), everything else is saved, and the
     /// game stands still until `Thaw` or `Discard`.
-    Freeze { reply: oneshot::Sender<Frozen> },
+    Freeze { #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Frozen> },
     /// The update was called off: run again (players come back with `Join { resume }`).
     Thaw,
     /// The next process owns the world now: end the game loop without saving anything.
-    Discard { reply: oneshot::Sender<()> },
+    Discard { #[serde(skip, default = "unanswered")] reply: oneshot::Sender<()> },
     /// A player ran a command (the line without its leading `/`), with the message
     /// arguments their client signed.
     Command { id: i32, line: String, signed: chat::SignedArgs },
     /// The console or RCON ran a command; the output lines come back.
-    ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
+    ServerCommand { line: String, rcon: bool, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<Vec<String>> },
     /// How a line typed on the console can go on: from which character on, and the words.
-    Complete { line: String, reply: std::sync::mpsc::Sender<(usize, Vec<String>)> },
+    Complete { line: String, #[serde(skip, default = "unheard")] reply: std::sync::mpsc::Sender<(usize, Vec<String>)> },
     /// Java tab completion for `text` (the chat box contents, with the `/`).
     Suggest { id: i32, transaction: i32, text: String },
     /// A player answered form `form` (or closed it), as their game sent it.
@@ -1521,7 +1480,19 @@ pub enum ToGame {
     /// A key or menu of a Java client that is no command (sim/commands/client_asks.rs).
     Ask { id: i32, ask: ClientAsk },
     /// A management server method (its name without `minecraft:`) and its parameter.
-    Management { method: &'static str, param: Option<serde_json::Value>, conn: u32, reply: oneshot::Sender<crate::management::RpcResult> },
+    Management { #[serde(deserialize_with = "known")] method: Known, param: Option<serde_json::Value>, conn: u32, #[serde(skip, default = "unanswered")] reply: oneshot::Sender<crate::management::RpcResult> },
+}
+
+fn to_nobody() -> EventTx {
+    post::post().0
+}
+
+fn unanswered<T>() -> oneshot::Sender<T> {
+    oneshot::channel().0
+}
+
+fn unheard<T>() -> std::sync::mpsc::Sender<T> {
+    std::sync::mpsc::channel().0
 }
 
 /// Who hears at once of what a message did (`ToGame::answers`).
@@ -1643,7 +1614,7 @@ impl ToGame {
     pub fn player(&self) -> Option<i32> {
         match self {
             ToGame::ClickTooSoon { id, .. } | ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::Emotes { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::DropFrom { id, .. } | ToGame::Click { id, .. } | ToGame::Guess { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
-            ToGame::Arriving { id, .. } | ToGame::Clock { id, .. } | ToGame::Fenced { id, .. } | ToGame::Blind { id, .. } => Some(*id),
+            ToGame::Arriving { id, .. } | ToGame::Stands { id } | ToGame::Together { id } | ToGame::Clock { id, .. } | ToGame::Fenced { id, .. } | ToGame::Blind { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
@@ -1655,7 +1626,8 @@ impl ToGame {
 
 /// A player whose connection outlived a live update (or a called-off one) and comes back
 /// without logging in again: the client keeps its entity id and what it was doing.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Resume {
     pub id: i32,
     pub sprinting: bool,
@@ -1666,6 +1638,9 @@ pub struct Resume {
     /// Its client was told everything anew, as if it had just joined: it knows nothing of what it
     /// had in its hands any more.
     pub anew: bool,
+    /// What it said that the machine it comes from had no land for yet, each message written down.
+    #[serde(default)]
+    pub mail: Vec<crate::replay::codec::Bytes>,
 }
 
 /// What a player's hands are at as the game stands still for a live update: their client goes
@@ -1714,6 +1689,7 @@ impl Busy {
 
 /// Where a player's client is.
 #[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Whereabouts {
     pub dim: crate::world::dim::Dim,
     pub pos: [f64; 3],
@@ -1725,6 +1701,7 @@ pub struct Whereabouts {
 
 /// One of the players a frozen game had.
 #[derive(Clone, Copy, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct FrozenPlayer {
     pub sprinting: bool,
     pub sneaking: bool,
@@ -1807,9 +1784,28 @@ impl Default for Control {
     }
 }
 
+impl Control {
+    /// Whether one of the switches that other threads set for the game (`journal::flag`) is set,
+    /// which it is not any more then.
+    pub fn was_set(&self, which: u8) -> bool {
+        match crate::journal::here() {
+            Some(j) => j.take_flag(which),
+            None => self.take_switches(which) != 0,
+        }
+    }
+
+    /// Of these switches those that are set: they are not any more.
+    pub fn take_switches(&self, of: u8) -> u8 {
+        use crate::journal::flag::{ABOUT_TO_SAVE, LOW_DISK};
+        let all = [(&self.about_to_save, ABOUT_TO_SAVE), (&self.low_disk, LOW_DISK)];
+        all.into_iter().filter(|(_, f)| of & f != 0).map(|(b, f)| if b.swap(false, Ordering::AcqRel) { f } else { 0 }).sum()
+    }
+}
+
 /// What a plugin has the server list say (`words::listing` checks it); what is none or empty
 /// is as the owner set it.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Listing {
     pub motd: Option<Arc<str>>,
     pub online: Option<u32>,
@@ -1909,6 +1905,10 @@ pub struct GameHandle {
     pub control: Arc<Control>,
     /// Who is online, for the server list's player sample.
     pub listing: Arc<parking_lot::Mutex<Vec<Listed>>>,
+    /// The game is on another machine, and this is a door to it (`link::door`).
+    door: Option<Arc<crate::link::door::Desk>>,
+    /// The ways to the other games of this world, if it runs on several machines.
+    pub machines: Arc<crate::link::machines::Machines>,
 }
 
 /// An online player as the server list shows them.
@@ -1921,12 +1921,26 @@ pub struct Listed {
 }
 
 impl GameHandle {
+    /// For the connections of a door: what they say goes into `tx`.
+    pub fn at_door(tx: post::Tx<ToGame>, worlds: Arc<crate::world::Worlds>, desk: Arc<crate::link::door::Desk>, machines: Arc<crate::link::machines::Machines>) -> GameHandle {
+        GameHandle { tx, world: worlds.overworld.clone(), worlds, online: Default::default(), control: Default::default(), listing: Default::default(), door: Some(desk), machines }
+    }
+
+    /// At a door: what it has beside.
+    pub fn desk(&self) -> Option<&Arc<crate::link::door::Desk>> {
+        self.door.as_ref()
+    }
+
     #[inline]
     pub fn send(&self, m: ToGame) {
         if let ToGame::Leave { id } = &m {
             self.listing.lock().retain(|l| l.id != *id);
         }
-        let waits = m.waits();
+        if self.door.as_ref().is_some_and(|d| d.is_shut()) {
+            return;
+        }
+        // (From a door it has some way to go.)
+        let waits = m.waits() && self.door.is_none();
         let _ = self.tx.send(m);
         if !waits {
             self.tx.ring();
@@ -1934,6 +1948,9 @@ impl GameHandle {
     }
     /// A player's "Allow Server Listings" option changed.
     pub fn set_listing(&self, id: i32, allows: bool) {
+        if let Some(d) = &self.door {
+            d.listed(id, allows);
+        }
         if let Some(l) = self.listing.lock().iter_mut().find(|l| l.id == id) {
             l.allows = allows;
         }
@@ -1973,14 +1990,57 @@ impl GameHandle {
     /// player's, converted).
     #[allow(clippy::too_many_arguments)]
     pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
+        let (mut at, mut resume) = (None::<GameHandle>, resume);
+        let till = std::time::Instant::now() + crate::link::program::HOLDS;
+        // (Land may go on to yet another machine meanwhile.)
+        let mut moves = 0;
+        while moves < 8 {
+            let game = at.as_ref().unwrap_or(self);
+            let joined = game.join_here(uuid, name.clone(), edition, properties.clone(), bedrock.clone(), skin.clone(), ip, resume.clone(), tx.clone()).await;
+            match joined {
+                Ok(info) => {
+                    if let Some(since) = resume.and_then(|r| crate::upgrade::stood(r.id)) {
+                        log::info!("{name} goes on at another machine after {} ms", since.elapsed().as_millis());
+                    }
+                    return Ok(JoinInfo { game: at, ..info });
+                }
+                Err(Refusal::Because(why)) => return Err(why),
+                // That machine has died just now. Who is in the game waits until the world goes on somewhere.
+                Err(Refusal::Gone) => {
+                    if resume.is_none() || at.is_none() && self.door.is_none() || std::time::Instant::now() >= till {
+                        break;
+                    }
+                    at = None;
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                Err(Refusal::Elsewhere(m)) => {
+                    moves += 1;
+                    let Some(next) = self.machines.game(m).await else { break };
+                    at = Some(next);
+                    // (What their client said before was for where they were.)
+                    if let Some(r) = &mut resume {
+                        r.mail.clear();
+                    }
+                }
+            }
+        }
+        Err(Text::key("multiplayer.disconnect.server_shutdown"))
+    }
+
+    /// The same at this game, and no other.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn join_here(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Refusal> {
         crate::memory::enough();
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
-        let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
+        // (A door leaves that to the machine.)
+        let saved = if self.door.is_some() { None } else { tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten() };
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::Join { uuid, name: name.clone(), edition, properties, bedrock, skin, ip, saved, resume, tx, reply });
-        let joined = rx.await.map_err(|_| Text::key("multiplayer.disconnect.server_shutdown"))?;
-        if let Ok(info) = &joined {
+        let joined = rx.await.map_err(|_| Refusal::Gone)?;
+        if let Ok(info) = &joined
+            && self.door.is_none()
+        {
             // Java clients tell their listing option during configuration (the front end sets it
             // after joining); Bedrock has none.
             self.listing.lock().push(Listed { id: info.id, uuid, name, allows: edition == Edition::Bedrock });
@@ -2055,7 +2115,7 @@ pub fn spawn(worlds: Arc<crate::world::Worlds>, settings: Settings) -> GameHandl
     let control = Arc::new(Control::default());
     // (Before anybody can join.)
     control.links.load(&sim::admin_dir(&world.dir), settings.cmd.cross_save);
-    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), control: control.clone(), listing: Default::default() };
+    let handle = GameHandle { tx, world: world.clone(), worlds: worlds.clone(), online: online.clone(), control: control.clone(), listing: Default::default(), door: None, machines: Default::default() };
     // The game runs on its own thread rather than as a tokio task: plugins may block on
     // tokio there (WASI does, for files and output), which a runtime worker may not.
     let rt = tokio::runtime::Handle::current();

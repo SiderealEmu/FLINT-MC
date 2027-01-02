@@ -181,6 +181,7 @@ pub struct Config {
     pub status_heartbeat_interval: u32,
     pub rcon: RconConfig,
     pub proxy: ProxyConfig,
+    pub link: LinkConfig,
     pub plugins: PluginsConfig,
     pub replays: ReplaysConfig,
     pub combat: CombatConfig,
@@ -713,6 +714,20 @@ impl Default for RconConfig {
     }
 }
 
+/// One world on several machines (docs/elastic-scaling.md), an experiment: it is not in the file a new server gets.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct LinkConfig {
+    /// Where doors reach this server (`flint --door`). Empty: none do.
+    pub bind: String,
+    /// What a door and its server both know.
+    pub secret: String,
+    /// Other machines may run a part of this world (`flint --join`).
+    pub machines: bool,
+    /// For a machine that joined: it keeps a copy of the world, and goes on with it if the first machine dies.
+    pub stands_in: bool,
+}
+
 /// Behind a proxy (net/proxy.rs).
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -898,6 +913,7 @@ impl Default for Config {
             status_heartbeat_interval: 0,
             rcon: RconConfig::default(),
             proxy: ProxyConfig::default(),
+            link: LinkConfig::default(),
             plugins: PluginsConfig::default(),
             replays: ReplaysConfig::default(),
             combat: CombatConfig::default(),
@@ -1497,6 +1513,44 @@ pub fn pack_list(s: &str) -> Vec<String> {
     s.split(',').map(str::trim).filter(|p| !p.is_empty()).map(String::from).collect()
 }
 
+/// A settings file without its remarks, passwords and keys, and without paths to files that hold some.
+fn blank_secrets(text: &str) -> Result<String, String> {
+    const SECRETS: [&[&str]; 9] = [&["rcon", "password"], &["proxy", "velocity_secret"], &["link", "secret"], &["management_server_secret"], &["management_server_tls_keystore"], &["management_server_tls_keystore_password"], &["skins", "mineskin_key"], &["text_filtering_config"], &["bedrock", "tls_key"]];
+    let mut file: toml::Table = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    for path in SECRETS {
+        let (key, tables) = path.split_last().expect("none is empty");
+        let mut at = Some(&mut file);
+        for t in tables {
+            at = at.and_then(|f| f.get_mut(*t)).and_then(|v| v.as_table_mut());
+        }
+        at.map(|f| f.remove(*key));
+    }
+    // (Remarks go as well: somebody may have left an old password in one.)
+    let mut out = toml_edit::DocumentMut::new();
+    for (k, v) in &file {
+        out.insert(k, item_of(v));
+    }
+    Ok(out.to_string())
+}
+
+fn item_of(v: &toml::Value) -> toml_edit::Item {
+    use toml::Value as V;
+    match v {
+        V::Table(t) => {
+            let mut out = toml_edit::Table::new();
+            t.iter().for_each(|(k, v)| drop(out.insert(k, item_of(v))));
+            toml_edit::Item::Table(out)
+        }
+        V::Array(a) => toml_edit::value(a.iter().filter_map(|v| item_of(v).into_value().ok()).collect::<toml_edit::Array>()),
+        V::String(s) => toml_edit::value(s.as_str()),
+        V::Integer(n) => toml_edit::value(*n),
+        V::Float(n) => toml_edit::value(*n),
+        V::Boolean(b) => toml_edit::value(*b),
+        // (No setting is one.)
+        V::Datetime(d) => toml_edit::value(d.to_string()),
+    }
+}
+
 impl Config {
     pub fn gamemode_id(&self) -> u8 {
         GAMEMODES.iter().position(|n| n.eq_ignore_ascii_case(&self.gamemode)).unwrap_or(0) as u8
@@ -1508,7 +1562,23 @@ impl Config {
 
     /// Whether the settings hold a password or a key.
     pub fn holds_secrets(&self) -> bool {
-        [&self.rcon.password, &self.proxy.velocity_secret, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
+        [&self.rcon.password, &self.proxy.velocity_secret, &self.link.secret, &self.management_server_secret, &self.management_server_tls_keystore_password, &self.skins.mineskin_key, &self.text_filtering_config].iter().any(|s| !s.is_empty())
+    }
+
+    /// The file these were read from, without passwords and keys: for a journal of the game.
+    pub fn without_secrets(&self) -> Result<String, String> {
+        let text = file::READ.get().map_or_else(|| Ok(String::new()), std::fs::read_to_string).map_err(|e| e.to_string())?;
+        blank_secrets(&text)
+    }
+
+    /// What is about the machine and not about the world comes from `own`.
+    pub fn its_own(&mut self, own: &Config) {
+        self.link = own.link.clone();
+        self.log = own.log.clone();
+        self.console_editing = own.console_editing;
+        self.worker_threads = own.worker_threads;
+        self.generation_threads = own.generation_threads;
+        (self.multi_core_ticking, self.tick_threads) = (own.multi_core_ticking, own.tick_threads);
     }
 
     /// What a settings file says.
@@ -1524,7 +1594,10 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let _ = file::READ.set(path.to_path_buf());
+        // (Not in tests: one test's folder would get what the commands of all the others save, and may be gone by then.)
+        if cfg!(not(test)) {
+            let _ = file::READ.set(path.to_path_buf());
+        }
         match std::fs::read_to_string(path) {
             Ok(s) => {
                 let mut cfg = Self::parse(&s).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1566,6 +1639,18 @@ mod tests {
     fn pack_lists_are_split_and_trimmed() {
         assert_eq!(pack_list("vanilla, file/extra ,,file/b.zip"), ["vanilla", "file/extra", "file/b.zip"]);
         assert!(pack_list("").is_empty());
+    }
+
+    /// Nothing secret goes into a journal, whatever is a secret some day (`holds_secrets`).
+    #[test]
+    fn a_journal_gets_no_secrets() {
+        let text = "motd = \"Hi\" # the old password was oldsecret\nmanagement_server_secret = \"mgmtsecret\"\nmanagement_server_tls_keystore_password = \"keysecret\"\ntext_filtering_config = \"{secret}\"\nview_distance = 7\n[rcon]\nenabled = true\npassword = \"rconsecret\"\n[skins]\nmineskin_key = \"skinsecret\"\n[java]\nbind = \"0.0.0.0:1\"\n";
+        assert!(Config::parse(text).unwrap().holds_secrets());
+        let without = blank_secrets(text).unwrap();
+        assert!(!without.contains("secret"), "{without}");
+        let cfg = Config::parse(&without).unwrap();
+        assert!(!cfg.holds_secrets());
+        assert_eq!((cfg.motd.as_str(), cfg.view_distance, cfg.java.bind.as_str(), cfg.rcon.enabled), ("Hi", 7, "0.0.0.0:1", true));
     }
 
     /// The commented settings file written on first run must parse to the defaults.

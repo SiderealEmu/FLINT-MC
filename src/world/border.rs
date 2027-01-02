@@ -12,6 +12,7 @@ const INSIDE: f64 = 1.0e-5_f32 as f64;
 
 /// The lowest x and z that are inside, and the highest x and z.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Edges {
     pub min: [f64; 2],
     pub max: [f64; 2],

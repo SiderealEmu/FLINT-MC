@@ -15,6 +15,7 @@ use serde_json::{Value as Json, json};
 
 /// One row of an input form.
 #[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Field {
     /// A line of text, nothing to fill in.
     Label(String),
@@ -43,6 +44,7 @@ pub enum Field {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Form {
     /// A text and buttons to pick from. The pictures are those of the first buttons, in order. Java players
     /// with the pack see `drawn` in place of all that, if it is there.
@@ -55,7 +57,8 @@ pub enum Form {
 
 /// What a plugin draws in place of a form's text and buttons.
 #[derive(Debug, Clone)]
-pub struct Drawn(pub DrawnText);
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Drawn(#[serde(with = "crate::replay::codec::drawn_text")] pub DrawnText);
 
 impl PartialEq for Drawn {
     fn eq(&self, other: &Drawn) -> bool {
@@ -85,6 +88,7 @@ pub enum Answer {
 /// An answer as a client sent it: a Java custom click's payload, or a Bedrock form
 /// response's JSON (None: the player closed the form).
 #[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Raw {
     Java(Option<Tag>),
     Bedrock(Option<String>),

@@ -284,7 +284,7 @@ impl Progress {
 }
 
 fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    crate::journal::date().as_millis() as i64
 }
 
 /// Vanilla's obtained-time format `yyyy-MM-dd HH:mm:ss Z` (written in UTC).

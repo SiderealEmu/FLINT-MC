@@ -21,6 +21,7 @@ pub type Place = [f64; 3];
 
 /// One drawing, as the connections get it.
 #[derive(Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Drawn {
     /// Another one for each name that a plugin draws under.
     pub number: u32,
@@ -37,6 +38,7 @@ pub struct Drawn {
 
 /// What a player's client is to draw from now on, and what no longer.
 #[derive(Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct News {
     pub drawn: Vec<Arc<Drawn>>,
     pub gone: Vec<u32>,

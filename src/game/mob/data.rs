@@ -215,7 +215,7 @@ pub struct Synced {
     pub apart: bool,
     /// Has a shape of its own, a plugin's: what it is and what it does (Java clients are sent
     /// its bones, and see nothing of the mob itself).
-    #[serde(skip)]
+    #[serde(default, with = "crate::link::wire::only")]
     pub shape: Option<super::body::Shown>,
     /// Its effects as Bedrock draws them (`effect::Look::bedrock`; Java's particles are data of
     /// their own), and whether fire does it no harm: on Bedrock it is not in flames then.

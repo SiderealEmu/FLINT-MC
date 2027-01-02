@@ -80,7 +80,7 @@ struct Bar {
 
 impl Bar {
     fn new(progress: f32) -> Bar {
-        Bar { uuid: Uuid::new_v4(), name: Text::key("event.minecraft.raid"), progress, visible: true, players: Vec::new() }
+        Bar { uuid: crate::game::ids::new_uuid(), name: Text::key("event.minecraft.raid"), progress, visible: true, players: Vec::new() }
     }
 
     fn add_op(&self) -> BossOp {

@@ -7,6 +7,7 @@
 //! when they are first asked for: a structure's start never changes once its chunk is made.
 
 use super::worldgen::structure::{Adapt, registry};
+use super::chunk::Chunk;
 use super::{ChunkPos, LiveChunk, World};
 use crate::nbt::{Compound, Tag};
 
@@ -14,7 +15,8 @@ use crate::nbt::{Compound, Tag};
 pub type Bounds = [i32; 6];
 
 /// A structure as one chunk sees it.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Site {
     /// Its place in `worldgen::structure::registry()`.
     pub def: usize,
@@ -72,35 +74,66 @@ pub fn starts(extra: &Compound) -> Option<&Compound> {
     extra.compound("structures")?.compound("starts")
 }
 
+/// Which structures reach into a chunk, by where they start, if any does.
+fn references(l: &LiveChunk) -> Option<Compound> {
+    l.chunk.read().extra.see().compound("structures")?.compound("References").filter(|r| !r.0.is_empty()).cloned()
+}
+
 impl World {
     /// `f` with the structures a loaded chunk refers to; None if it is not loaded.
     pub fn with_sites<R>(&self, pos: ChunkPos, f: impl FnOnce(&[Site]) -> R) -> Option<R> {
         let l = self.loaded(pos)?;
-        Some(f(self.sites_of(pos, &l)))
+        Some(self.see_sites(pos, &l, f))
     }
 
     /// `StructureManager.getStructureWithPieceAt(pos, structures) != null`: a piece of a
     /// structure `f` picks holds the block. Reads the chunk from disk if need be.
     pub fn structure_piece_at(&self, p: [i32; 3], f: impl Fn(usize) -> bool) -> bool {
         let pos = ChunkPos::of_block(p[0], p[2]);
-        self.existing(pos).is_some_and(|l| self.sites_of(pos, &l).iter().any(|s| f(s.def) && s.piece_at(p)))
+        self.existing(pos).is_some_and(|l| self.see_sites(pos, &l, |all| all.iter().any(|s| f(s.def) && s.piece_at(p))))
+    }
+
+    fn see_sites<R>(&self, pos: ChunkPos, l: &LiveChunk, f: impl FnOnce(&[Site]) -> R) -> R {
+        // (Played again: as they were found to be. The chunks where they start may be nowhere here.)
+        match self.gate.get().filter(|g| !g.writes()) {
+            Some(g) => f(g.sites(pos).as_deref().unwrap_or(&[])),
+            None => f(self.sites_of(pos, l)),
+        }
+    }
+
+    /// Whether it is known what a loaded chunk would say: while a game is played again nobody knows before
+    /// the first one asks. What is looked up early has to wait for that, too.
+    pub fn sites_known(&self, pos: ChunkPos) -> bool {
+        let Some(g) = self.gate.get().filter(|g| !g.writes()) else { return true };
+        g.sites(pos).is_some() || self.loaded(pos).is_none_or(|l| references(&l).is_none())
     }
 
     fn sites_of<'a>(&self, pos: ChunkPos, l: &'a LiveChunk) -> &'a [Site] {
         l.sites.get_or_init(|| {
             // (Not held on to: the starts can be in this very chunk.)
-            let refs = l.chunk.read().extra.see().compound("structures").and_then(|s| s.compound("References")).cloned();
+            let Some(refs) = references(l) else { return Default::default() };
+            let gate = self.gate.get();
             let mut sites = Vec::new();
-            for (id, chunks) in refs.iter().flat_map(|r| &r.0) {
+            for (id, chunks) in &refs.0 {
                 let (Some(def), Tag::LongArray(chunks)) = (registry().def(id), chunks) else { continue };
                 for &at in chunks {
                     let at = ChunkPos { x: at as i32, z: (at >> 32) as i32 };
-                    let pieces = self.with_existing_chunk(at, |c| starts(&c.extra.see()).and_then(|s| s.compound(id)).map(pieces_of)).flatten().unwrap_or_default();
+                    let pieces = |c: &Chunk| starts(&c.extra.see()).and_then(|s| s.compound(id)).map(pieces_of);
+                    // (A journal has what is found here, not the chunk: that would come into memory for
+                    // whoever happens to ask first, maybe between two turns.)
+                    let pieces = match gate {
+                        Some(g) => self.peek_at(g, at).and_then(|c| pieces(&c)),
+                        None => self.with_existing_chunk(at, pieces).flatten(),
+                    };
+                    let pieces = pieces.unwrap_or_default();
                     let Some(whole) = around(def, &pieces) else { continue };
                     let (x, z) = (pos.x * 16, pos.z * 16);
                     let here = |b: &Bounds| b[0] <= x + 15 && b[3] >= x && b[2] <= z + 15 && b[5] >= z;
                     sites.push(Site { def, whole, pieces: pieces.into_iter().filter(here).collect() });
                 }
+            }
+            if let Some(g) = gate {
+                g.found_sites(self.dim, pos, &sites);
             }
             sites.into()
         })

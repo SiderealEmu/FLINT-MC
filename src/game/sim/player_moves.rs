@@ -204,7 +204,7 @@ impl Sim {
             *s = Steps { tick, from: at, count: 0, placed, budget: s.budget };
         }
         s.count += 1;
-        let in_time = s.budget.spend(Instant::now());
+        let in_time = s.budget.spend(crate::journal::instant());
         if !runs || !check || (p.fall_flying && !glides) {
             return false;
         }

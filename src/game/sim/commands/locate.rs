@@ -201,7 +201,10 @@ impl Sim {
         let types: Vec<Kind> = ids.iter().filter_map(|id| Kind::from_name(id)).collect();
         let origin = Self::origin_of(src);
         let started = std::time::Instant::now();
-        let Some((pos, ty)) = self.find_closest_poi(types, origin, 256)() else {
+        // (What it reads may not be on the disk when the game is played again.)
+        let look = self.find_closest_poi(types, origin, 256);
+        let found = crate::journal::told(|| look().map(|(pos, kind)| (pos, kind.name().to_string())));
+        let Some((pos, ty)) = found.and_then(|(pos, kind)| Some((pos, Kind::from_name(&kind)?))) else {
             return Err(CmdError::tr("commands.locate.poi.not_found", vec![Text::plain(printable)]));
         };
         let name = if tag { format!("{printable} (minecraft:{})", ty.name()) } else { printable };

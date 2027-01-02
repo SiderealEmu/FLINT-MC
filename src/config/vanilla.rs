@@ -599,6 +599,7 @@ mod tests {
         }
         let cfg = Config::load(&ours).unwrap();
         assert!(cfg.white_list && cfg.motd == "One" && cfg.news.len() == 1 && cfg.remarks.is_empty());
+        assert!(crate::config::file::READ.get().is_none(), "other tests would save their settings here");
         std::fs::remove_file(&ours).unwrap();
         std::fs::create_dir_all(dir.join("plugins")).unwrap();
         std::fs::write(dir.join("plugins/Shop.jar"), "").unwrap();

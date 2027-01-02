@@ -27,6 +27,7 @@ pub enum Indicator {
 /// Java's attack indicator, as its client draws it (`Gui.extractCrosshair`, `extractItemHotbar`):
 /// what a Bedrock player with the look's pack is shown (src/looks).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Meter {
     #[default]
     Off,

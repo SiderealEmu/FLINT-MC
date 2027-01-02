@@ -6,6 +6,7 @@
 //! region-file-compression and sync-chunk-writes).
 
 use flate2::read::GzDecoder;
+use crate::cluster::keeper::Keeper as _;
 use crate::memory::slim;
 use crate::net::deflate::{with_deflater, with_inflater};
 use flate2::{FlushDecompress, Status};
@@ -479,6 +480,11 @@ impl Raw {
         Ok(Self { kind, data, from: 0 })
     }
 
+    /// The same as quickly as it goes, whatever the files have (`crate::journal`).
+    pub fn quick(nbt: &[u8]) -> Raw {
+        Raw { kind: 4, data: lz4_stream(nbt), from: 0 }
+    }
+
     /// How it is compressed, and the bytes.
     pub fn parts(&self) -> (u8, &[u8]) {
         (self.kind, &self.data[self.from..])
@@ -569,6 +575,10 @@ pub struct RegionStore {
     /// The dimension is gone: nothing is read or written any more.
     closed: bool,
     frozen: Option<Box<Frozen>>,
+    /// What is written now is newer than the moment another machine is being told of (`cluster::shelf`).
+    late: bool,
+    /// The files are another machine's, and this is where they are there.
+    there: Option<(Arc<dyn crate::cluster::depot::Depot>, String)>,
 }
 
 /// The stores that are open, by their folders: whoever needs the files of one gets the same.
@@ -596,7 +606,7 @@ impl RegionStore {
     }
 
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, open: HashMap::new(), closed: false, frozen: None }
+        Self { there: crate::cluster::depot::of(&dir), dir, open: HashMap::new(), closed: false, frozen: None, late: false }
     }
 
     /// The store of a folder, the same for everybody who has one of it.
@@ -627,6 +637,11 @@ impl RegionStore {
 
     pub fn thaw(&mut self) {
         self.frozen = None;
+    }
+
+    /// From now on what is written is newer than the moment, or (false) that one is over.
+    pub fn is_late(&mut self, is: bool) {
+        self.late = is;
     }
 
     pub fn is_frozen(&self) -> bool {
@@ -780,6 +795,9 @@ impl RegionStore {
 
     /// Whether there is anything of a chunk.
     pub fn has(&mut self, cx: i32, cz: i32) -> bool {
+        if self.there.is_some() {
+            return matches!(self.read_raw(cx, cz), Ok(Some(_)));
+        }
         matches!(self.region(cx, cz, false), Ok(Some(r)) if r.locations[RegionFile::index(cx, cz)].0 != 0)
     }
 
@@ -791,6 +809,9 @@ impl RegionStore {
     /// A chunk as the file has it, if present: whoever holds the store's lock can let go of it
     /// before unpacking, which takes far longer than the reading.
     pub fn read_raw(&mut self, cx: i32, cz: i32) -> io::Result<Option<Raw>> {
+        if let Some((d, folder)) = self.there.as_ref().filter(|_| !self.closed) {
+            return d.chunk(folder, cx, cz);
+        }
         match self.region(cx, cz, false)? {
             Some(r) => r.read(cx, cz),
             None => Ok(None),
@@ -804,6 +825,17 @@ impl RegionStore {
 
     /// Store a chunk that is packed already, which is best done before taking the store's lock.
     pub fn write_raw(&mut self, cx: i32, cz: i32, raw: Raw) -> io::Result<()> {
+        if let Some((d, folder)) = &self.there {
+            return if self.closed { Ok(()) } else { d.put_chunk(folder, cx, cz, raw, self.late) };
+        }
+        if let Some((t, folder)) = crate::cluster::depot::twin_of(&self.dir).filter(|_| !self.closed) {
+            t.chunk(&folder, (cx, cz), &raw, self.late);
+        }
+        self.write_here(cx, cz, raw)
+    }
+
+    /// The same, and the machine that stands in for this one hears of it in some other way.
+    pub fn write_here(&mut self, cx: i32, cz: i32, raw: Raw) -> io::Result<()> {
         if self.frozen.is_some() && !self.closed {
             self.keep(cx, cz)?;
         }
@@ -816,6 +848,9 @@ impl RegionStore {
     /// All that was written is on the disk, and the files say so. (Until then, whoever finds the
     /// files after a crash gets the chunks as they were at the last `flush`.)
     pub fn flush(&mut self) -> io::Result<()> {
+        if let Some((d, _)) = &self.there {
+            return d.flush();
+        }
         // (One that fails is no reason to leave the others.)
         self.open.values_mut().map(|r| r.sync()).fold(Ok(()), |all, r| all.and(r))
     }

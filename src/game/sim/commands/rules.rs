@@ -42,7 +42,7 @@ impl Sim {
     }
 
     /// Tell clients about rules they act on, in every dimension.
-    pub(super) fn rule_changed(&mut self, rule: &str, v: i32) {
+    pub(in crate::game::sim) fn rule_changed(&mut self, rule: &str, v: i32) {
         self.reach(None);
         if rule == "advance_time" {
             self.advance_time_changed();
@@ -76,7 +76,7 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let (reply, mut got) = tokio::sync::oneshot::channel();
         t.handle(ToGame::Join { uuid: uuid::Uuid::from_u128(7), name: "New".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved: None, resume: None, tx: tx.into(), reply });
-        let info = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{}", e.to_plain()));
+        let info = got.try_recv().unwrap().unwrap_or_else(|e| panic!("{}", e.text().to_plain()));
         assert_eq!(info.difficulty, 3);
         assert!(info.rules.bool("immediate_respawn") && !info.rules.bool("reduced_debug_info"));
         assert!(t.players[&info.id].limited_crafting);

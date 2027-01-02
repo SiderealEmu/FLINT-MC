@@ -10,6 +10,7 @@ static TREE_Z: &[u8] = include_bytes!("../assets/commands.json.z");
 
 /// How an argument node parses its text (vanilla `SerializableArgument` types).
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Parser {
     Angle,
     BlockPos,
@@ -79,6 +80,7 @@ pub enum Parser {
 
 /// Custom suggestions of an argument (vanilla `SerializableCustomSuggestion`).
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Suggest {
     AskServer,
     AvailableSounds,
@@ -86,12 +88,13 @@ pub enum Suggest {
     PostEffects,
     Literal(Vec<String>),
     /// The names in a list some plugin keeps (`gems:warps`).
-    Names(&'static str),
+    Names(#[serde(deserialize_with = "kept_name")] crate::replay::pack::Known),
     /// The plugin whose command it is says how a word goes on.
     Plugin,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Kind {
     Root,
     Literal,
@@ -110,9 +113,15 @@ pub fn kept(name: &str) -> &'static str {
     n
 }
 
+fn kept_name<'de, D: serde::Deserializer<'de>>(d: D) -> Result<crate::replay::pack::Known, D::Error> {
+    <String as serde::Deserialize>::deserialize(d).map(|n| kept(&n))
+}
+
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Node {
-    pub name: &'static str,
+    #[serde(deserialize_with = "kept_name")]
+    pub name: crate::replay::pack::Known,
     pub kind: Kind,
     /// Literal children first, then arguments, each sorted by name (Brigadier's order).
     pub children: Vec<u32>,
@@ -137,7 +146,7 @@ impl Node {
 /// One part of a way to write a plugin's command.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
-    pub name: &'static str,
+    pub name: crate::replay::pack::Known,
     pub kind: Kind,
     pub suggest: Option<Suggest>,
     /// Permission level needed from here on, if it is more than the command's.
@@ -165,6 +174,33 @@ pub struct Tree {
     arg_children: Vec<Vec<u32>>,
     /// The game's own top-level commands, where others were added (`with_extra`).
     games: rustc_hash::FxHashMap<&'static str, u32>,
+}
+
+/// What a tree is made of, as it is written for another machine.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Written<'a> {
+    nodes: std::borrow::Cow<'a, [Node]>,
+    games: Vec<(String, u32)>,
+}
+
+impl serde::Serialize for Tree {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let mut games: Vec<_> = self.games.iter().map(|(name, n)| (name.to_string(), *n)).collect();
+        games.sort();
+        Written { nodes: (&*self.nodes).into(), games }.serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Tree {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Tree, D::Error> {
+        let w = Written::deserialize(d)?;
+        if w.nodes.iter().flat_map(|n| n.children.iter().chain(&n.redirect)).chain(w.games.iter().map(|g| &g.1)).any(|&n| n as usize >= w.nodes.len()) {
+            return Err(serde::de::Error::custom("a command goes on where there is nothing"));
+        }
+        let mut t = Tree { nodes: w.nodes.into_owned(), literal_index: Vec::new(), arg_children: Vec::new(), games: w.games.into_iter().map(|(name, n)| (kept(&name), n)).collect() };
+        t.index();
+        Ok(t)
+    }
 }
 
 impl std::fmt::Debug for Tree {

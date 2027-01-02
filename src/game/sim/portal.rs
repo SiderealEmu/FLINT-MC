@@ -203,6 +203,11 @@ pub(super) fn relative_position(r: &Rect, along_x: bool, pos: [f64; 3], width: f
     [right, up, pos[f] - (r.min[f] as f64 + 0.5)]
 }
 
+/// How many chunks around its exit a portal looks for another one, and builds.
+pub(super) fn search_chunks(to: Dim) -> i32 {
+    if to == Dim::Nether { 2 } else { 9 }
+}
+
 /// The chunks a new portal near `approx` may be in or reach: it stands within 16 blocks.
 pub(super) fn build_chunks(approx: P) -> impl Iterator<Item = ChunkPos> {
     crate::world::ready::near_column(approx[0], approx[2], 16 + 3)

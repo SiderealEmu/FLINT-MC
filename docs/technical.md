@@ -212,6 +212,12 @@ velocity_secret = ""      # text of Velocity's forwarding.secret; Java players t
 waterdog_addresses = ""   # where WaterdogPE connects from; Bedrock players then join only from there
 java_pack_address = ""    # where games behind Velocity download this server's packs ("host:port")
 
+[link]                    # an experiment: doors on other machines (docs/elastic-scaling.md)
+bind = ""                 # where they reach this server; empty: none
+secret = ""               # the same text at both ends
+machines = false          # other machines may run a part of this world (flint --join)
+stands_in = false         # with --join: keep a copy of the world, and go on with it if the first machine dies
+
 [replays]                 # /replay and /watch (docs/replays.md)
 folder = "replays"
 chunks = 8                # capture radius around recorded players
@@ -308,7 +314,7 @@ Only operators (level 2) may use it at first. To let everybody on a public serve
 
 ### Command-Line Options <a id="options-at-the-start"></a>
 
-Run `flint --help` for the full list. In addition to Flint's own subcommands (`--version`, `--check-plugins`, `--measure`, `--backups`, `--backup`, `--restore`, `--import`, `--export-bedrock`, `--new-plugin`, `--test-plugin`), Flint parses every standard vanilla server flag (`src/start.rs`) with single/double dashes, `=` or space separators, and unambiguous prefixes so existing start scripts and hosting panels work unchanged:
+Run `flint --help` for the full list. In addition to Flint's own subcommands (`--version`, `--check-plugins`, `--measure`, `--backups`, `--backup`, `--restore`, `--import`, `--export-bedrock`, `--door`, `--new-plugin`, `--test-plugin`), Flint parses every standard vanilla server flag (`src/start.rs`) with single/double dashes, `=` or space separators, and unambiguous prefixes so existing start scripts and hosting panels work unchanged:
 
 - `--port`, `--world`, `--universe` — override `flint.toml` for the current run.
 - `--forceUpgrade` — upgrade every chunk of an older world across all cores before startup; `--eraseCache` also clears cached heightmaps and lighting; `--recreateRegionFiles` rewrites region files cleanly without fragmentation using `region_file_compression` (`src/world/optimize.rs`).

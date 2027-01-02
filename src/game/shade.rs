@@ -25,6 +25,7 @@ pub type Cell = ([i32; 3], u16);
 
 /// What a player is told of one structure.
 #[derive(Clone, Debug)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Shade {
     pub id: Uuid,
     /// Nothing: it is gone.

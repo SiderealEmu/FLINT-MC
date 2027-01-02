@@ -26,6 +26,7 @@ static USE_SMALL_PAGES: extern "C" fn() = {
 
 mod backup;
 mod bedrock;
+mod cluster;
 mod command;
 mod config;
 mod data;
@@ -33,6 +34,9 @@ mod files;
 mod game;
 mod history;
 mod java;
+mod again;
+mod journal;
+mod link;
 mod logfile;
 mod logger;
 mod looks;
@@ -64,6 +68,23 @@ mod world;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// What `run` returns when the program is to start once more (`Welcome::goes_on`).
+const AGAIN: i32 = i32::MIN;
+
+/// The program starts again, as the lead or as somebody else's helper (`Welcome::goes_on`).
+fn once_more() -> ! {
+    let code = upgrade::sockets::once_more(cluster::helper::JOINS.get().map(String::as_str)).unwrap_or_else(|e| {
+        eprintln!("cannot start again: {e}");
+        1
+    });
+    std::process::exit(code)
+}
+
+/// Who stops a helper, if nobody does here.
+const LEADS: &str = "the machine with the world";
+/// So long a helper waits until everybody has gone on there.
+const RETIRES: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The land is saved at least this often while there is something to save, whether the game asks
 /// for it or not.
@@ -98,7 +119,7 @@ fn args() -> Vec<String> {
 
 /// What `flint --version` says. The builds people download also name the commit they were made
 /// from (GitHub's workflow sets FLINT_COMMIT): several of them can have the same number.
-fn version() -> String {
+pub fn version() -> String {
     let commit = option_env!("FLINT_COMMIT").and_then(|c| c.get(..8)).map_or_else(String::new, |c| format!("commit {c}, "));
     format!("Flint {} ({commit}plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION)
 }
@@ -171,8 +192,15 @@ fn main() {
     if !start.plugins.is_empty() {
         std::process::exit(playtest::check(&start.plugins));
     }
+    // (What a journal begins with is there before anything looks for the server's files.)
+    let mut again = start.replay_journal.as_ref().map(|file| {
+        again::open(file).unwrap_or_else(|e| {
+            log::error!("cannot play {} again: {e}", file.display());
+            std::process::exit(1)
+        })
+    });
     let path = start.config.clone().unwrap_or_else(|| "flint.toml".into());
-    let mut cfg = match config::Config::load(&path) {
+    let mut cfg = match again.as_mut().map_or_else(|| config::Config::load(&path), |a| a.settings()) {
         Ok(c) => c,
         Err(e) => {
             logger::to_file(&Default::default(), !upgrade::taking_over());
@@ -192,6 +220,25 @@ fn main() {
         return log::info!("Initialized '{}'", std::path::absolute(&path).unwrap_or(path).display());
     }
     start.settle(&mut cfg);
+    // (What the lead says holds from here on, and its files have to be there before anything looks for them.)
+    let cannot = |e: String| -> ! {
+        log::error!("{e}");
+        std::process::exit(1)
+    };
+    let goes_on = start.join.as_ref().and_then(|_| cluster::twin::goes_on(&cluster::twin::folder(), &cfg).unwrap_or_else(|e| cannot(format!("cannot go on with the copy of the world: {e}"))));
+    let helps = match (goes_on, &start.join) {
+        (Some(c), _) => {
+            cfg = c;
+            let _ = game::LISTS_ELSEWHERE.set(cluster::twin::folder().join("server"));
+            log::warn!("This machine took over from the first one, and goes on with its copy of the world ({}). To have it help again: docs/elastic-scaling.md", cfg.world);
+            None
+        }
+        (None, Some(to)) => {
+            let to = std::env::var(cluster::helper::JOIN).unwrap_or(to.clone());
+            Some(cluster::helper::start(&to, &mut cfg).unwrap_or_else(|e| cannot(format!("cannot help with the world at {to}: {e}"))))
+        }
+        (None, None) => None,
+    };
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
             Ok(said) => {
@@ -212,7 +259,7 @@ fn main() {
         lines.iter().for_each(|l| println!("{l}"));
         std::process::exit(!good as i32);
     }
-    if test.is_none() {
+    if test.is_none() && again.is_none() {
         logger::to_file(&cfg.log, !upgrade::taking_over());
     }
     // vanilla data Flint does not ship (structure templates, data pack, English text)
@@ -238,8 +285,13 @@ fn main() {
     if start.measure {
         std::process::exit(machine::measure_again(&cfg));
     }
+    if start.join.is_none() && start.door.is_none() && again.is_none() && !upgrade::taking_over() {
+        cluster::twin::at_start(&cfg).unwrap_or_else(|e| cannot(e));
+    }
     // (Players wait during a live update, and a server for a test lives for a moment.)
-    machine::fit(&mut cfg, !upgrade::taking_over() && test.is_none());
+    if again.is_none() {
+        machine::fit(&mut cfg, !upgrade::taking_over() && test.is_none());
+    }
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
     memory::lie_in(std::path::Path::new("cache"));
@@ -262,19 +314,21 @@ fn main() {
     }
     let world_dir = std::path::Path::new(&cfg.world);
     // (In a live update the old server still runs the world: `run` does it later.)
-    if !upgrade::taking_over()
+    // (A door has no world of its own.)
+    let own_world = !upgrade::taking_over() && start.door.is_none();
+    if own_world
         && let Err(e) = backup::restore::go_on(world_dir)
     {
         log::error!("cannot finish taking \"{}\" back to a backup: {e}", cfg.world);
         std::process::exit(1);
     }
-    if !upgrade::taking_over()
+    if own_world
         && let Err(e) = world::crossing::shell::at_start(world_dir)
     {
         log::error!("cannot take over the world: {e}");
         std::process::exit(1);
     }
-    if !upgrade::taking_over()
+    if own_world
         && let Err(e) = world::datafix::folder::upgrade_world(world_dir)
     {
         log::error!("cannot open world \"{}\": {e}", cfg.world);
@@ -283,6 +337,7 @@ fn main() {
     // (They help with reading the packs.)
     game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
+    let initial = again.as_ref().map_or(initial, |a| a.opening.head.initial_packs.clone());
     let broken_packs = |e: String| -> ! {
         log::error!("{e}");
         if e.contains(game::plugin_packs::PREFIX) {
@@ -309,8 +364,17 @@ fn main() {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").on_thread_park(memory::rest).build().expect("tokio runtime");
-    let code = rt.block_on(run(cfg, start, plugins, test.map(|(part, _)| Arc::new(part))));
+    if let Some(to) = &start.door {
+        let code = rt.block_on(link::program::run(cfg, to));
+        logger::finish();
+        std::process::exit(code);
+    }
+    let code = rt.block_on(run(cfg, start, plugins, test.map(|(part, _)| Arc::new(part)), again, helps));
     logger::finish();
+    if code == AGAIN {
+        rt.shutdown_background();
+        once_more();
+    }
     if code != 0 {
         std::process::exit(code);
     }
@@ -318,7 +382,7 @@ fn main() {
     rt.shutdown_background();
 }
 
-async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Settings, test: Option<Arc<playtest::Part>>) -> i32 {
+async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Settings, test: Option<Arc<playtest::Part>>, again: Option<again::Again>, helps: Option<cluster::helper::Welcome>) -> i32 {
     let started = std::time::Instant::now();
     // What can be built without touching the saved game is built first: the terrain
     // generator and the packets every Bedrock player gets. In a live update the old server
@@ -376,6 +440,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     }
     // (In a live update it is the old process's until it has let go.)
     if takeover.is_none()
+        && again.is_none()
         && let Err(e) = start.write_pid()
     {
         log::error!("{e}");
@@ -404,6 +469,21 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             return 1;
         }
     };
+    // (Before anything of it is loaded.)
+    let seat = match &helps {
+        Some(w) => Some(w.seat.clone()),
+        None if cfg.link.machines && !cfg.link.bind.is_empty() => match cluster::lead::Basis::of(&cfg, plugins.any()) {
+            Ok(b) => Some(cluster::lead::Lead::seat(b)),
+            Err(e) => {
+                log::error!("No other machine can help with this world: {e}");
+                None
+            }
+        },
+        None => None,
+    };
+    if let Some(s) = &seat {
+        s.take(&world);
+    }
     // (Whoever asks the settings hears how far players see in this world.)
     cfg.far_terrain.enabled &= world.far_options().is_some();
     world.bury(cfg.plain_buried_rock);
@@ -433,7 +513,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         log::warn!("Could not set up the chat filter: {e}");
         None
     });
-    let settings = game::Settings {
+    let mut settings = game::Settings {
         max_players: cfg.max_players,
         view_distance: cfg.view_distance as i32,
         simulation_distance: cfg.simulation_distance.clamp(2, cfg.real_view().max(2)) as i32,
@@ -474,15 +554,32 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             ..Default::default()
         },
         plugins,
-        first_entity_id: takeover.as_ref().map_or(0, |t| t.first_entity_id()),
+        seat: seat.clone(),
+        first_entity_id: takeover.as_ref().map_or_else(|| link::program::first_entity_id(&cfg, seat.as_ref().map(|s| s.me())), |t| t.first_entity_id()),
         first_tick: takeover.as_ref().map_or(0, |t| t.first_tick()),
         features,
         text_filter,
         playtest: test,
         ..Default::default()
     };
+    // (Nor do any come later: they would see one machine only.)
+    settings.plugins.enabled &= seat.is_none();
+    if let Some(w) = &helps {
+        settings.first_tick = w.tick();
+    }
+    if let Some(a) = again {
+        return a.play(world, settings);
+    }
+    if start.journal.is_some() && seat.is_some() {
+        log::error!("What happens in a world on several machines cannot be written down yet: there is no journal");
+    } else if let Some(file) = &start.journal {
+        settings.journal = again::wanted(file, &cfg, &settings);
+    }
     let world_at = taking.elapsed();
     let worlds = world::Worlds::new(world.clone());
+    if let Some(s) = &seat {
+        s.know(&worlds);
+    }
     let game = game::spawn(worlds.clone(), settings);
     game.control.set_listing(&cfg);
     let game_at = taking.elapsed();
@@ -613,6 +710,22 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             Err(e) => shut.push(("Bedrock Edition", upgrade::no_port(&cfg.bedrock.bind, "UDP", "[bedrock]", &e))),
         }
     }
+    if !cfg.link.bind.is_empty() {
+        match link::program::listen(&cfg, game.clone(), seat.as_ref().and_then(|s| s.lead().cloned()), helps.is_some()).await {
+            Ok(addr) => {
+                log::info!("Doors to this world can be opened through {addr} (an experiment)");
+                if let Some(h) = seat.as_ref().and_then(|s| s.helper()) {
+                    h.lets_doors_in(addr.port());
+                }
+                if let Some(w) = helps.as_ref().filter(|_| cfg.link.stands_in)
+                    && let Err(e) = w.stands_in()
+                {
+                    log::error!("This machine cannot stand in for the first one: {e}");
+                }
+            }
+            Err(e) => log::error!("No door can be opened to this world: {e}"),
+        }
+    }
     let nobody = open.is_empty() && !shut.is_empty();
     if nobody {
         log::error!("Nobody could join this server, so it stops:");
@@ -657,13 +770,14 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             Err(e) => log::error!("The history of the world is not kept: {e}"),
         }
     }
-    let for_backups = backup::Ctx { game: game.clone(), io: io.clone(), settings: cfg.backup.clone() };
+    let for_backups = backup::Ctx { game: game.clone(), io: io.clone(), settings: cfg.backup.clone(), seat: seat.clone() };
     let for_land = io.clone();
     upgrade::init(upgrade::Ctx {
         game: game.clone(),
         cfg: cfg.clone(),
         io,
         args: std::env::args_os().skip(1).collect(),
+        seat: seat.clone(),
         exe: if cfg.upgrade.binary.is_empty() { upgrade::own_file() } else { PathBuf::from(&cfg.upgrade.binary) },
     });
     match takeover {
@@ -699,7 +813,9 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     if let Some(h) = &history {
         h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));
     }
-    backup::init(for_backups);
+    if helps.is_none() {
+        backup::init(for_backups);
+    }
     world::ahead::start(&cfg.idle_terrain, worlds.clone(), game.control.clone(), for_land);
     files::write_later();
     // The console runs every vanilla command as the server (level 4); /stop or Ctrl+C stops.
@@ -774,7 +890,22 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         by = stop_rx.recv() => Some(by.unwrap_or("nobody")),
         _ = game.control.stop.notified() => Some(upgrade::stopped_by()),
         _ = upgrade::handed_over() => None,
+        _ = async { helps.as_ref().expect("it helps").ends().await }, if helps.is_some() => Some(LEADS),
+        _ = async { seat.as_ref().and_then(|s| s.lead()).expect("it leads").yields().await }, if seat.as_ref().is_some_and(|s| s.lead().is_some()) => Some("the one that took over"),
     };
+    if stop == Some(LEADS)
+        && let Some(w) = &helps
+        && w.goes_on(&cfg).await
+    {
+        // (Where a program can take the place of this one nothing has to end first. The game must not be left without
+        // its runtime: that is a panic.)
+        if cfg!(unix) {
+            logger::finish();
+            once_more();
+        }
+        game.stop().await;
+        return AGAIN;
+    }
     // (A stop in the middle of an update ends that first.)
     let handed = match stop {
         Some(by) => upgrade::call_off(by).await,
@@ -797,8 +928,19 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         .await;
         return upgrade::relay_until_done(stop_rx).await;
     }
+    if let Some(h) = seat.as_ref().and_then(|s| s.helper()).filter(|_| stop != Some(LEADS)) {
+        log::info!("Everybody here goes on at the machine with the world");
+        tokio::select! {
+            _ = h.retire() => {}
+            _ = stop_rx.recv() => log::warn!("Told to stop once more: whoever is still here goes back to what was saved last"),
+            _ = tokio::time::sleep(RETIRES) => log::warn!("Not everybody could go on at the machine with the world"),
+        }
+    }
     log::info!("Shutting down (told to by {})", stop.unwrap_or("nobody"));
     game.control.notify().send_bare("server/stopping");
+    if let Some(l) = seat.as_ref().and_then(|s| s.lead()) {
+        l.farewell().await;
+    }
     for w in worlds.open() {
         w.stop_generation();
     }
@@ -809,6 +951,10 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
     let saved = tokio::task::spawn_blocking(move || open.iter().map(|w| w.save_all()).sum::<usize>()).await.unwrap_or(0);
     files::settle(true);
     log::info!("Saved {saved} chunk(s)");
+    if let Some(h) = seat.as_ref().and_then(|s| s.helper()) {
+        h.leave();
+    }
+    link::machine::leave().await;
     upgrade::until_all_left().await;
     0
 }

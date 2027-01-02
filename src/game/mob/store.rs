@@ -4,6 +4,7 @@
 //! the chunk's points of interest (`poi` beside `entities`, see `poi.rs`), read just before
 //! its entities so mobs coming in find their claims.
 
+use crate::journal::{self, Entry, Journal, Saved};
 use crate::nbt::{self, Compound, Tag};
 use crate::world::{datafix, region::RegionStore};
 use parking_lot::Mutex;
@@ -34,6 +35,8 @@ enum Job {
     /// What is there now stays readable for a backup (`RegionStore::freeze`). The sender is only
     /// dropped.
     Freeze(#[allow(dead_code)] mpsc::Sender<()>),
+    /// What is written after this is newer than the moment (`RegionStore::is_late`).
+    Late(#[allow(dead_code)] mpsc::Sender<()>),
     /// A slow disk: nothing more is done until the other end is dropped.
     #[cfg(test)]
     Stall(mpsc::Receiver<()>),
@@ -55,9 +58,29 @@ struct Came {
     asked: HashMap<(i32, i32), u32>,
     /// What came for another area of the level (`sim/areas.rs`) than the one that looked.
     waits: Vec<Loaded>,
+    /// The turn in which it was looked at last, and how often in that one (`crate::journal`).
+    looked: (u64, u32),
+}
+
+impl Came {
+    /// What was read since the last time.
+    fn arrived(&mut self) -> Vec<Loaded> {
+        let Came { done, asked, .. } = self;
+        let mut last = |l: &Loaded| {
+            let Some(n) = asked.get_mut(&(l.cx, l.cz)) else { return true };
+            *n -= 1;
+            let last = *n == 0;
+            if last {
+                asked.remove(&(l.cx, l.cz));
+            }
+            last
+        };
+        done.try_iter().filter(|l| last(l)).collect()
+    }
 }
 
 pub struct Store {
+    dir: PathBuf,
     jobs: mpsc::Sender<Job>,
     came: Mutex<Came>,
     thread: std::thread::JoinHandle<()>,
@@ -66,6 +89,7 @@ pub struct Store {
 impl Store {
     /// `dir` is the dimension's `entities` folder; points of interest go in `poi` beside it.
     pub fn open(dir: PathBuf) -> Store {
+        let folder = dir.clone();
         let files = (RegionStore::shared(&dir), RegionStore::shared(&dir.with_file_name("poi")));
         let (jobs, rx) = mpsc::channel::<Job>();
         let (tx, done) = mpsc::channel();
@@ -145,6 +169,10 @@ impl Store {
                             regions.lock().freeze();
                             pois.lock().freeze();
                         }
+                        Job::Late(_) => {
+                            regions.lock().is_late(true);
+                            pois.lock().is_late(true);
+                        }
                         #[cfg(test)]
                         Job::Stall(until) => {
                             let _ = until.recv();
@@ -153,11 +181,14 @@ impl Store {
                 }
             })
             .expect("entity io thread");
-        Store { jobs, came: Mutex::new(Came { done, asked: HashMap::new(), waits: Vec::new() }), thread }
+        Store { dir: folder, jobs, came: Mutex::new(Came { done, asked: HashMap::new(), waits: Vec::new(), looked: (0, 0) }), thread }
     }
 
     pub fn read(&self, cx: i32, cz: i32) {
         *self.came.lock().asked.entry((cx, cz)).or_default() += 1;
+        if journal::here().is_some_and(|j| !j.writes()) {
+            return;
+        }
         let _ = self.jobs.send(Job::Read(cx, cz));
     }
 
@@ -173,13 +204,8 @@ impl Store {
         let _ = self.jobs.send(Job::WritePoi(cx, cz, c));
     }
 
-    /// The saved points of interest of these chunks, of those that have any. The caller waits
+    /// What reads the saved points of interest of chunks, of those that have any, on any thread. It waits
     /// for the disk (vanilla's `SectionStorage.getOrLoad` does so too).
-    pub fn read_pois(&self, of: Vec<(i32, i32)>) -> Vec<((i32, i32), Compound)> {
-        self.poi_reader()(of)
-    }
-
-    /// The same for another thread.
     pub fn poi_reader(&self) -> impl Fn(Vec<(i32, i32)>) -> Vec<((i32, i32), Compound)> + Send + use<> {
         let jobs = self.jobs.clone();
         move |of| {
@@ -193,7 +219,10 @@ impl Store {
     pub fn wait_read(&self) {
         let waits = !self.came.lock().asked.is_empty();
         if waits {
-            self.read_pois(Vec::new());
+            self.poi_reader()(Vec::new());
+            if let Some(j) = journal::here() {
+                self.look(&j, &mut self.came.lock());
+            }
         }
     }
 
@@ -208,6 +237,11 @@ impl Store {
         let _ = self.jobs.send(Job::Freeze(done));
     }
 
+    /// What is written from now on is newer than the moment another machine is told of.
+    pub fn is_late(&self, done: mpsc::Sender<()>) {
+        let _ = self.jobs.send(Job::Late(done));
+    }
+
     /// Nothing is read or written until what this returns is dropped.
     #[cfg(test)]
     pub fn stall(&self) -> mpsc::Sender<()> {
@@ -216,24 +250,42 @@ impl Store {
         tx
     }
 
+    /// While the game is written down: what was read comes in the first time that somebody asks in a
+    /// turn, and after `wait_read`.
+    fn look(&self, j: &Journal, came: &mut Came) {
+        let turn = j.turn();
+        came.looked = if came.looked.0 == turn { (turn, came.looked.1 + 1) } else { (turn, 0) };
+        let (name, n) = (j.name_of(&self.dir), came.looked.1);
+        if !j.writes() {
+            for s in j.mobs(&name, n) {
+                came.asked.remove(&s.at);
+                came.waits.push(Loaded { cx: s.at.0, cz: s.at.1, entities: s.entities, poi: s.poi });
+            }
+            return;
+        }
+        let new: Vec<Loaded> = came.arrived();
+        if !new.is_empty() {
+            let saved = |l: &Loaded| Saved { at: (l.cx, l.cz), entities: l.entities.clone(), poi: l.poi.clone() };
+            j.put(&Entry::<()>::Mobs { of: name, n, all: new.iter().map(saved).collect() });
+            came.waits.extend(new);
+        }
+    }
+
     /// Chunks read since the last call. A chunk that was asked for again before its answer
     /// came is only given as the last read found it: something may have been saved in it
     /// between the two, which the first one knows nothing of. Only those that are `mine`: the
     /// others wait for whoever asks for them.
     pub fn take_loaded(&self, mine: impl Fn((i32, i32)) -> bool) -> Vec<Loaded> {
         let mut came = self.came.lock();
-        let Came { done, asked, waits } = &mut *came;
-        let mut last = |l: &Loaded| {
-            let Some(n) = asked.get_mut(&(l.cx, l.cz)) else { return true };
-            *n -= 1;
-            let last = *n == 0;
-            if last {
-                asked.remove(&(l.cx, l.cz));
+        match journal::here() {
+            Some(j) if came.looked.0 != j.turn() => self.look(&j, &mut came),
+            Some(_) => {}
+            None => {
+                let new = came.arrived();
+                came.waits.extend(new);
             }
-            last
-        };
-        waits.extend(done.try_iter().filter(|l| last(l)));
-        waits.extract_if(.., |l| mine((l.cx, l.cz))).collect()
+        }
+        came.waits.extract_if(.., |l| mine((l.cx, l.cz))).collect()
     }
 
     /// The dimension goes: finish what is queued and let go of the files. Nothing is written
