@@ -26,6 +26,7 @@ use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene,
 use crate::game::sim::plugin_fights::Lit;
 use crate::nbt::Tag;
 use super::areas::{self, Census};
+use super::at_rest::Lying;
 use crate::plugin::{Ev, FireCause, KnockbackCause};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure::FINALIZE;
@@ -2898,12 +2899,14 @@ impl Sim {
         let refused = std::mem::take(&mut self.mobs.list.rest.refused);
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_busy(|id, m, out| {
-            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some() || m.unheard;
-            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !odd && mob::at_rest::may_rest(m) && !refused.has(id)));
+            let stirs = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.unheard;
+            let odd = stirs || m.seen_by.is_some();
+            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !stirs && mob::at_rest::may_rest(m) && !refused.has(id)));
         });
         self.mobs.list.rest.refused = refused;
         let may_rest: Vec<i32> = looks.iter().filter(|l| l.4).map(|l| l.0.id).collect();
         let at_rest: Vec<Mark> = if self.players.is_empty() { Vec::new() } else { self.mobs.list.rest.asleep().copied().collect() };
+        let private_at_rest: Vec<(i32, Arc<[Uuid]>)> = if at_rest.is_empty() { Vec::new() } else { self.mobs.list.rest.private().map(|(id, by)| (id, by.clone())).collect() };
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
         let gone: Vec<i32> = looks.iter().filter(|l| l.2).map(|l| l.0.id).collect();
         let mut dirty: Vec<i32> = looks.iter().filter(|l| l.3).map(|l| l.0.id).collect();
@@ -2957,6 +2960,11 @@ impl Sim {
             marks.extend(at_rest);
             marks.sort_by_key(|m| m.id);
         }
+        if !private_at_rest.is_empty() {
+            private.extend(private_at_rest);
+            private.sort_by_key(|p| p.0);
+        }
+        only_marked(&mut private, &marks);
         // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.
         for (id, far) in carriers {
             if let Ok(i) = marks.binary_search_by_key(&id, |m| m.id) {
@@ -3108,7 +3116,8 @@ impl Sim {
                 rests
             });
         }
-        let who = can.into_iter().map(|(m, can)| (Mark::new(m.id, m.pos, m.t.tracking as i32), can, awake.at(&region, m.pos))).collect();
+        let lies = |(m, can): (&Box<Mob>, _)| Lying { mark: Mark::new(m.id, m.pos, m.t.tracking as i32), only: m.seen_by.clone(), can, ticks: awake.at(&region, m.pos) };
+        let who = can.into_iter().map(lies).collect();
         self.mobs.list.lie_down(who);
         kept_up.into_iter().for_each(|id| self.mobs.list.rest.refused.add(id));
         for (id, cells) in beside {
@@ -3359,6 +3368,16 @@ struct Row {
 /// Those shown to some players only, and to whom, lowest id first.
 type Private = [(i32, Arc<[Uuid]>)];
 
+/// `Rows::look` counts on a mark for each that is shown to some players only: one without, which nobody sees,
+/// would let others be seen by everybody. (Both lowest id first.)
+fn only_marked(private: &mut Vec<(i32, Arc<[Uuid]>)>, marks: &[Mark]) {
+    let mut marks = marks.iter().peekable();
+    private.retain(|(id, _)| {
+        while marks.next_if(|m| m.id < *id).is_some() {}
+        marks.peek().is_some_and(|m| m.id == *id)
+    });
+}
+
 impl Row {
     /// Which of them a player sees who is at `pos` and has the chunks between `lo` and `hi` (in blocks): a bit each.
     #[inline(always)]
@@ -3510,6 +3529,10 @@ mod look_tests {
             let (own, other) = (Uuid::nil(), Uuid::from_u128(7));
             let private: Vec<(i32, Arc<[Uuid]>)> =
                 mobs.iter().filter(|_| r.u8(..4) == 0).map(|m| (m.0, [vec![own], vec![other], vec![other, own]][m.0 as usize % 3].clone().into())).collect();
+            // (Some are not there any more.)
+            let mut private: Vec<_> = private.into_iter().chain((0..70).filter(|id| id % 9 == 0 && mobs.iter().all(|m| m.0 != *id)).map(|id| (id, vec![own].into()))).collect();
+            private.sort_by_key(|p| p.0);
+            only_marked(&mut private, &marks);
             let hidden = |id: i32| private.iter().any(|(i, by)| *i == id && !by.contains(&own));
             let mut rows = Rows::default();
             assert!(!rows.look(&marks, &private, &w, &mut ranges, &seen, &kept, &mut now));

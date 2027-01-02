@@ -4,6 +4,9 @@
 //! seconds where they still are. So how many turns pass until there is more is known beforehand,
 //! and the list of mobs leaves them out until then (`sim/at_rest.rs`).
 //!
+//! Those that a plugin shows to some players only (`Mob::seen_by`) are no different: the list knows who
+//! these are, for what decides who sees what.
+//!
 //! An armor stand is alive, and has the whole turn of a living mob: it falls, burns, drowns and
 //! freezes. But where it stands on a block, and nothing it touches does anything to it, all of that comes
 //! to the same again and again until one of the few blocks around it changes (`cells`), which
@@ -61,7 +64,7 @@ fn idle_turns(m: &Mob) -> Option<u32> {
 
 /// How much of what comes one that `may_rest` can miss. `None`: nothing.
 pub fn may_miss(m: &Mob) -> Option<Missed> {
-    if m.effects_dirty || m.unheard || m.seen_by.is_some() || m.body.is_some() || decor::moving::lead(m).is_some() {
+    if m.effects_dirty || m.unheard || m.body.is_some() || decor::moving::lead(m).is_some() {
         return None;
     }
     let can = Missed { turns: idle_turns(m)?, rounds: track::silent_rounds(m)? };
