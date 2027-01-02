@@ -514,7 +514,7 @@ impl Draws {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::world::{ChunkPos, Near, World, ids};
+    use crate::world::{ChunkPos, Ear, Near, World, ids};
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -580,6 +580,35 @@ mod tests {
             }
         }
         drop((live, w));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A chunk that leaves memory and comes back is counted anew, and searches may begin elsewhere in
+    /// it: whoever has looked ahead is told.
+    #[test]
+    fn who_listens_hears_of_chunks_that_go_and_come() {
+        let (w, dir) = world("come");
+        let at = ChunkPos { x: 0, z: 0 };
+        (0..256).for_each(|i| _ = w.set_block(i & 15, -40, i >> 4, state("stone")));
+        let begins = |w: &World| -> Vec<_> {
+            let live = w.live(at);
+            (0..500).map(|t| live.search_begins(0, || Some(Rng::of(80, [t, 0, 0]))).map(|b| b.0)).collect()
+        };
+        begins(&w);
+        // (For a moment one column has nothing at all.)
+        let column: Vec<u16> = (-64..320).map(|y| w.get_block(6, y, 6)).collect();
+        (-64..320).rev().for_each(|y| _ = w.set_block(6, y, 6, ids::AIR));
+        (-64..320).zip(column).for_each(|(y, b)| _ = w.set_block(6, y, 6, b));
+        let before = begins(&w);
+        w.listen(Ear::Spawning);
+        assert!(w.heard(Ear::Spawning, &mut 0).is_empty());
+        w.unload_idle(0);
+        assert!(w.in_memory(at).is_none());
+        assert!(w.heard(Ear::Spawning, &mut 0).contains(&at), "it has gone");
+        w.listen(Ear::Spawning);
+        assert!(begins(&w) != before, "nothing to tell of");
+        assert_eq!(w.heard(Ear::Spawning, &mut 0), [at], "it has come");
+        drop(w);
         let _ = std::fs::remove_dir_all(dir);
     }
 

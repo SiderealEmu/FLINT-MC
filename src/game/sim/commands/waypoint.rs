@@ -770,7 +770,7 @@ impl Sim {
         let by_hand = self.knows().map_or_else(|| self.cmd.waypoints.by_hand(), |s| &s.by_hand);
         for (mobs, _) in self.lists_of(self.dim()) {
             // (Hardly any does.)
-            let transmit = mobs.seen_of_busy(|id, m, out| {
+            let transmit = mobs.seen_of_busy(|id, m, out: &mut Vec<_>| {
                 if !m.removed && m.t.has(MobType::LIVING) {
                     let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
                     if range > 0.0 || by_hand.contains(&id) {

@@ -120,9 +120,14 @@ const FEW: usize = 16;
 const KNOWN: usize = 512;
 
 impl Tagged {
-    /// Notes who has these tags. `has` tells whether somebody has a tag still.
+    /// Notes who has these tags. `has` tells whether somebody else has a tag still.
     pub fn note(&mut self, id: i32, tags: &mut Tags, has: impl Fn(i32, &str) -> bool) {
         tags.noted = true;
+        // (Room for all of them first: what is noted of this one must not be forgotten for the next.)
+        if self.tags.len() + tags.len() > self.room.max(KNOWN) {
+            self.forget(&|i, tag| if i == id { tags.has(tag) } else { has(i, tag) });
+            self.room = self.room.max(self.tags.len() + tags.len());
+        }
         for t in &mut tags.names {
             self.add(id, t, &has);
             t.clone_from(&self.tags[self.last].0);
@@ -268,12 +273,13 @@ mod tests {
     fn tags_nobody_has_are_forgotten() {
         let mut all = Tagged::default();
         for id in 0..10_000 {
-            // Everybody has two of their own, and only every hundredth keeps them.
-            let has = |i: i32, tag: &str| i == id || i % 100 == 0 && tag.ends_with(&format!(".{i}"));
-            let mut own: Tags = [format!("a.{id}"), format!("b.{id}")].into_iter().collect();
+            // Everybody has two or three of their own, and only every hundredth keeps them. (Whoever is
+            // being noted lent its tags for that.)
+            let has = |i: i32, tag: &str| i != id && i % 100 == 0 && tag.ends_with(&format!(".{i}"));
+            let mut own: Tags = ["a", "b", "c"][..2 + id as usize % 3 / 2].iter().map(|t| format!("{t}.{id}")).collect();
             all.note(id, &mut own, has);
-            assert!(all.tags.len() <= KNOWN + 2 && all.places.len() == all.tags.len());
-            assert_eq!((all.with(&own[0]), all.with(&own[1])), (&[id][..], &[id][..]));
+            assert!(all.tags.len() <= KNOWN + 3 && all.places.len() == all.tags.len());
+            assert!(own.iter().all(|t| all.with(t) == [id]), "{id}");
         }
         assert!((0..100).all(|i| all.with(&format!("a.{}", i * 100)) == [i * 100]));
     }
