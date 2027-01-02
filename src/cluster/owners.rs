@@ -130,6 +130,7 @@ impl Owners {
     }
 
     /// All of it in one line, for whoever looks for what goes wrong.
+    #[cfg(test)]
     pub fn told(&self) -> String {
         let of = |m: Machine| {
             let has: BTreeSet<Tile> = self.land.iter().filter(|(_, o)| **o == m).map(|(t, _)| *t).collect();

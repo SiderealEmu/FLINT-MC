@@ -279,6 +279,7 @@ impl Lead {
     }
 
     /// Who has what.
+    #[cfg(test)]
     pub fn told(&self) -> String {
         self.owners.lock().told()
     }
