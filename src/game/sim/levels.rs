@@ -272,6 +272,10 @@ impl Players {
         self.touched.all();
         HereMut { it: self.map.values_mut(), dim: self.dim, area: self.area }
     }
+    /// The same, for what the log does not tell of (see `get_mut_aside`).
+    pub fn values_mut_aside(&mut self) -> HereMut<'_> {
+        HereMut { it: self.map.values_mut(), dim: self.dim, area: self.area }
+    }
     pub fn keys(&self) -> HereKeys<'_> {
         HereKeys(self.iter())
     }

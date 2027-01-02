@@ -163,7 +163,7 @@ fn block(v: f64) -> i32 {
 
 impl Sim {
     /// Whether the land around a place is there. It is on its way otherwise.
-    fn land_there(&self, d: Dim, x: f64, z: f64) -> bool {
+    pub(super) fn land_there(&self, d: Dim, x: f64, z: f64) -> bool {
         let (x, z) = (block(x), block(z));
         let these = (d, [(x - REACH) >> 4, (z - REACH) >> 4, (x + REACH) >> 4, (z + REACH) >> 4]);
         let mut known = self.land.there.borrow_mut();

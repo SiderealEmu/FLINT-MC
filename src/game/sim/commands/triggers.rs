@@ -389,6 +389,7 @@ fn parse_crit(place: usize, trigger: &str, asked: Option<&serde_json::Value>) ->
 /// Where something began that triggers ask of a player later on (vanilla keeps these in
 /// `ServerPlayer`: `levitationStartPos`, `startingToFallPosition`, `enteredLavaOnVehiclePosition`).
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub(in crate::game) struct Began {
     levitation: Option<([f64; 3], u32)>,
     fall: Option<[f64; 3]>,
@@ -429,6 +430,13 @@ pub(in crate::game::sim) struct Impact {
     at: [f64; 3],
     trig: Arc<Triggers>,
     causes: Vec<usize>,
+}
+
+#[cfg(test)]
+impl std::fmt::Debug for Impact {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:?}", self.at)
+    }
 }
 
 /// A trigger to fire at the end of the tick.

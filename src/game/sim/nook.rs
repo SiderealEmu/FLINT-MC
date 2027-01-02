@@ -106,38 +106,45 @@ fn kind(state: u16) -> (bool, bool) {
 impl Sim {
     /// What there is around a player as it is now.
     pub(super) fn nook(&self, p: &Player) -> Nook {
-        let (now, dim, pos) = (self.world.edits_begun(), self.world.dim, p.feet());
+        Nook::of(&self.world, p)
+    }
+}
+
+impl Nook {
+    /// The same for a player of this world.
+    pub fn of(world: &World, p: &Player) -> Nook {
+        let (now, dim, pos) = (world.edits_begun(), world.dim, p.feet());
         // (Only one thread at a time has a player's turn: nobody waits here.)
         let mut kept = p.nook.lock();
         let mut nook = *kept;
         if nook.known == Some(now) && nook.suits(dim, pos) {
             return nook;
         }
-        let same = |known: u64| nook.chunks().all(|c| self.world.last_edit(c).is_some_and(|e| e <= known));
+        let same = |known: u64| nook.chunks().all(|c| world.last_edit(c).is_some_and(|e| e <= known));
         if nook.suits(dim, pos) && nook.known.is_some_and(same) {
             nook.known = Some(now);
             #[cfg(test)]
             {
-                let seen = self.look_at(Nook { air: 0, open: 0, low: 0, ..nook });
+                let seen = Nook::look_at(world, Nook { air: 0, open: 0, low: 0, ..nook });
                 assert_eq!((nook.air, nook.open, nook.low), (seen.air, seen.open, seen.low), "a block changed and nobody noticed");
             }
         } else {
             let corner = |v: f64| v.round() as i32 - WIDE / 2;
             let at = [corner(pos[0]), pos[1].below().saturating_sub(*UP.end()), corner(pos[2])];
-            nook = self.look_at(Nook { at, dim, known: Some(now), ..Default::default() });
+            nook = Nook::look_at(world, Nook { at, dim, known: Some(now), ..Default::default() });
         }
         *kept = nook;
         nook
     }
 
     /// The same box as it is now. (Nothing is known of it if some of it is not in memory.)
-    fn look_at(&self, mut nook: Nook) -> Nook {
+    fn look_at(world: &World, mut nook: Nook) -> Nook {
         let at = nook.at;
         if at.iter().any(|v| v.unsigned_abs() > 1 << 30) {
             return Nook::default();
         }
         for c in nook.chunks() {
-            let read = self.world.with_loaded_chunk(c, |chunk| {
+            let read = world.with_loaded_chunk(c, |chunk| {
                 for z in (at[2]..at[2] + WIDE).filter(|z| z >> 4 == c.z) {
                     for x in (at[0]..at[0] + WIDE).filter(|x| x >> 4 == c.x) {
                         // (Over the highest block there is air.)

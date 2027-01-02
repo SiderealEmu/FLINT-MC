@@ -206,6 +206,7 @@ pub fn body_yaw(body: f32, head: f32, went: [f64; 2], swings: bool) -> f32 {
 
 /// What a player wears of plugins' models, as the server keeps it.
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Wears {
     /// Whose each is, and what that plugin calls it.
     pub all: Vec<(String, String, Model)>,

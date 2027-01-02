@@ -338,6 +338,9 @@ mod eye_tests;
 mod landing;
 mod player_motion;
 mod player_meets;
+mod quiet;
+#[cfg(test)]
+mod quiet_tests;
 #[cfg(test)]
 mod player_motion_tests;
 pub use player_motion::Chime;
@@ -4063,15 +4066,21 @@ impl Sim {
         }
         turns.sort_unstable_by_key(|t| (t.0, t.1));
         let mut by_x: Vec<(Dim, player_meets::ByX)> = Vec::with_capacity(1);
+        // Those to whom nothing happens have had their turn already.
+        let mut quiet = Vec::new();
         for (i, &(_, id, d)) in turns.iter().enumerate() {
             self.enter(d);
             let near = by_x.iter().position(|b| b.0 == d).unwrap_or_else(|| {
                 by_x.push((d, self.players_by_x(runs)));
+                // (In every second tick tests see whether it was foreseen right.)
+                quiet = if noticed || cfg!(test) && self.tick % 2 == 0 { Vec::new() } else { self.quiet_turns(&by_x[by_x.len() - 1].1) };
                 by_x.len() - 1
             });
             // (On the way through a portal, or in land that is not there yet.)
-            if !self.trip_goes_on(id) && self.has_land(id) {
+            if quiet.binary_search(&id).is_err() && !self.trip_goes_on(id) && self.has_land(id) {
                 let by_x = &by_x[near].1;
+                #[cfg(test)]
+                let foreseen = self.foresee_turn(id, by_x);
                 let began = self.turn_begins(id);
                 self.doing(id, |s| {
                     s.sleep_tick(id);
@@ -4101,6 +4110,8 @@ impl Sim {
                     // Last: a portal may take the player to another level.
                     s.player_portal_tick(id);
                 });
+                #[cfg(test)]
+                foreseen.iter().for_each(|f| self.turn_was(id, f));
                 if noticed && self.players.get_here(&id).is_some() {
                     self.pickups(Some(id));
                     self.projectile_pickups(Some(id));

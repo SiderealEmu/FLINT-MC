@@ -229,6 +229,8 @@ pub struct Engine {
     /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
+    /// For so many ticks nobody looks who has a quiet turn: hardly anybody had one (`quiet_turns`).
+    pub none_quiet: u32,
     /// What changed lately, for the anti-cheat.
     pub recent: crate::game::guard::Recent,
     pub pending_set: super::marked::Marked,

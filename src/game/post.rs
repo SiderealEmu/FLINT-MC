@@ -35,6 +35,17 @@ impl Drop for Bell {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static SENT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How much this thread has sent so far.
+#[cfg(test)]
+pub fn sent_here() -> u64 {
+    SENT.get()
+}
+
 pub struct Tx<T> {
     tx: mpsc::UnboundedSender<T>,
     /// Something was put in since the last ring.
@@ -77,6 +88,8 @@ impl<T> Tx<T> {
     /// Put `t` in the box. Its reader hears of it with the next `ring`.
     #[inline]
     pub fn send(&self, t: T) -> Result<(), SendError<T>> {
+        #[cfg(test)]
+        SENT.set(SENT.get() + 1);
         if self.sifts.load(Relaxed) { self.send_sifted(t) } else { self.send_through(t) }
     }
 

@@ -10,18 +10,31 @@ use crate::game::mob::{self, motion, view::Region};
 /// The players of a level from west to east, so that each finds those near it without a look at
 /// everybody.
 pub(super) struct ByX {
-    all: Vec<(f64, i32)>,
-    /// Half the width of the widest.
-    half: f64,
+    pub all: Vec<Stands>,
+    /// Half the width of the widest, and the height of the tallest.
+    pub half: f64,
+    pub tall: f64,
     /// They shove others: not while the game is frozen.
     shove: bool,
 }
 
+/// A player and where they are.
+pub(super) struct Stands {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub id: i32,
+}
+
 impl Sim {
     pub(super) fn players_by_x(&self, shove: bool) -> ByX {
-        let mut all: Vec<(f64, i32)> = self.players.values().map(|p| (p.snap.pos.x, p.snap.id)).collect();
-        all.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        ByX { all, half: self.players.values().map(|p| p.width() / 2.0).fold(0.0, f64::max), shove }
+        let (mut all, mut half, mut tall) = (Vec::with_capacity(self.players.len()), 0.0f64, 0.0f64);
+        for p in self.players.values() {
+            all.push(Stands { x: p.snap.pos.x, y: p.snap.pos.y, z: p.snap.pos.z, id: p.snap.id });
+            (half, tall) = (half.max(p.width() / 2.0), tall.max(p.height()));
+        }
+        all.sort_unstable_by(|a, b| a.x.total_cmp(&b.x).then(a.id.cmp(&b.id)));
+        ByX { all, half, tall, shove }
     }
 
     #[cfg(test)]
@@ -41,9 +54,9 @@ impl Sim {
         let bb = Aabb::at(at, p.width(), p.height());
         let reach = bb.inflate(1.0, 0.5, 1.0);
         let (from, to) = (bb.min[0] - by_x.half - 1.0, bb.max[0] + by_x.half + 1.0);
-        let first = by_x.all.partition_point(|e| e.0 < from);
-        let others = by_x.all[first..].iter().take_while(|e| e.0 <= to).filter(|e| e.1 != id);
-        let players: Vec<i32> = others.map(|e| e.1).filter(|o| self.players.get(o).is_some_and(|o| o.bb().intersects(&bb))).collect();
+        let first = by_x.all.partition_point(|e| e.x < from);
+        let others = by_x.all[first..].iter().take_while(|e| e.x <= to).filter(|e| e.id != id);
+        let players: Vec<i32> = others.map(|e| e.id).filter(|o| self.players.get(o).is_some_and(|o| o.bb().intersects(&bb))).collect();
         let mobs: Vec<i32> = self.mobs.list.near(&reach).into_iter().filter(|m| !m.removed && m.bb().intersects(&reach)).map(|m| m.id).collect();
         if by_x.shove && !(players.is_empty() && mobs.is_empty()) {
             self.player_shoves(id, at, &bb, players, &mobs);

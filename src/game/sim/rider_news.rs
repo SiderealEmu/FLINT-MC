@@ -10,6 +10,7 @@ use super::*;
 
 /// The mount's effects as the rider's client has them.
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug))]
 pub struct MountNews {
     mount: i32,
     told: Vec<effect::Effect>,

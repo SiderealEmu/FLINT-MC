@@ -62,7 +62,7 @@ pub(crate) mod packs;
 mod packtags;
 pub mod start_packs;
 mod place;
-mod props;
+pub(super) mod props;
 pub(super) use props::face_step;
 pub(in crate::game::sim) use suggest::quoted;
 pub(super) mod predicate;

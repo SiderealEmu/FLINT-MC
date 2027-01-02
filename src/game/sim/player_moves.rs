@@ -98,8 +98,15 @@ pub(super) struct Walls<'a> {
     solids: bool,
 }
 
+/// Whether a block fills all of its place for everybody.
+pub(super) fn whole_block(state: u16) -> bool {
+    let reg = registry();
+    let info = reg.info(state);
+    !info.has(flag::SHAPE_BY_ENTITY) && *reg.shapes[info.shape as usize] == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
+}
+
 /// The types of mobs that nobody walks through (`Mob::solid`: `canBeCollidedWith`), some of them only at times.
-fn solid_types() -> &'static [u16] {
+pub(super) fn solid_types() -> &'static [u16] {
     use crate::game::mob::types_gen::{TYPES, base, id};
     static THEM: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
     THEM.get_or_init(|| (0..TYPES.len() as u16).filter(|&t| t == id::SHULKER || t == id::HAPPY_GHAST || TYPES[t as usize].is_a(base::ABSTRACTBOAT)).collect())
@@ -273,13 +280,10 @@ impl Sim {
         if self.on_structure(id) {
             return true;
         }
-        let (at, reg) = (p.feet(), registry());
+        let at = p.feet();
         // Mostly a whole block under the middle of the feet.
-        if at[1] == at[1].floor() {
-            let info = reg.info(self.bs([at[0].floor() as i32, at[1] as i32 - 1, at[2].floor() as i32]));
-            if !info.has(flag::SHAPE_BY_ENTITY) && *reg.shapes[info.shape as usize] == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]] {
-                return true;
-            }
+        if at[1] == at[1].floor() && whole_block(self.bs([at[0].floor() as i32, at[1] as i32 - 1, at[2].floor() as i32])) {
+            return true;
         }
         let (walls, bb, down) = (self.walls_for(p), p.bb(), [0.0, -0.01, 0.0]);
         let mut boxes = Vec::new();

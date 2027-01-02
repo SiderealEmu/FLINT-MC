@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// A block being mined.
+#[cfg_attr(test, derive(Debug))]
 pub struct Dig {
     pub x: i32,
     pub y: i32,
@@ -59,6 +60,7 @@ pub enum ClickStep {
 }
 
 /// An item being used (eaten, drunk, a shield raised...).
+#[cfg_attr(test, derive(Debug))]
 pub struct Using {
     pub hand: u8,
     pub start: u64,
@@ -79,6 +81,7 @@ pub struct Doing {
 /// who comes back from death or goes to another level keeps the id, and stands at the end
 /// again: after the entity that was the newest then, in the order of such arrivals.
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Place {
     pub online: Option<(i32, u32)>,
     pub level: Option<(i32, u32)>,
