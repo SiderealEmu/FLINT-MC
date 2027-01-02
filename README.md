@@ -24,8 +24,8 @@ Anyone can join **Flint Public Testing** with an unmodified game. Java and Bedro
 
 | Your game | Address | Port |
 | --- | --- | --- |
-| **Java Edition** 1.20 – 26.4.1 | `62.83.232.136` | `25565` (the default) |
-| **Bedrock Edition** 1.26.71, on a phone or PC | `62.83.232.136` | `19132` |
+| **Java Edition** 1.20 – 26.4.1 | `play.flintmc.app` | `25565` (the default) |
+| **Bedrock Edition** 1.26.71, on a phone or PC | `play.flintmc.app` | `19132` |
 
 Up to 100 players, PvP off. This is a test server on a development build, so it can be newer than the latest release.
 
