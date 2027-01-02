@@ -192,7 +192,7 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
     history.begin(None);
     s.handle(ToGame::KeepHistory(history.pen()));
     s.sides.alone = alone;
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     s.land.looks_up_at_once = true;
     // (Players have numbers from 1000 on here.)
     s.next_id = 5000;
@@ -205,7 +205,6 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
             s.console_command(line, false);
         }
     }
-    s.sides.restless = true;
     s.blocks.never = alone;
     s.s.simulation_distance = 3;
     // (Nobody looks past the land that is loaded here.)
@@ -623,7 +622,7 @@ fn areas_with_plugins_come_to_the_same_as_on_one_thread() {
 #[test]
 fn sleepers_are_counted_over_all_areas() {
     let mut s = sim("areas-sleepers");
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     s.rules.set("spawn_mobs", 0);
     s.next_id = 5000;
@@ -730,7 +729,7 @@ fn the_dragons_bar_goes_from_who_leaves() {
 fn short_moves_by_plugins_keep_the_areas() {
     use crate::plugin::{Host, Location};
     let mut s = sim("areas-moves");
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     s.rules.set("spawn_mobs", 0);
     s.next_id = 5000;
@@ -786,7 +785,7 @@ fn who_leaves_their_land_takes_nobody_elses_apart() {
     use crate::plugin::{Dimension, Host, Location};
     let d = Dim::Overworld;
     let mut s = sim("areas-walks");
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     s.rules.set("spawn_mobs", 0);
     s.next_id = 5000;
@@ -978,7 +977,7 @@ fn what_plugins_show_keeps_the_areas() {
 fn half_a_world_is_not_looked_through() {
     use crate::plugin::{Dimension, Host};
     let mut s = sim("areas-wide");
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
     (0..3).for_each(|_| s.run_tick());
@@ -1033,7 +1032,7 @@ fn what_plugins_do_to_players_in_other_areas_is_felt_there() {
     for (at, whom) in [(6.5, 2), (1206.5, 0)] {
         let [whole, light] = [true, false].map(|whole| {
             let mut s = sim("areas-next-door");
-            s.sides.split_small = true;
+            (s.sides.split_small, s.sides.restless) = (true, true);
             (s.s.simulation_distance, s.s.view_distance) = (3, 5);
             s.rules.set("spawn_mobs", 0);
             s.next_id = 5000;
@@ -1076,7 +1075,7 @@ fn what_plugins_do_to_players_in_other_areas_is_felt_there() {
 fn structures_leave_the_areas_as_they_are() {
     use crate::plugin::{Dimension, Host, Location, StructureBlock, Turn, Vec3};
     let mut s = sim("areas-structures");
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     s.rules.set("spawn_mobs", 0);
     s.next_id = 5000;
@@ -1203,7 +1202,7 @@ fn structures_that_rush_arrive_on_others() {
 fn questions_about_a_place_keep_the_areas() {
     use crate::plugin::{Dimension, Host, Location};
     let mut s = sim("areas-asks");
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     s.rules.set("spawn_mobs", 0);
     s.next_id = 5000;
@@ -1309,7 +1308,7 @@ fn questions_about_a_place_keep_the_areas() {
 fn plugins_find_what_commands_find() {
     use crate::plugin::{Dimension, Host, Location};
     let mut s = sim("areas-finds");
-    s.sides.split_small = true;
+    (s.sides.split_small, s.sides.restless) = (true, true);
     (s.s.simulation_distance, s.s.view_distance) = (3, 5);
     s.rules.set("spawn_mobs", 0);
     s.next_id = 5000;

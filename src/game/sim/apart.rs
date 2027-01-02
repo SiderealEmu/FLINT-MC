@@ -516,6 +516,8 @@ pub(super) struct Sides {
     /// How much sooner (ms) a tick in areas was done lately than their turns one after another would
     /// have been.
     saves: f32,
+    /// What came of `rest` and of `looked` for this tick (`find_rest`).
+    rests: (bool, bool),
     /// How often plugins looked at whole levels in this tick (or would have, had they been in
     /// areas), and in the last.
     pub looks: u32,
@@ -523,6 +525,16 @@ pub(super) struct Sides {
 }
 
 impl Sides {
+    /// Whether levels, and whether areas, go without each other in this tick. That hangs on how long things took,
+    /// and the numbers of new entities hang on it: a game that is played again has to come to the same.
+    pub fn find_rest(&mut self, tick: u64) {
+        self.rests = crate::journal::told(|| {
+            // (Tests can't wait for a slow machine: a game that is written down has such times by itself.)
+            let slow = cfg!(test) && crate::journal::here().is_some_and(|j| j.writes()) && tick % 48 >= 32;
+            (self.rest.rests(tick) || slow, self.looked.rests(tick))
+        });
+    }
+
     /// Areas were put together for a plugin in this tick, which took so long (ms).
     pub fn looked_at(&mut self, tick: u64, took: f32) {
         // (To take them apart again takes as long.)
@@ -530,8 +542,8 @@ impl Sides {
     }
 
     /// Whether plugins look at the levels so often that areas are not worth it right now.
-    pub fn looked_at_often(&self, tick: u64) -> bool {
-        !self.restless && (self.looked.rests(tick) || self.looked_before > MANY_LOOKS)
+    pub fn looked_at_often(&self) -> bool {
+        !self.restless && (self.rests.1 || self.looked_before > MANY_LOOKS)
     }
 }
 
@@ -1180,7 +1192,7 @@ impl Sim {
     /// Whether the levels that tick may do so side by side: nothing is on that is likely to have
     /// them meet.
     pub(super) fn keeps_apart(&self, dims: &[Dim]) -> bool {
-        if self.sides.never || (self.sides.rest.rests(self.tick) && !self.sides.restless) || self.debug.watched() || !self.cmd.cameras.is_empty() || !self.cmd.rising.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
+        if self.sides.never || (self.sides.rests.0 && !self.sides.restless) || self.debug.watched() || !self.cmd.cameras.is_empty() || !self.cmd.rising.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
             return false;
         }
         // Whole nights are slept through at once, and scheduled functions are about to run.

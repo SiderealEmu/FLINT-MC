@@ -524,7 +524,7 @@ impl Sim {
 
     /// Whether a level has nothing in it that goes for all of it.
     fn may_split(&self, d: Dim) -> bool {
-        if self.sides.whole || self.sides.looked_at_often(self.tick) || self.plugins_look_all_the_time() || self.replays.stages.contains(&d) {
+        if self.sides.whole || self.sides.looked_at_often() || self.plugins_look_all_the_time() || self.replays.stages.contains(&d) {
             return false;
         }
         // (Once it is split a few less will do.)
