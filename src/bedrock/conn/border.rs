@@ -59,6 +59,11 @@ impl Default for View {
 }
 
 impl View {
+    /// Whether a barrier is shown in the place of this block.
+    pub(super) fn hides(&self, at: [i32; 3]) -> bool {
+        self.barriers.contains_key(&at.into())
+    }
+
     /// Whether one of these blocks has a barrier shown in its place.
     pub(super) fn covers(&self, m: &crate::game::ManyBlocks) -> bool {
         !self.barriers.is_empty() && m.any(|[x, y, z]| self.barriers.contains_key(&(x, y, z)))

@@ -167,7 +167,7 @@ sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
 # ---------------------------------------------------------------- water plants and waterlogged blocks
 */UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
 water@*/*/UpdateBlock[* layer 0] (only-flint)  # the same changes come from Mojang's server in UpdateSubChunkBlocks (below)
-*/UpdateSubChunkBlocks (never-sent)  # Mojang packs several block changes of one tick into one packet; Flint sends each as an UpdateBlock
+*/UpdateSubChunkBlocks (never-sent)  # Mojang packs several block changes of one tick into one packet; Flint does that where many change (64 or more) and else sends each as an UpdateBlock
 water@*/build/GameRulesChanged (never-sent)  # the script lets random ticks run for a moment so that Mojang's bubble columns form
 water@*/build/LevelSoundEvent[place] (never-sent)  # Mojang's /setblock plays a placing sound for one of the blocks; Java's /setblock is silent
 water@*/*/Text[type *] (*)  # join lines, as in the players script

@@ -1,11 +1,14 @@
 //! The blocks that changed in a tick as Bedrock packets, made once for every Bedrock player, and
 //! packed once for all who have the same chunks.
 //!
-//! Bedrock is told of each block by a packet of its own: where it is, what it is now, and a few
-//! bytes that never change. A client takes all packets of a batch in before it shows anything,
-//! so with many blocks the order among them is free, and Flint takes the one that packs best: by
-//! kind, then by height and row. Then a packet mostly differs from the one before it in a single
-//! byte. The packets of one and the same block stay in their order.
+//! Mojang's server tells of blocks that change together with one packet for each cube of 16 blocks. So
+//! does Flint where many do: a game that is told of thousands of blocks one by one, as in the blast of a
+//! thousand TNT, is busy with each, and comes to drawing them only when it is all over.
+//!
+//! A client takes all packets of a batch in before it shows anything, so the order among the
+//! blocks is free, and Flint takes the one that packs best: by kind, then by height and row. Then a
+//! block mostly differs from the one before it in a single byte. What is told of one and the
+//! same block stays in its order.
 
 use super::packets::*;
 use super::shared::put_packet;
@@ -69,6 +72,41 @@ fn put_flagged(b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32, layer: bool, fla
     b.uvar(layer as u32);
 }
 
+/// What a place holds now.
+pub struct Told {
+    pub at: [i32; 3],
+    pub hash: u32,
+    /// The falling thing that the block has just become or has been, and whether it landed: see `put_synced`.
+    pub fall: Option<(i32, bool)>,
+}
+
+impl Told {
+    pub fn new(at: [i32; 3], hash: u32) -> Told {
+        Told { at, hash, fall: None }
+    }
+}
+
+/// UpdateSubChunkBlocks: what blocks of one cube are now, and what the second layer of some of them holds.
+/// (In any order; they go out in the one that packs best.)
+pub fn put_together(b: &mut Vec<u8>, section: [i32; 3], blocks: &mut [Told], layers: &mut [Told]) {
+    let [x, y, z] = section.map(|v| v * 16);
+    b.block_pos(x, y, z);
+    for list in [blocks, layers] {
+        list.sort_unstable_by_key(|t| (t.hash, t.at[1], t.at[2], t.at[0]));
+        b.uvar(list.len() as u32);
+        for t in &*list {
+            let [x, y, z] = t.at;
+            b.block_pos(x, y, z);
+            b.uvar(t.hash);
+            // (As Mojang's server has it here: network, and neighbours only with what falls.)
+            b.uvar(0b10 | t.fall.is_some() as u32);
+            let (id, how) = t.fall.map_or((0, 0), |(id, landed)| (id as u64, 1 + landed as u32));
+            b.uvar64(id);
+            b.uvar(how);
+        }
+    }
+}
+
 /// UpdateBlockSynced: the same of a block that something falling has just left or become. The
 /// client shows the one until it can show the other.
 pub fn put_synced(b: &mut Vec<u8>, at: [i32; 3], hash: u32, id: i32, landed: bool) {
@@ -82,58 +120,45 @@ pub fn liquid(state: u16) -> u32 {
     data::java_to_bedrock()[if bedrock_water_layer(state) { data::generated::WATER } else { data::generated::AIR } as usize]
 }
 
-/// What the packets are sorted by: the kind, then the place, x changing fastest.
-fn order(hash: u32, [x, y, z]: [i32; 3]) -> u128 {
-    let up = |v: i32| (v as u32 ^ 1 << 31) as u128;
-    // (A height needs few bits.)
-    (hash as u128) << 80 | ((y + 0x8000) as u128 & 0xffff) << 64 | up(z) << 32 | up(x)
-}
-
 impl Shared {
     pub fn new(sections: &[SectionChange]) -> Shared {
         let mut s = Shared::default();
         let mut number: FxHashMap<ChunkPos, u32> = FxHashMap::default();
         let hashes = data::java_to_bedrock();
-        let count = sections.iter().map(|c| c.blocks.len()).sum();
-        let mut blocks = Vec::with_capacity(count);
-        let mut layers = Vec::new();
+        s.packets.reserve(sections.iter().map(|c| 24 + c.blocks.len() * 14).sum());
+        let (mut blocks, mut layers, mut together) = (Vec::new(), Vec::new(), Vec::new());
         for c in sections {
             let at = ChunkPos { x: c.section[0], z: c.section[2] };
             let chunk = *number.entry(at).or_insert_with(|| {
                 s.chunks.push(at);
                 s.chunks.len() as u32 - 1
             });
-            for &(at, state, layer) in &c.blocks {
-                let (p, hash) = (c.pos(at), hashes[state as usize]);
-                blocks.push((order(hash, p), p, state, chunk));
-                if layer {
-                    let liquid = liquid(state);
-                    layers.push((order(liquid, p), p, liquid, chunk));
-                }
-            }
-        }
-        blocks.sort_unstable_by_key(|b| b.0);
-        layers.sort_unstable_by_key(|l| l.0);
-        s.packets.reserve(count * 14);
-        for &(_, p, state, chunk) in &blocks {
-            s.add(chunk, |b| put_packet(b, UPDATE_BLOCK, |b| put_update(b, p, hashes[state as usize], false)));
-        }
-        for &(_, p, liquid, chunk) in &layers {
-            s.add(chunk, |b| put_packet(b, UPDATE_BLOCK, |b| put_update(b, p, liquid, true)));
-        }
-        for &(_, p, state, chunk) in &blocks {
-            let Some(actor) = bedrock_block_actor(p[0], p[1], p[2], state, None) else { continue };
-            let mut body = Vec::with_capacity(256);
-            body.uvar(BLOCK_ACTOR_DATA);
-            body.block_pos(p[0], p[1], p[2]);
-            crate::nbt::write_bedrock_network(&actor, &mut body);
+            blocks.clear();
+            layers.clear();
+            blocks.extend(c.blocks.iter().map(|b| Told::new(c.pos(b.0), hashes[b.1 as usize])));
+            layers.extend(c.blocks.iter().filter(|b| b.2).map(|b| Told::new(c.pos(b.0), liquid(b.1))));
+            together.clear();
+            together.uvar(UPDATE_SUB_CHUNK_BLOCKS);
+            put_together(&mut together, c.section, &mut blocks, &mut layers);
             s.add(chunk, |b| {
-                b.uvar(body.len() as u32);
-                b.extend_from_slice(&body);
-                if crate::game::blockfx::bedrock_update_twice(state) {
-                    put_packet(b, UPDATE_BLOCK, |b| put_update(b, p, hashes[state as usize], false));
-                }
+                b.uvar(together.len() as u32);
+                b.extend_from_slice(&together);
             });
+            for &(at, state, _) in &c.blocks {
+                let p = c.pos(at);
+                let Some(actor) = bedrock_block_actor(p[0], p[1], p[2], state, None) else { continue };
+                let mut body = Vec::with_capacity(256);
+                body.uvar(BLOCK_ACTOR_DATA);
+                body.block_pos(p[0], p[1], p[2]);
+                crate::nbt::write_bedrock_network(&actor, &mut body);
+                s.add(chunk, |b| {
+                    b.uvar(body.len() as u32);
+                    b.extend_from_slice(&body);
+                    if crate::game::blockfx::bedrock_update_twice(state) {
+                        put_packet(b, UPDATE_BLOCK, |b| put_update(b, p, hashes[state as usize], false));
+                    }
+                });
+            }
         }
         s
     }
@@ -208,24 +233,49 @@ mod tests {
         assert_eq!(usual, prompt);
     }
 
-    /// The packets by the block they are about, each block's in the order they came in.
+    /// What is told of each block, each block's in the order it came in: of a layer what it holds, or
+    /// the data.
     fn by_block(mut left: &[u8]) -> std::collections::BTreeMap<At, Vec<Vec<u8>>> {
         let mut found: std::collections::BTreeMap<At, Vec<Vec<u8>>> = Default::default();
+        let place = |r: &mut Reader| [r.zz32().unwrap(), r.zz32().unwrap(), r.zz32().unwrap()];
+        let holds = |hash: u32, layer: u32| [&hash.to_le_bytes()[..], &[layer as u8]].concat();
         while !left.is_empty() {
             let mut r = Reader::new(left);
             let len = r.uvar().unwrap() as usize;
             let head = left.len() - r.remaining();
             let one = &left[head..head + len];
-            let mut r = Reader::new(one);
-            assert!([UPDATE_BLOCK, BLOCK_ACTOR_DATA].contains(&r.uvar().unwrap()));
-            let at = [r.zz32().unwrap(), r.zz32().unwrap(), r.zz32().unwrap()];
-            found.entry(at).or_default().push(one.to_vec());
             left = &left[head + len..];
+            let mut r = Reader::new(one);
+            match r.uvar().unwrap() {
+                UPDATE_SUB_CHUNK_BLOCKS => {
+                    let cube = place(&mut r);
+                    for layer in 0..2 {
+                        for _ in 0..r.uvar().unwrap() {
+                            let at = place(&mut r);
+                            assert_eq!(at.map(|v| v & !15), cube);
+                            let hash = r.uvar().unwrap();
+                            assert_eq!([r.uvar().unwrap(), r.uvar().unwrap(), r.uvar().unwrap()], [0b10, 0, 0]);
+                            found.entry(at).or_default().push(holds(hash, layer));
+                        }
+                    }
+                }
+                UPDATE_BLOCK => {
+                    let at = place(&mut r);
+                    let (hash, _, layer) = (r.uvar().unwrap(), r.uvar().unwrap(), r.uvar().unwrap());
+                    found.entry(at).or_default().push(holds(hash, layer));
+                }
+                id => {
+                    assert_eq!(id, BLOCK_ACTOR_DATA);
+                    found.entry(place(&mut r)).or_default().push(one.to_vec());
+                    continue;
+                }
+            }
+            assert_eq!(r.remaining(), 0);
         }
         found
     }
 
-    /// Block by block, as it was told before (and still is where few change).
+    /// Block by block, as it is told where few change.
     fn one_by_one(sections: &[SectionChange], loaded: &FxHashSet<ChunkPos>) -> Vec<u8> {
         let mut out = Vec::new();
         let hashes = data::java_to_bedrock();
@@ -253,6 +303,22 @@ mod tests {
             }
         }
         out
+    }
+
+    /// Sand that falls or lands is told of with what it became or was, as in a packet of its own.
+    #[test]
+    fn what_falls_is_told_with_the_others() {
+        let mut out = Vec::new();
+        let mut blocks = [Told { fall: Some((700, true)), ..Told::new([-3, 70, 5], 9) }, Told::new([-4, 70, 5], 9), Told { fall: Some((701, false)), ..Told::new([-3, 71, 5], 4) }];
+        put_together(&mut out, [-1, 4, 0], &mut blocks, &mut []);
+        let mut r = Reader::new(&out);
+        let place = |r: &mut Reader| [r.zz32().unwrap(), r.zz32().unwrap(), r.zz32().unwrap()];
+        assert_eq!((place(&mut r), r.uvar().unwrap()), ([-16, 64, 0], 3));
+        for (at, rest) in [([-3, 71, 5], [4, 0b11, 701, 1]), ([-4, 70, 5], [9, 0b10, 0, 0]), ([-3, 70, 5], [9, 0b11, 700, 2])] {
+            assert_eq!(place(&mut r), at);
+            assert_eq!(std::array::from_fn(|_| r.uvar().unwrap()), rest);
+        }
+        assert_eq!((r.uvar().unwrap(), r.remaining()), (0, 0));
     }
 
     /// Whichever chunks somebody has, they are told the same of each block, in the same order,
