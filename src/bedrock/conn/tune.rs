@@ -95,7 +95,7 @@ impl Tune {
         if hurry {
             return self.drawn.left(now, most).max(most / 2);
         }
-        let most = (most / self.tuner.profile().entity_every.max(1) as usize).max(8);
+        let most = (most / self.tuner.draws_less()).max(8);
         self.drawn.left(now, most)
     }
 
