@@ -53,6 +53,9 @@ The bytes on the wire are ordinary SCTP; only when what is sent has changed.
   put back when all of it has arrived. A short visit never fills a far line: it counts how closely the packets
   of a round trip came one after the other (`Path::measure_stretch`).
 
+- **How the line is now** (`Known::round_trip`): the shortest round trip of the last five seconds, for
+  whoever wants to tell a slow line from a game that answers late.
+
 - **Queues that ran empty** give back the room they grew to (`ROOM_KEPT`). The original keeps it
   for the life of the connection: after a join some 400 KB for each player.
 

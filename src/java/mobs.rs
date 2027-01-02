@@ -411,7 +411,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 }
             }
         }
-        MobUpdate::Far { .. } | MobUpdate::Air { due: true, .. } => return None, // for Bedrock
+        MobUpdate::Far { .. } | MobUpdate::Near { .. } | MobUpdate::Air { due: true, .. } => return None, // for Bedrock
         MobUpdate::Exact { id, head_yaw, at } => {
             b.var(*id);
             b.var(0); // a plain way

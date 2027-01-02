@@ -3160,6 +3160,8 @@ impl Sim {
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
         let bedrock = players.iter().any(|w| !w.java);
+        // (Who can take it hears of the mobs near them in every tick.)
+        let close = ChunkSet::around(self.players.values().filter(|p| p.plenty && !p.unseeing()).map(|p| ((p.snap.pos.x.floor() as i32) >> 4, (p.snap.pos.z.floor() as i32) >> 4)), mob::near_by::CHUNKS);
         let now = self.tick;
         let caps = !self.players.is_empty();
         let (mut updates, capped) = self.mobs.list.of_busy(|id, m, (out, capped): &mut (Vec<MobUpdate>, Vec<spawner::Capped>)| {
@@ -3175,6 +3177,9 @@ impl Sim {
             track::changes(m, out);
             if bedrock {
                 mob::far::tick(m, out, first);
+                if close.contains(((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4)) {
+                    mob::near_by::tick(m, out, first);
+                }
             }
             track::Tracker::keep_time(m, now);
         });

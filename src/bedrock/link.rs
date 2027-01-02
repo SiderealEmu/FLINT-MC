@@ -238,11 +238,13 @@ impl Link {
         }
     }
 
-    /// The transport's own round-trip time, where it measures one (RakNet).
+    /// The transport's own round-trip time, where it measures one: without the game, whose answers
+    /// wait for its next picture.
     pub fn rtt(&self) -> Option<std::time::Duration> {
         match self {
             Link::RakNet(s) => s.rtt(),
-            Link::NetherNet(_) | Link::Sub(_) | Link::Relay(_) => None,
+            Link::NetherNet(s) => s.rtt(),
+            Link::Sub(_) | Link::Relay(_) => None,
         }
     }
 
