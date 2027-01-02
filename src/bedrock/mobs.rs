@@ -18,6 +18,7 @@ use crate::game::mob::track::{MobSpawn, MobUpdate, Path, Stance};
 use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
 use crate::game::mob::{attrs, projectile, slot, types};
 use crate::net::buf::Put;
+use crate::plugin::shapes;
 
 mod under;
 pub use under::set_near;
@@ -2149,7 +2150,10 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     }
     if let Some(shape) = &d.shape {
         // A plugin's own shape is as large as its file says, with the box it is hit in.
-        (s, width, height) = (shape.size, t.width, t.height);
+        s = shape.size;
+        if in_bed(d).is_none() {
+            (width, height) = (t.width, t.height);
+        }
     }
     if d.ty == ty::FISHING_BOBBER {
         (width, height) = (0.15, 0.15);
@@ -2205,20 +2209,20 @@ fn sleeping_in(d: &Synced) -> Option<[i32; 3]> {
 /// babies as well; script `bedtime` of tools/bedrock_diff). One whose bed is not known to face any way
 /// lies on the pillow: it must not pass for a sleeper of another kind, which is told of its bed: the
 /// client would keep that bed for as long as it has the villager.
-fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
-    if d.ty != ty::VILLAGER {
+///
+/// No client lays down a mob with a shape of a plugin's own: an animation of Flint's does (`plugin::shapes`),
+/// from a place that goes by how large it is.
+pub(crate) fn in_bed(d: &Synced) -> Option<([f64; 3], f32)> {
+    if d.ty != ty::VILLAGER && d.shape.is_none() {
         return None;
     }
     let [x, y, z] = sleeping_in(d)?.map(f64::from);
-    // Vanilla direction indices: north 2, south 3, west 4, east 5.
-    let (dx, dz, yaw) = match d.bed_facing {
-        Some(2) => (0.0, 1.0, 0.0),
-        Some(3) => (0.0, -1.0, 180.0),
-        Some(4) => (1.0, 0.0, 270.0),
-        Some(5) => (-1.0, 0.0, 90.0),
-        _ => (0.0, 0.0, 0.0),
+    let (dx, dz, yaw) = d.bed_facing.and_then(shapes::away_from_pillow).unwrap_or((0.0, 0.0, 0.0));
+    let (away, up) = match &d.shape {
+        Some(s) => (shapes::middle(s.eyes, s.size) as f64, 0.6875),
+        None => (0.62, 0.6),
     };
-    Some(([x + 0.5 + dx * 0.62, y + 0.6, z + 0.5 + dz * 0.62], yaw))
+    Some(([x + 0.5 + dx * away, y + up, z + 0.5 + dz * away], yaw))
 }
 
 /// The number of the Bedrock particle a cloud shows for a Java particle. (The kinds are Geyser's

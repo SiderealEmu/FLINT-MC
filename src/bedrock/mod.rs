@@ -23,13 +23,13 @@ mod item;
 pub(crate) use item::wings::is_shown_as;
 mod link;
 pub mod mannequin;
-mod mobs;
+pub(crate) mod mobs;
 #[cfg(test)]
 mod molang;
 pub mod nethernet;
 mod packets;
 pub mod parts;
-mod properties;
+pub(crate) mod properties;
 mod raknet;
 mod recipes;
 mod rules;
