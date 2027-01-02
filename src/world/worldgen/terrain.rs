@@ -632,23 +632,16 @@ impl Generator {
         }
         let mut blocks = land.blocks;
         // What is in chests and the like: nothing, where the plugin says nothing.
-        // (`plain`: a block that has nothing in it. Mostly the next sixteen are the same.)
-        let mut plain = AIR;
-        for (i, row) in blocks.chunks(16).enumerate() {
-            if *row == [plain; 16] {
-                continue;
-            }
-            for (x, &b) in row.iter().enumerate() {
-                if b == plain {
-                    continue;
-                }
-                if has_block_entity(b) {
-                    p.extra.block_entities.insert((i * 16 + x) as u32, None);
-                } else {
-                    plain = b;
-                }
-            }
+        let mut states = land.states;
+        if states.is_empty() {
+            states = blocks.clone();
+            states.sort_unstable();
+            states.dedup();
         }
+        states.retain(|b| has_block_entity(*b));
+        super::own::find(&blocks, &states, has_block_entity, |i, _| {
+            p.extra.block_entities.insert(i, None);
+        });
         blocks.resize(self.height as usize * 256, AIR);
         if let Some(beard) = beardifier {
             self.level_ground(&mut blocks, beard, cx, cz, land.dressed.then(|| self.default_block()));

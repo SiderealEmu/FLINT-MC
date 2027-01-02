@@ -35,6 +35,8 @@ const WIDE: usize = 4;
 const TALL: usize = 8;
 /// More blocks than this above a block are all the same.
 const DEEP: u8 = 32;
+/// So many blocks into the ground, or above it, its density (`density`) is as large or as small as it gets.
+const FAR: usize = 21;
 /// How many layers of ground a structure's surroundings get anew when it is raised or cut.
 const SKIN: usize = 4;
 
@@ -69,16 +71,16 @@ fn kind(state: u16) -> Kind {
 }
 
 /// `kind`, which remembers what it was asked: land is made of a few blocks, and to find out about one takes a while.
-struct Kinds([(u16, Kind); 16]);
+struct Kinds([(u16, Kind); 64]);
 
 impl Kinds {
     fn new() -> Kinds {
-        Kinds([(AIR, Kind::Open); 16])
+        Kinds([(AIR, Kind::Open); 64])
     }
 
     #[inline]
     fn of(&mut self, state: u16) -> Kind {
-        let known = &mut self.0[state as usize & 15];
+        let known = &mut self.0[state as usize & 63];
         if state != known.0 {
             *known = (state, kind(state));
         }
@@ -232,61 +234,83 @@ impl Generator {
     /// game's own land grows round them. `stone`: what it is raised with where the game gives the
     /// ground its look afterwards; otherwise the top layers there were lie on top again.
     pub(super) fn level_ground(&self, blocks: &mut [u16], beard: &dyn FieldSampler, cx: i32, cz: i32, stone: Option<u16>) {
-        let vol = Volume::blocks(16, self.height, 16, cx << 4, self.min_y, cz << 4);
+        let Some((low, high)) = beard.reach() else { return };
+        let (low, high) = ((low - self.min_y).max(0), (high - self.min_y).min(self.height - 1));
+        if low > high {
+            return;
+        }
+        let vol = Volume::blocks(16, high - low + 1, 16, cx << 4, self.min_y + low, cz << 4);
         let mut more = vec![0f32; vol.size()];
         beard.sample_volume(&mut more, &vol);
+        let (low, height) = (low as usize, self.height as usize);
+        let used = if stone.is_none() { used_layers(blocks) } else { 0 };
         let mut kinds = Kinds::new();
-        let mut nature = Natural(AIR, false);
+        let (mut nature, mut skins) = (Natural(AIR, false), Natural(AIR, false));
+        let room = (vol.size_y as usize + 2 * FAR).min(height);
+        let (mut column, mut new, mut ground, mut far) = (vec![AIR; room], vec![AIR; room], vec![false; room], vec![0i32; room]);
         for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
-            let own = &more[vol.index(x, 0, z)..][..self.height as usize];
-            let (Some(low), Some(high)) = (own.iter().position(|d| *d != 0.0), own.iter().rposition(|d| *d != 0.0)) else { continue };
-            let at = |y: usize| (y * 16 + z as usize) * 16 + x as usize;
-            let column: Vec<u16> = (0..own.len()).map(|y| blocks[at(y)]).collect();
-            let ground: Vec<bool> = column.iter().map(|&b| kinds.of(b) == Kind::Ground).collect();
+            let own = &more[vol.index(x, 0, z)..][..vol.size_y as usize];
+            let (Some(first), Some(last)) = (own.iter().position(|d| *d != 0.0), own.iter().rposition(|d| *d != 0.0)) else { continue };
+            // The layers to look at: what lies `FAR` from a block no longer matters to it. Heights are counted from there on.
+            let from = (low + first).saturating_sub(FAR);
+            let tall = (low + last + 1 + FAR).min(height) - from;
+            let (column, new, ground, far) = (&mut column[..tall], &mut new[..tall], &mut ground[..tall], &mut far[..tall]);
+            let at = |y: usize| ((y + from) * 16 + z as usize) * 16 + x as usize;
+            let mut known = (AIR, false);
+            for (y, (b, g)) in column.iter_mut().zip(&mut *ground).enumerate() {
+                *b = blocks[at(y)];
+                if *b != known.0 {
+                    known = (*b, kinds.of(*b) == Kind::Ground);
+                }
+                *g = known.1;
+            }
             // How far each block is from the open above it, or from the ground below it.
-            let mut far = vec![0i32; own.len()];
-            for y in (0..own.len()).rev().filter(|&y| ground[y]) {
-                far[y] = far.get(y + 1).map_or(1, |f| if ground[y + 1] { f + 1 } else { 1 });
+            let mut run = 0;
+            for (far, &g) in far.iter_mut().zip(&*ground).rev() {
+                run = if g { run + 1 } else { 0 };
+                *far = run;
             }
-            for y in (0..own.len()).filter(|&y| !ground[y]) {
-                far[y] = if y == 0 {
-                    -(own.len() as i32)
-                } else if ground[y - 1] {
-                    0
-                } else {
-                    far[y - 1] - 1
-                };
+            let mut run = -(FAR as i32);
+            for (far, &g) in far.iter_mut().zip(&*ground) {
+                run = if g { 1 } else { run - 1 };
+                if !g {
+                    *far = run;
+                }
             }
-            let top = ground.iter().rposition(|g| *g);
-            let skin: Vec<u16> =
-                top.map(|t| (0..SKIN).map_while(|k| t.checked_sub(k)).map(|y| column[y]).take_while(|b| nature.is(*b)).collect()).unwrap_or_default();
+            // What is to be another block: ground where there was none, or none where there was some.
+            let (first, last) = (first + low - from, last + low - from);
+            let mut other = |y: usize| {
+                let firm = density(far[y]) + own[y + from - low] > 0.0;
+                firm != ground[y] && if firm { !has_block_entity(column[y]) } else { nature.is(column[y]) }
+            };
+            let Some(highest) = (first..=last).rev().find(|&y| other(y)) else { continue };
+            // (Its top layers may lie anywhere above or below.)
+            let top = (0..used).rev().find(|&y| kinds.of(blocks[y * 256 + (z * 16 + x) as usize]) == Kind::Ground);
+            let mut skin = [AIR; SKIN];
+            let mut thick = 0;
+            if let Some(t) = top {
+                for y in (0..=t).rev().take(SKIN) {
+                    let b = blocks[y * 256 + (z * 16 + x) as usize];
+                    if !skins.is(b) {
+                        break;
+                    }
+                    skin[thick] = b;
+                    thick += 1;
+                }
+            }
+            let skin = &skin[..thick];
             let raw = stone.or(skin.last().copied()).unwrap_or_else(|| self.default_block());
-            let mut new = column.clone();
-            let mut changed = false;
-            for y in (low..=high).rev() {
-                let firm = density(far[y]) + own[y] > 0.0;
-                if firm == ground[y] {
-                    continue;
-                }
-                if firm && !has_block_entity(column[y]) {
-                    new[y] = raw;
-                } else if !firm && nature.is(column[y]) {
-                    // (Water stands in what is dug at its bottom.)
-                    new[y] = new.get(y + 1).copied().filter(|&b| liquid(b)).unwrap_or(AIR);
-                } else {
-                    continue;
-                }
-                changed = true;
-            }
-            if !changed {
-                continue;
+            new.copy_from_slice(column);
+            for y in (first..=highest).rev().filter(|&y| other(y)) {
+                // (Water stands in what is dug at its bottom.)
+                new[y] = if ground[y] { new.get(y + 1).copied().filter(|&b| liquid(b)).unwrap_or(AIR) } else { raw };
             }
             if stone.is_none() && !skin.is_empty() {
                 let mut deep = 0;
-                for y in (0..new.len().min(high + 2 + SKIN)).rev() {
+                for y in (first.saturating_sub(SKIN)..tall.min(last + 2 + SKIN)).rev() {
                     deep = if kinds.of(new[y]) == Kind::Ground { deep + 1 } else { 0 };
-                    if deep > 0 && y + SKIN >= low && nature.is(new[y]) {
-                        let was_skin = top.is_some_and(|t| y <= t && y + skin.len() > t);
+                    if deep > 0 && nature.is(new[y]) {
+                        let was_skin = top.is_some_and(|t| y + from <= t && y + from + skin.len() > t);
                         if let Some(&b) = skin.get(deep - 1) {
                             new[y] = b;
                         } else if was_skin {
@@ -296,18 +320,25 @@ impl Generator {
                 }
             }
             // (Flowers and the like go with the ground they stood on.)
-            for y in 1..new.len() {
-                if new[y] != AIR
-                    && new[y] == column[y]
-                    && new[y - 1] == AIR
-                    && column[y - 1] != AIR
-                    && kinds.of(new[y]) == Kind::Open
-                    && !has_block_entity(new[y])
-                {
+            let mut goes = |b: u16| b != AIR && kinds.of(b) == Kind::Open && !has_block_entity(b);
+            for y in 1..tall {
+                if new[y - 1] == AIR && column[y - 1] != AIR && new[y] == column[y] && goes(new[y]) {
                     new[y] = AIR;
                 }
             }
-            (0..new.len()).for_each(|y| blocks[at(y)] = new[y]);
+            if new[tall - 1] == AIR && column[tall - 1] != AIR {
+                for y in (tall..height - from).map(at) {
+                    if !goes(blocks[y]) {
+                        break;
+                    }
+                    blocks[y] = AIR;
+                }
+            }
+            for (y, (new, old)) in new.iter().zip(&*column).enumerate() {
+                if new != old {
+                    blocks[at(y)] = *new;
+                }
+            }
         }
     }
 
@@ -453,6 +484,144 @@ mod tests {
     use crate::world::worldgen::structure::{Store, beard::Beardifier, registry as structures};
     use serde_json::{Value, json};
     use std::sync::atomic::{AtomicU32, Ordering};
+
+    /// Something a structure could ask for: here and there a stretch of a column that is to be ground, or open.
+    struct Wishes(Vec<([i32; 2], [i32; 2], f32)>);
+
+    impl FieldSampler for Wishes {
+        fn sample_volume(&self, out: &mut [f32], vol: &Volume) {
+            for (x, z, y) in (0..vol.size_x).flat_map(|x| (0..vol.size_z).flat_map(move |z| (0..vol.size_y).map(move |y| (x, z, y)))) {
+                out[vol.index(x, y, z)] = self.sample_value(vol.block_x(x), vol.block_y(y), vol.block_z(z));
+            }
+        }
+        fn sample_value(&self, x: i32, y: i32, z: i32) -> f32 {
+            self.0.iter().filter(|(at, from, _)| (at[0] - x).abs() < 5 && (at[1] - z).abs() < 5 && (from[0]..=from[1]).contains(&y)).map(|w| w.2).sum()
+        }
+        fn max_y(&self) -> i32 {
+            i32::MAX
+        }
+        fn reach(&self) -> Option<(i32, i32)> {
+            Some((self.0.iter().map(|w| w.1[0]).min()?, self.0.iter().map(|w| w.1[1]).max()?))
+        }
+    }
+
+    /// The same as the rule says it: each column from the bottom of the world to its top.
+    fn plainly(g: &Generator, blocks: &mut [u16], beard: &dyn FieldSampler, cx: i32, cz: i32, stone: Option<u16>) {
+        let vol = Volume::blocks(16, g.height, 16, cx << 4, g.min_y, cz << 4);
+        let mut more = vec![0f32; vol.size()];
+        beard.sample_volume(&mut more, &vol);
+        let mut kinds = Kinds::new();
+        let mut nature = Natural(AIR, false);
+        for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
+            let own = &more[vol.index(x, 0, z)..][..g.height as usize];
+            let (Some(low), Some(high)) = (own.iter().position(|d| *d != 0.0), own.iter().rposition(|d| *d != 0.0)) else { continue };
+            let at = |y: usize| (y * 16 + z as usize) * 16 + x as usize;
+            let column: Vec<u16> = (0..own.len()).map(|y| blocks[at(y)]).collect();
+            let ground: Vec<bool> = column.iter().map(|&b| kinds.of(b) == Kind::Ground).collect();
+            // How far each block is from the open above it, or from the ground below it.
+            let mut far = vec![0i32; own.len()];
+            for y in (0..own.len()).rev().filter(|&y| ground[y]) {
+                far[y] = far.get(y + 1).map_or(1, |f| if ground[y + 1] { f + 1 } else { 1 });
+            }
+            for y in (0..own.len()).filter(|&y| !ground[y]) {
+                far[y] = if y == 0 {
+                    -(own.len() as i32)
+                } else if ground[y - 1] {
+                    0
+                } else {
+                    far[y - 1] - 1
+                };
+            }
+            let top = ground.iter().rposition(|g| *g);
+            let skin: Vec<u16> =
+                top.map(|t| (0..SKIN).map_while(|k| t.checked_sub(k)).map(|y| column[y]).take_while(|b| nature.is(*b)).collect()).unwrap_or_default();
+            let raw = stone.or(skin.last().copied()).unwrap_or_else(|| g.default_block());
+            let mut new = column.clone();
+            let mut changed = false;
+            for y in (low..=high).rev() {
+                let firm = density(far[y]) + own[y] > 0.0;
+                if firm == ground[y] {
+                    continue;
+                }
+                if firm && !has_block_entity(column[y]) {
+                    new[y] = raw;
+                } else if !firm && nature.is(column[y]) {
+                    // (Water stands in what is dug at its bottom.)
+                    new[y] = new.get(y + 1).copied().filter(|&b| liquid(b)).unwrap_or(AIR);
+                } else {
+                    continue;
+                }
+                changed = true;
+            }
+            if !changed {
+                continue;
+            }
+            if stone.is_none() && !skin.is_empty() {
+                let mut deep = 0;
+                for y in (0..new.len().min(high + 2 + SKIN)).rev() {
+                    deep = if kinds.of(new[y]) == Kind::Ground { deep + 1 } else { 0 };
+                    if deep > 0 && y + SKIN >= low && nature.is(new[y]) {
+                        let was_skin = top.is_some_and(|t| y <= t && y + skin.len() > t);
+                        if let Some(&b) = skin.get(deep - 1) {
+                            new[y] = b;
+                        } else if was_skin {
+                            new[y] = raw;
+                        }
+                    }
+                }
+            }
+            // (Flowers and the like go with the ground they stood on.)
+            for y in 1..new.len() {
+                if new[y] != AIR
+                    && new[y] == column[y]
+                    && new[y - 1] == AIR
+                    && column[y - 1] != AIR
+                    && kinds.of(new[y]) == Kind::Open
+                    && !has_block_entity(new[y])
+                {
+                    new[y] = AIR;
+                }
+            }
+            (0..new.len()).for_each(|y| blocks[at(y)] = new[y]);
+        }
+    }
+
+    /// Levelling looks only at what lies near what it changes, and comes to the same as looking at all of it.
+    #[test]
+    fn ground_is_levelled_by_the_rule() {
+        let source = crate::world::worldgen::biome::Source::MultiNoise(crate::world::worldgen::biome::preset("overworld").unwrap());
+        let g = Generator::new("overworld", source, 1, -64, 384).unwrap();
+        let named = |n: &str| registry().state(n, |_| None).unwrap();
+        let kinds = [ids::STONE, ids::DIRT, ids::GRASS_BLOCK, ids::WATER, AIR, AIR, named("short_grass"), named("sugar_cane"), named("oak_planks"), named("chest"), named("oak_leaves")];
+        let mut r = fastrand::Rng::with_seed(9);
+        let mut changed = 0;
+        for round in 0..160 {
+            // Columns of a few stretches each, and here and there a tall plant.
+            let mut blocks = vec![AIR; 384 * 256];
+            for i in 0..256 {
+                let mut y = 0;
+                while y < 384 && r.u32(0..12) > 0 {
+                    let (b, n) = (kinds[r.usize(..kinds.len())], if r.bool() { r.usize(1..6) } else { r.usize(1..120) });
+                    (y..(y + n).min(384)).for_each(|y| blocks[y * 256 + i] = b);
+                    y += n;
+                }
+            }
+            let wish = |r: &mut fastrand::Rng| {
+                let y = if r.u32(0..6) == 0 { [-70, 300][r.usize(..2)] } else { r.i32(-64..200) };
+                ([r.i32(0..16), r.i32(0..16)], [y, y + r.i32(0..40)], r.f32() * 3.0 - 1.5)
+            };
+            let wishes = Wishes((0..r.usize(0..5)).map(|_| wish(&mut r)).collect());
+            let stone = (round % 2 == 0).then_some(ids::STONE);
+            let (mut new, mut plain) = (blocks.clone(), blocks.clone());
+            g.level_ground(&mut new, &wishes, 0, 0, stone);
+            plainly(&g, &mut plain, &wishes, 0, 0, stone);
+            if let Some(i) = (0..new.len()).find(|&i| new[i] != plain[i]) {
+                panic!("round {round}: {} instead of {} at layer {} of column {}, {:?}", new[i], plain[i], i / 256, i % 256, wishes.0);
+            }
+            changed += new.iter().zip(&blocks).filter(|(a, b)| a != b).count();
+        }
+        assert!(changed > 20_000, "{changed} blocks changed");
+    }
 
     /// Hills of stone up to y 64 to 96, and a sea up to y 63 in the west.
     struct Hills {

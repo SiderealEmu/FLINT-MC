@@ -17,6 +17,8 @@ pub trait FieldSampler: Send + Sync {
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32;
     /// It is 0 everywhere above this.
     fn max_y(&self) -> i32;
+    /// The lowest and the highest block between which it may be anything but 0, if there is any.
+    fn reach(&self) -> Option<(i32, i32)>;
     /// Of a `Beardifier`: ground that is made as high as a structure wants it.
     fn even_ground(&self) -> Option<&super::structure::even::Ground> {
         None

@@ -56,6 +56,8 @@ pub struct Land {
     /// Block states by `(layer * 16 + z) * 16 + x`, from the lowest layer up; what is missing at
     /// the end is air.
     pub blocks: Vec<u16>,
+    /// The block states there may be among them, if they are known; else none.
+    pub states: Vec<u16>,
     /// What is in some of them (`Wanted::height` layers of 256 at the most).
     pub contents: Vec<(u32, Compound)>,
     /// Places in the land's list of biomes: none (the first is everywhere), 16 (one for each
@@ -63,6 +65,24 @@ pub struct Land {
     pub biomes: Vec<u8>,
     /// Its stone gets the ground that belongs to the biome.
     pub dressed: bool,
+}
+
+/// Tell `f` of all `blocks` that `is` is true of, from the first on. `wanted` are all such blocks there may be:
+/// most layers have none of them, and for a few of them a layer is looked through many blocks at a time.
+pub fn find(blocks: &[u16], wanted: &[u16], is: impl Fn(u16) -> bool, mut f: impl FnMut(u32, u16)) {
+    if wanted.is_empty() {
+        return;
+    }
+    for (layer, n) in blocks.chunks(256).zip(0u32..) {
+        let has = |w: u16| layer.iter().fold(0, |any, &b| any | (b == w) as u16) != 0;
+        if wanted.len() > 16 || wanted.iter().any(|&w| has(w)) {
+            for (&b, i) in layer.iter().zip(n * 256..) {
+                if is(b) {
+                    f(i, b);
+                }
+            }
+        }
+    }
 }
 
 /// What went wrong.
@@ -505,6 +525,20 @@ mod tests {
     fn own(plugin: &str, land: &str) -> Own {
         let plan = Plan::parse(&Plan::to_json(plugin, land, &[], false)).unwrap();
         Own::new(plan, "a:b".into(), false)
+    }
+
+    /// Blocks are found in order, whether a few kinds are looked for or many.
+    #[test]
+    fn wanted_blocks_are_found() {
+        let mut r = fastrand::Rng::with_seed(4);
+        for (wanted, n) in [(0u16, 5000), (1, 5000), (3, 256 * 9), (16, 4000), (17, 4000), (40, 900), (2, 0)] {
+            let wanted: Vec<u16> = (0..wanted).map(|k| 100 + k * 7).collect();
+            let blocks: Vec<u16> = (0..n).map(|i| if i / 700 % 2 == 0 && r.u8(0..20) == 0 { 99 + r.u16(0..3) + 7 * r.u16(0..wanted.len() as u16 + 1) } else { 3 }).collect();
+            let mut found = Vec::new();
+            find(&blocks, &wanted, |b| wanted.contains(&b), |i, b| found.push((i, b)));
+            let plain: Vec<(u32, u16)> = (0..).zip(blocks).filter(|(_, b)| wanted.contains(b)).collect();
+            assert!(found == plain && (plain.len() > 5 || wanted.is_empty() || n == 0), "{} of {} kinds", plain.len(), wanted.len());
+        }
     }
 
     #[test]

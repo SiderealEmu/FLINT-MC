@@ -366,7 +366,7 @@ impl MakesLand for Hills {
         }
         let mut loot = crate::nbt::Compound::default();
         loot.insert("LootTable", Tag::String("minecraft:chests/simple_dungeon".into()));
-        Ok(Land { blocks, contents: vec![(160 * 256, loot)], biomes: vec![(w.x & 1) as u8; 16], dressed: true })
+        Ok(Land { blocks, states: Vec::new(), contents: vec![(160 * 256, loot)], biomes: vec![(w.x & 1) as u8; 16], dressed: true })
     }
 }
 
@@ -417,7 +417,7 @@ impl MakesLand for Plain {
     fn make(&self, w: &Wanted) -> Result<Land, Trouble> {
         let mut blocks = vec![0; (w.height * 256) as usize];
         blocks[..((80 - w.min_y) * 256) as usize].fill(st("stone", &[]));
-        Ok(Land { blocks, contents: Vec::new(), biomes: vec![0; 16], dressed: true })
+        Ok(Land { blocks, states: Vec::new(), contents: Vec::new(), biomes: vec![0; 16], dressed: true })
     }
 }
 
