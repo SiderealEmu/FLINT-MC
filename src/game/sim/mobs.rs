@@ -48,6 +48,8 @@ pub(super) struct Mobs {
     /// By id; ids grow, so this is also the order mobs joined (vanilla ticks entities in
     /// the order they were added).
     pub list: super::moblist::MobList,
+    /// Where the world ended when items at rest were last asked about it.
+    pub items_border: Option<crate::world::border::Edges>,
     /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
     /// rider), until the sweep of removed mobs has seen them: they keep their scores.
     pub saved_away: std::collections::HashSet<i32>,
@@ -58,6 +60,9 @@ pub(super) struct Mobs {
     /// Every cart has a turn of its own, as they all did once.
     #[cfg(test)]
     pub carts_apart: bool,
+    /// Each light entity throws its own dice in its turn, whoever had one before it (to compare in tests).
+    #[cfg(test)]
+    pub dice_by_turn: bool,
     /// The minecarts among them (ids; ones that left the list are dropped when the cart
     /// pass next meets them).
     pub carts: std::collections::BTreeSet<i32>,
@@ -1081,8 +1086,7 @@ impl Sim {
                 want.push(c);
             }
         }
-        for e in self.entities.values() {
-            let c = e.chunk();
+        for c in self.entities.busy().map(|(_, e)| e.chunk()).chain(self.entities.rest.chunks()) {
             if !self.mobs.chunks.contains_key(&c) && near(c) {
                 want.push(c);
             }
@@ -1110,10 +1114,15 @@ impl Sim {
                 by_chunk.entry(m.chunk).or_default().push(m.id);
             }
         }
-        for (id, e) in &self.entities {
-            let c = e.chunk();
+        let lights = &self.entities;
+        for (id, c) in lights.busy().map(|(id, e)| (id, e.chunk())) {
             if !near(c) {
-                by_chunk.entry(c).or_default().push(*id);
+                by_chunk.entry(c).or_default().push(id);
+            }
+        }
+        if lights.rest.chunks().any(|c| !near(c)) {
+            for m in lights.rest.asleep().filter(|m| !near(m.chunk)) {
+                by_chunk.entry(m.chunk).or_default().push(m.id);
             }
         }
         by_chunk.values_mut().for_each(|ids| ids.sort_unstable());
@@ -3261,7 +3270,7 @@ impl Sim {
 
     /// Whether what rests by the blocks around it can: no ship of a plugin is about, which moves by
     /// itself, and nobody looks at which blocks things are in.
-    fn nothing_stirs(&self) -> bool {
+    pub(super) fn nothing_stirs(&self) -> bool {
         self.mobs.moving.is_empty() && !self.passes_are_watched()
     }
 
@@ -3277,11 +3286,11 @@ impl Sim {
 
     /// The turns of the mobs begin: whoever rests by what is around him has one if that is not as it was.
     pub(super) fn wake_by_surroundings(&mut self) {
+        if self.mobs.list.rest.watched_too_many() || self.entities.rest.watched_too_many() {
+            return self.watch_anew();
+        }
         if !self.mobs.list.rest.any_beside() {
             return;
-        }
-        if self.mobs.list.rest.watched_too_many() {
-            return self.watch_anew();
         }
         if !self.nothing_stirs() {
             return self.wake_all_beside();
@@ -3296,6 +3305,9 @@ impl Sim {
     }
 
     pub(super) fn wake_all_beside(&mut self) {
+        for id in self.entities.rest.all_beside() {
+            self.entities.wake(id);
+        }
         for id in self.mobs.list.rest.all_beside() {
             self.mobs.list.wake(id);
         }
@@ -3310,6 +3322,9 @@ impl Sim {
             self.tickers.changed(&p);
             for id in self.mobs.list.rest.beside(p, p) {
                 self.mobs.list.wake(id);
+            }
+            for id in self.entities.rest.beside(p, p) {
+                self.entities.wake(id);
             }
         }
     }
@@ -3637,6 +3652,27 @@ fn look_through(rows: &[Row], private: &Private, w: &Watcher, seen: &[i32], kept
     all_same
 }
 
+/// Who sees which, of the same ones for several players.
+#[derive(Default)]
+pub(super) struct Look {
+    ranges: Ranges,
+    rows: Rows,
+}
+
+impl Look {
+    /// Whom of `marks` `w` sees now but for those in `kept`: who is new to them and who is out of their sight, if anything has
+    /// changed since `seen`, which is what they see after that. (As `Rows::look`.)
+    pub(super) fn at(&mut self, marks: &[Mark], private: &Private, w: &Watcher, seen: &mut Vec<i32>, kept: &[i32]) -> Option<(Vec<i32>, Vec<i32>)> {
+        let (mut now, mut new, mut lost) = (Vec::new(), Vec::new(), Vec::new());
+        if self.rows.look(marks, private, w, &mut self.ranges, seen, kept, &mut now) {
+            return None;
+        }
+        who_changed(seen, &now, &mut new, &mut lost);
+        *seen = now;
+        Some((new, lost))
+    }
+}
+
 /// What deciding who sees a mob needs of it.
 #[derive(Clone, Copy)]
 pub(super) struct Mark {
@@ -3648,7 +3684,7 @@ pub(super) struct Mark {
 }
 
 impl Mark {
-    fn new(id: i32, pos: [f64; 3], tracking: i32) -> Mark {
+    pub(super) fn new(id: i32, pos: [f64; 3], tracking: i32) -> Mark {
         Mark { id, tracking, chunk: ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4), x: pos[0], z: pos[2] }
     }
 }
@@ -3830,7 +3866,7 @@ impl Sim {
 
     /// An entity's velocity (items, experience orbs and mobs).
     pub(super) fn entity_velocity(&self, id: i32) -> Option<[f64; 3]> {
-        self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
+        self.entities.as_now(id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
     }
 
     /// Set an entity's velocity, also that of a boat or a mount a player's own client moves:

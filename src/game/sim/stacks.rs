@@ -145,11 +145,23 @@ impl Sim {
     }
 
     /// The light entities whose turns come this tick, in the order they came into the world.
+    /// Those at rest (`at_rest.rs`) are not among them.
     pub(super) fn lights_to_tick(&mut self) -> Vec<i32> {
         if self.entities.is_empty() {
             return Vec::new();
         }
         self.settle_stacks();
+        if self.entities.rest.ahead() {
+            // (Nobody was told of anything since the last turns.)
+            self.entities.wake_all();
+        }
+        let lands = self.ticking_lands(self.entities.rest.chunks());
+        for id in self.entities.rest.turns_begin(|c| lands.get(&c).is_some_and(|t| *t)) {
+            self.entities.wake(id);
+        }
+        self.wake_items_by_surroundings();
+        // (Whoever wakes from now on is still to come.)
+        self.entities.rest.woken.clear();
         self.ticking_entities()
     }
 

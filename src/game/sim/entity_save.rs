@@ -282,7 +282,7 @@ impl Sim {
 
     /// The same without its riders.
     pub(super) fn light_nbt(&self, id: i32, want: Want) -> Option<Compound> {
-        Some(self.light_ent(id)?.save(want))
+        Some(self.light_now(id)?.save(want))
     }
 
     /// `Entity.load` on an item, orb, falling block or lit TNT already here (`/data merge`,
@@ -413,8 +413,17 @@ impl Sim {
     /// The items, orbs, falling blocks and lit TNT that tick now, in id order: those in
     /// chunks within simulation distance of a player, kept going by a ticket, or on the End's
     /// arena during the dragon fight. Elsewhere time stands still for them, so nothing
-    /// despawns or falls in a chunk nobody is near.
+    /// despawns or falls in a chunk nobody is near. (Without those at rest.)
     pub(super) fn ticking_entities(&self) -> Vec<i32> {
+        // Many share a chunk: ask once for each.
+        let lands = self.ticking_lands(self.entities.busy().map(|(_, e)| e.chunk()));
+        let mut ids: Vec<i32> = self.entities.busy().filter(|(_, e)| lands[&e.chunk()]).map(|(id, _)| id).collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    /// Whether such things tick in these chunks.
+    pub(super) fn ticking_lands(&self, chunks: impl Iterator<Item = (i32, i32)>) -> FxHashMap<(i32, i32), bool> {
         let dist = self.s.simulation_distance;
         let near = self.kept_going();
         let forced = &*self.forced;
@@ -427,11 +436,11 @@ impl Sim {
                 && self.world.is_loaded(ChunkPos { x: cx, z: cz })
                 && self.surrounded(ChunkPos { x: cx, z: cz })
         };
-        // Many share a chunk: ask once for each.
-        let mut asked: HashMap<(i32, i32), bool> = HashMap::new();
-        let mut ids: Vec<i32> = self.entities.iter().filter(|(_, e)| *asked.entry(e.chunk()).or_insert_with_key(|&c| ticks(c))).map(|(&id, _)| id).collect();
-        ids.sort_unstable();
-        ids
+        let mut asked = FxHashMap::default();
+        for c in chunks {
+            asked.entry(c).or_insert_with_key(|&c| ticks(c));
+        }
+        asked
     }
 }
 

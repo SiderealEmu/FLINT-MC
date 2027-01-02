@@ -285,7 +285,7 @@ impl Sim {
             tell(Event::MobsShown(list));
             let things: Vec<i32> = self.mobs.seen_entities.get(&id).cloned().unwrap_or_default();
             for t in things {
-                if let Some(e) = self.entities.get(&t) {
+                if let Some(e) = self.entities.as_now(t) {
                     tell(Event::EntitySpawned(e.snapshot(t)));
                     self.stack_events(t).into_iter().for_each(tell);
                 }

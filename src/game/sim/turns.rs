@@ -190,7 +190,8 @@ impl Sim {
             mounts.sort_unstable();
             mounts.dedup();
         }
-        let lights = match who {
+        let some = lights && !self.entities.is_empty();
+        let mut lights = match who {
             Who::Carrying => mounts.iter().copied().filter(|m| self.entities.contains_key(m)).collect(),
             _ if lights => self.lights_to_tick(),
             _ => Vec::new(),
@@ -209,7 +210,7 @@ impl Sim {
             awake: self.awake(),
             experiment: self.cart_experiment(),
             carts_apart: self.carts_apart(),
-            lights: self.light_pass(!lights.is_empty()),
+            lights: self.light_pass(some || !lights.is_empty()),
             out: Vec::new(),
             flights: Flights::default(),
             ahead: Ahead::new(newest, self.mobs.list.busy_ones(), &mut self.mobs.luck, early),
@@ -235,9 +236,14 @@ impl Sim {
                 }
                 break;
             }
-            if self.mobs.list.rest.any_beside() {
+            if self.mobs.list.rest.any_beside() || self.entities.rest.any_beside() {
                 // (Something had its turn just now: whoever comes after it has his beside what it did.)
                 self.wake_by_blocks();
+            }
+            for id in std::mem::take(&mut self.entities.rest.woken) {
+                if let Err(at) = lights[next..].binary_search(&id) {
+                    lights.insert(next + at, id);
+                }
             }
             let light = lights.get(next).copied();
             while let Some(&(place, id)) = t.asks.next.front() {
@@ -246,7 +252,11 @@ impl Sim {
                     break;
                 }
                 t.asks.next.pop_front();
+                self.entities.rest.pass(place);
                 self.asked_in_turn(id, &mut t);
+            }
+            if !self.entities.rest.woken.is_empty() {
+                continue;
             }
             let place = t.asks.next.front().map(|a| a.0);
             let upto = newest.min(light.unwrap_or(newest)).min(place.unwrap_or(newest));
@@ -265,6 +275,7 @@ impl Sim {
                 last = last.max(upto);
             }
             self.mobs.list.rest.pass(last);
+            self.entities.rest.pass(last);
             match stop {
                 Some(Stop::Turn) => self.turn_of(last, &mut t),
                 Some(Stop::After { act }) => {
@@ -291,6 +302,11 @@ impl Sim {
                         continue;
                     };
                     next += 1;
+                    self.entities.rest.pass(id);
+                    #[cfg(test)]
+                    if self.mobs.dice_by_turn {
+                        fastrand::seed(self.tick << 32 | id as u64);
+                    }
                     if self.item_rests(id, &t.lights) {
                         // (It only grew older.)
                     } else if self.mobs.stacked.contains(&id) {
@@ -301,11 +317,16 @@ impl Sim {
                 }
             }
         }
+        #[cfg(test)]
+        if self.mobs.dice_by_turn {
+            fastrand::seed(self.tick);
+        }
         // (Whose vehicle had no turn.)
         for id in std::mem::take(&mut t.asks.riding) {
             self.asked_in_turn(id, &mut t);
         }
         self.mobs.list.rest.turns_end();
+        self.entities.rest.turns_end();
         if mobs {
             self.riders_over();
             if who != Who::Carrying {
@@ -324,7 +345,7 @@ impl Sim {
             self.broadcast(Event::MobUpdates(updates.into()));
         }
         self.tell_flights(t.flights);
-        if !lights.is_empty() {
+        if some || !lights.is_empty() {
             self.lights_ticked(t.lights);
         }
     }

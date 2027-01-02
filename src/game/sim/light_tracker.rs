@@ -51,6 +51,31 @@ pub(super) struct Told {
     delay: u16,
 }
 
+/// Every how many ticks an item or the like is told of (`updateInterval`).
+const EVERY: i32 = 20;
+
+impl Told {
+    /// Whether clients have to hear that it is as fast as this.
+    fn is_news(&self, vel: [f64; 3]) -> bool {
+        let dv: f64 = (0..3).map(|k| (vel[k] - self.vel[k]).powi(2)).sum();
+        dv > 1.0e-7 || dv > 0.0 && vel == [0.0; 3]
+    }
+
+    /// `tell_moves` of an item that lies where it was told to be (`Entity::is_told`), with this speed: false
+    /// if there is something to tell, and then nothing has happened yet.
+    pub(super) fn passes(&mut self, vel: [f64; 3]) -> bool {
+        if self.due || self.ticks % EVERY == 0 {
+            if self.delay >= 400 || self.ticks % 60 == 0 || self.is_news(vel) {
+                return false;
+            }
+            self.due = false;
+            self.delay += 1;
+        }
+        self.ticks += 1;
+        true
+    }
+}
+
 /// `VecDeltaCodec.encode`.
 fn enc(v: f64) -> i64 {
     (v * 4096.0 + 0.5).floor() as i64
@@ -74,6 +99,20 @@ impl Entity {
         self.snapshot(id)
     }
 
+    /// Everybody knows where it is, and that it lies there: all there may be to tell is its speed, and the
+    /// same again now and then.
+    pub(super) fn is_told(&self, tick: u32) -> bool {
+        let t = &self.told;
+        let as_told = t.base == self.pos && t.ground == self.on_ground && [t.yaw, t.pitch] == self.rot.map(pack_degrees);
+        let settled = !(t.bounced || t.hurt || t.riding || self.rides());
+        as_told && settled && self.kept_pos == self.pos && self.last_move.0 == self.pos && !self.just_moved(tick)
+    }
+
+    /// Bedrock players are still told of its last move.
+    fn just_moved(&self, tick: u32) -> bool {
+        self.last_move.1 != 0 && tick.wrapping_sub(self.last_move.1) < ROUND as u32
+    }
+
     /// `ServerEntity.sendChanges`.
     fn tell(&mut self, out: &mut Vec<MobUpdate>) {
         self.tell_moves(out);
@@ -84,7 +123,7 @@ impl Entity {
 
     fn tell_moves(&mut self, out: &mut Vec<MobUpdate>) {
         let id = self.listed.id;
-        let interval = if matches!(self.body, Body::Tnt(_)) { 10 } else { 20 };
+        let interval = if matches!(self.body, Body::Tnt(_)) { 10 } else { EVERY };
         if std::mem::take(&mut self.told.bounced) {
             self.told.ticks = self.told.ticks / interval * interval + interval;
         }
@@ -128,8 +167,7 @@ impl Entity {
         } else {
             turned.then(|| tell(false, true, false))
         };
-        let dv: f64 = (0..3).map(|k| (vel[k] - t.vel[k]).powi(2)).sum();
-        if dv > 1.0e-7 || dv > 0.0 && vel == [0.0; 3] {
+        if t.is_news(vel) {
             t.vel = vel;
             out.push(MobUpdate::Motion { id, vel });
         }
@@ -148,15 +186,29 @@ impl Entity {
 impl Sim {
     /// Once a tick, after everybody's turn and after newcomers were shown what is there.
     pub(super) fn track_lights(&mut self) {
-        let mut out = Vec::new();
-        for e in self.entities.secretly_mut() {
-            e.tell(&mut out);
+        let in_step = self.entities.rest.in_step();
+        if !in_step {
+            self.entities.wake_all();
         }
+        let mut out = Vec::new();
+        let due = self.entities.rest.round_begins();
+        let more = self.entities.told_at_rest(&due, |e, ticks| {
+            e.tell(&mut out);
+            e.untold_rounds(ticks)
+        });
+        self.entities.each_busy(|_, e| e.tell(&mut out));
         if !out.is_empty() {
             out.sort_by_key(|u| u.id());
             self.broadcast(Event::LightUpdates(out.into()));
         }
         self.tell_bedrock_moves();
+        self.entities.rest.round_ends();
+        for (id, rounds) in more {
+            self.entities.rest.goes_on(id, rounds);
+        }
+        if in_step {
+            self.items_lie_down();
+        }
     }
 
     /// A Bedrock client leaves such a thing where the last packet put it: it is told of every
@@ -165,26 +217,25 @@ impl Sim {
     fn tell_bedrock_moves(&mut self) {
         let watched = self.players.values().any(|p| p.snap.edition == Edition::Bedrock);
         let (mut moved, mut kept) = (Vec::new(), Vec::new());
-        for e in self.entities.secretly_mut() {
+        let now = self.tick;
+        // (Nothing at rest has moved: `is_told`.)
+        self.entities.each_busy(|id, e| {
             // (Riders go where their mount goes.)
             if e.rides() {
-                e.last_move = (e.pos, self.tick as u32);
-                continue;
+                e.last_move = (e.pos, now as u32);
+                return;
             }
-            let id = e.listed.id;
-            if watched {
-                if e.pos != e.last_move.0 {
-                    e.last_move = (e.pos, self.tick as u32);
-                }
-                if e.last_move.1 != 0 && (self.tick as u32).wrapping_sub(e.last_move.1) < ROUND as u32 {
-                    moved.push((id, e.pos, e.vel));
-                }
+            if e.pos != e.last_move.0 {
+                e.last_move = (e.pos, now as u32);
             }
-            if (self.tick as i64 + id as i64) % 10 == 0 && e.pos != e.kept_pos {
+            if watched && e.just_moved(now as u32) {
+                moved.push((id, e.pos, e.vel));
+            }
+            if (now as i64 + id as i64) % 10 == 0 && e.pos != e.kept_pos {
                 e.kept_pos = e.pos;
                 kept.push((id, e.pos, e.vel));
             }
-        }
+        });
         if !moved.is_empty() {
             moved.sort_unstable_by_key(|m| m.0);
             self.broadcast_only(Some(Edition::Bedrock), Event::ThingsGo { list: moved, at: (self.tick % ROUND as u64) as u8 });

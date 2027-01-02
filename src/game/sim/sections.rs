@@ -159,6 +159,9 @@ impl Lives for super::Entity {
     fn tags_mut(&mut self) -> Option<&mut Tags> {
         self.more.as_mut().map(|m| &mut m.tags)
     }
+    fn catch_up(&mut self, missed: Missed) {
+        self.lay_still(missed);
+    }
 }
 
 /// `SectionPos.asLong`. Sorted as numbers these are in the order vanilla searches them in:

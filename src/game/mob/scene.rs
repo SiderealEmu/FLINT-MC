@@ -228,8 +228,12 @@ pub struct ItemEnt {
 impl ItemEnt {
     /// The item's box (a quarter block wide and high).
     pub fn bb(&self) -> Aabb {
-        Aabb::at(self.pos, 0.25, 0.25)
+        item_box(self.pos)
     }
+}
+
+fn item_box(pos: [f64; 3]) -> Aabb {
+    Aabb::at(pos, 0.25, 0.25)
 }
 
 /// Every entity of the tick, with a grid for area queries. Whatever mobs can read of it is
@@ -257,7 +261,7 @@ pub struct Scene {
     riders: Vec<super::steer::RideInput>,
     /// Dropped items, by id.
     items: Vec<ItemEnt>,
-    item_grid: FxHashMap<(i32, i32), Vec<u32>>,
+    item_grid: FxHashMap<(i32, i32), Vec<(i32, [f64; 3])>>,
     /// What villagers read of each other's minds, by id.
     villagers: Vec<VillagerEnt>,
     /// Wandering traders and their despawn delays, by id (their trader llamas leave with
@@ -453,8 +457,8 @@ impl Scene {
     /// The dropped items of the tick, by rising ids, so every query answers in one order.
     pub fn set_items(&mut self, items: Vec<ItemEnt>) {
         self.item_grid.clear();
-        for (i, it) in items.iter().enumerate() {
-            self.item_grid.entry(cell(it.pos)).or_default().push(i as u32);
+        for it in &items {
+            self.item_grid.entry(cell(it.pos)).or_default().push((it.id, it.pos));
         }
         self.new_items = self.changes.on;
         self.items = items;
@@ -552,8 +556,8 @@ impl Scene {
 
     /// A dropped item as it is now, changed or new; false if it would have to go between others.
     pub fn put_item(&mut self, it: ItemEnt) -> bool {
-        let now = cell(it.pos);
-        let i = match self.items.binary_search_by_key(&it.id, |i| i.id) {
+        let (now, place) = (cell(it.pos), (it.id, it.pos));
+        match self.items.binary_search_by_key(&it.id, |i| i.id) {
             Ok(i) => {
                 let before = cell(self.items[i].pos);
                 if self.changes.on {
@@ -561,11 +565,8 @@ impl Scene {
                     self.changes.item(now, it.bb());
                     self.changes.entity(it.id);
                 }
-                if before != now {
-                    leave(self.item_grid.entry(before).or_default(), i as u32);
-                }
+                self.out_of_grid(i);
                 self.items[i] = it;
-                i
             }
             Err(i) if i == self.items.len() => {
                 if self.changes.on {
@@ -573,12 +574,42 @@ impl Scene {
                     self.changes.entity(it.id);
                 }
                 self.items.push(it);
-                i
             }
             Err(_) => return false,
-        };
-        join(self.item_grid.entry(now).or_default(), i as u32);
+        }
+        let here = self.item_grid.entry(now).or_default();
+        here.insert(here.partition_point(|i| i.0 < place.0), place);
         true
+    }
+
+    /// The `i`th dropped item is not in its cell any more.
+    fn out_of_grid(&mut self, i: usize) {
+        let it = &self.items[i];
+        if let Some(here) = self.item_grid.get_mut(&cell(it.pos))
+            && let Ok(at) = here.binary_search_by_key(&it.id, |i| i.0)
+        {
+            here.remove(at);
+        }
+    }
+
+    /// Those of these (lowest id first) that were dropped items are not there any more.
+    pub fn take_items(&mut self, ids: &[i32]) {
+        let gone: Vec<usize> = ids.iter().filter_map(|id| self.items.binary_search_by_key(id, |i| i.id).ok()).collect();
+        for &i in &gone {
+            if self.changes.on {
+                let (at, bb, id) = (cell(self.items[i].pos), self.items[i].bb(), self.items[i].id);
+                self.changes.item(at, bb);
+                self.changes.entity(id);
+            }
+            self.out_of_grid(i);
+        }
+        if !gone.is_empty() {
+            let (mut i, mut gone) = (0, gone.into_iter().peekable());
+            self.items.retain(|_| {
+                i += 1;
+                gone.next_if_eq(&(i - 1)).is_none()
+            });
+        }
     }
 
     /// A dropped item by its id.
@@ -592,18 +623,18 @@ impl Scene {
         notes::item_area(area);
         let (x0, x1) = ((area.min[0] - REACH).floor() as i32, (area.max[0] + REACH).floor() as i32);
         let (z0, z1) = ((area.min[2] - REACH).floor() as i32, (area.max[2] + REACH).floor() as i32);
-        let mut found: Vec<u32> = Vec::new();
+        let mut found: Vec<i32> = Vec::new();
         if !self.items.is_empty() {
             for cx in x0.div_euclid(CELL)..=x1.div_euclid(CELL) {
                 for cz in z0.div_euclid(CELL)..=z1.div_euclid(CELL) {
                     if let Some(list) = self.item_grid.get(&(cx, cz)) {
-                        found.extend(list.iter().copied().filter(|&i| self.items[i as usize].bb().intersects(area)));
+                        found.extend(list.iter().filter(|i| item_box(i.1).intersects(area)).map(|i| i.0));
                     }
                 }
             }
             found.sort_unstable();
         }
-        found.into_iter().map(move |i| &self.items[i as usize])
+        found.into_iter().filter_map(move |id| self.items.binary_search_by_key(&id, |i| i.id).ok().map(|i| &self.items[i]))
     }
 
     pub fn new(ents: Vec<Ent>) -> Scene {
@@ -995,7 +1026,7 @@ impl Scene {
         out.push(format!("players {:?} solids {:?}", ids(&self.players), ids(&self.solids)));
         let mut grid: Vec<_> = self.grid.iter().filter(|c| !c.1.all().is_empty()).map(|(k, v)| format!("{k:?} {:?}", ids(&v.all()))).collect();
         let items = self.item_grid.iter().filter(|c| !c.1.is_empty());
-        grid.extend(items.map(|(k, v)| format!("items {k:?} {:?}", v.iter().map(|&i| self.items[i as usize].id).collect::<Vec<_>>())));
+        grid.extend(items.map(|(k, v)| format!("items {k:?} {:?}", v.iter().map(|i| i.0).collect::<Vec<_>>())));
         grid.sort_unstable();
         out.extend(grid);
         out.extend(self.items.iter().map(|i| format!("{i:?}")));

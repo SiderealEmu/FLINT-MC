@@ -130,7 +130,7 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
         let mut rest = Vec::new();
         for (mobs, others) in s.lists_of(d) {
             rest.extend(mobs.values().map(|m| (m.id, format!("{d:?} {} {} {:?} {:?} {:?} {} {:?}", m.id, m.t.name, m.pos, m.vel, m.rng, m.health, m.target))));
-            rest.extend(others.iter().map(|(id, e)| (*id, format!("{d:?} {id} {:?} {:?}", e.pos, e.vel))));
+            rest.extend(others.keys().map(|&id| (id, others.as_now(id).unwrap())).map(|(id, e)| (id, format!("{d:?} {id} {:?} {:?}", e.pos, e.vel))));
         }
         rest.sort();
         out.extend(rest.into_iter().map(|e| e.1));

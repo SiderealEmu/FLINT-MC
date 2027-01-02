@@ -1323,7 +1323,8 @@ impl Seen<'_> {
                 ("data", _) => Some(has(e.more.as_ref().and_then(|m| m.data.as_ref()))),
                 ("OnGround", _) => flag(e.on_ground),
                 ("Item", Body::Item { stack, .. }) => Some(item_shows(stack, wanted)),
-                ("Age", Body::Item { .. } | Body::Xp { .. }) => is(Tag::Short(e.age as i16)),
+                // (At rest it does not count on by itself.)
+                ("Age", Body::Item { .. } | Body::Xp { .. }) if !e.listed.asleep => is(Tag::Short(e.age as i16)),
                 ("PickupDelay", Body::Item { pickup_delay, .. }) => is(Tag::Short(*pickup_delay)),
                 _ => None,
             },

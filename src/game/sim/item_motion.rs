@@ -221,7 +221,7 @@ impl Entity {
     }
 
     /// `ItemEntity.isMergable`.
-    fn mergable(&self) -> bool {
+    pub(super) fn mergable(&self) -> bool {
         match &self.body {
             Body::Item { stack, pickup_delay } => {
                 !self.unheard && *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32
@@ -682,7 +682,6 @@ impl Sim {
             let Some(again) = self.entities.get_mut(&id) else { return };
             e = again;
         }
-        let speed = fastrand::f32() * 0.2 + 0.1;
         if let Body::Item { pickup_delay, .. } = &mut e.body
             && *pickup_delay > 0
             && *pickup_delay != 32767
@@ -700,6 +699,9 @@ impl Sim {
         let bb = e.bb();
         e.no_physics = blocked(&room.v, room.solids, &e.who(), &deflate(&bb, 1.0e-7));
         if e.no_physics {
+            // (Vanilla throws these dice in every turn. Here one that lies still needs none, whether it is left
+            // out or not.)
+            let speed = fastrand::f32() * 0.2 + 0.1;
             e.towards_closest_space(&room.v, [e.pos[0], (bb.min[1] + bb.max[1]) / 2.0, e.pos[2]], speed);
         }
         let h2 = e.vel[0] * e.vel[0] + e.vel[2] * e.vel[2];
@@ -871,7 +873,7 @@ impl Sim {
             return;
         }
         let (to, from) = if sb.count < sa.count { (id, other) } else { (other, id) };
-        let Some(f) = self.entities.get(&from) else { return };
+        let Some(f) = self.entities.as_now(from) else { return };
         let (from_age, from_count, from_delay) = match &f.body {
             Body::Item { stack, pickup_delay } => (f.age, stack.count, *pickup_delay),
             _ => return,

@@ -15,6 +15,7 @@ use crate::game::physics::Aabb;
 use crate::memory::slim;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, btree_map, hash_map};
 use std::ops::{Bound, Deref};
 use std::sync::Arc;
@@ -160,10 +161,19 @@ macro_rules! logged {
                 }
             }
             #[inline]
-            fn wake_all(&mut self) {
+            pub fn wake_all(&mut self) {
                 if !self.rest.is_empty() {
                     self.rest.ids().into_iter().for_each(|id| self.wake(id));
                 }
+            }
+            /// These may miss much of what comes.
+            pub fn lie_down(&mut self, who: Vec<Lying>) {
+                for l in &who {
+                    if let Some(e) = self.own().get_mut(&l.mark.id) {
+                        e.listed_mut().asleep = true;
+                    }
+                }
+                self.rest.lie_down(who, self.map.keys().copied());
             }
             pub fn insert(&mut self, id: i32, mut e: $of) -> Option<$of> {
                 self.touched.one(id);
@@ -748,15 +758,56 @@ impl MobList {
         self.settle();
         Up { all: back(&mut self.map, &self.loans).range_mut((after(last, newest), Bound::Included(newest))), rest: self.rest.from(last.min(newest)) }
     }
+}
 
-    /// These may miss much of what comes.
-    pub fn lie_down(&mut self, who: Vec<Lying>) {
-        for l in &who {
-            if let Some(m) = self.own().get_mut(&l.mark.id) {
-                m.listed.asleep = true;
+impl LightList {
+    /// Those that are not at rest, in order only if some are.
+    pub fn busy(&self) -> impl Iterator<Item = (i32, &Entity)> {
+        match self.rest.others() {
+            None => Either::All(self.map.iter().map(|(&id, e)| (id, e))),
+            Some(up) => Either::Few(up.iter().filter_map(|id| Some((*id, self.map.get(id)?)))),
+        }
+    }
+
+    /// To change those that are not at rest in ways that nobody else can tell.
+    pub fn each_busy(&mut self, mut f: impl FnMut(i32, &mut Entity)) {
+        let map = back(&mut self.map, &self.loans);
+        if self.rest.many_gone(map.len()) {
+            self.rest.forget_gone(|id| map.contains_key(id));
+        }
+        match self.rest.others() {
+            None => map.iter_mut().for_each(|(&id, e)| f(id, e)),
+            Some(up) => up.iter().for_each(|id| _ = map.get_mut(id).map(|e| f(*id, e))),
+        }
+    }
+
+    /// One as it would be if it had never been left out.
+    pub fn as_now(&self, id: i32) -> Option<Cow<'_, Entity>> {
+        let e = self.map.get(&id)?;
+        let Some(missed) = self.rest.missed(id).filter(|_| e.listed.asleep) else { return Some(Cow::Borrowed(e)) };
+        let mut e = e.clone();
+        e.listed.asleep = false;
+        e.catch_up(missed);
+        Some(Cow::Owned(e))
+    }
+
+    /// Of these at rest there may be something to tell: `f` does, and says with how many rounds after that
+    /// there is more. They stay at rest (`Rest::goes_on`, when the round is over), or wake if it says none.
+    pub fn told_at_rest(&mut self, ids: &[i32], mut f: impl FnMut(&mut Entity, bool) -> Option<u32>) -> Vec<(i32, u32)> {
+        let map = back(&mut self.map, &self.loans);
+        let mut more = Vec::with_capacity(ids.len());
+        for &id in ids {
+            let (Some(missed), Some(e)) = (self.rest.missed(id), map.get_mut(&id)) else { continue };
+            e.catch_up(missed);
+            match f(e, self.rest.ticks(id)) {
+                Some(rounds) => more.push((id, rounds)),
+                None => {
+                    e.listed.asleep = false;
+                    self.rest.wake(id);
+                }
             }
         }
-        self.rest.lie_down(who, self.map.keys().copied());
+        more
     }
 }
 
