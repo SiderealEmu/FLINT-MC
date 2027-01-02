@@ -325,6 +325,9 @@ pub struct Player {
     /// The chunk radius the player's connection keeps sent right now: its tuned view
     /// distance (`net::tune`), 0 until the connection has said. Mobs are shown within it.
     pub chunk_radius: i32,
+    /// A Bedrock player who hears of the mobs near them in each tick, as their line is good
+    /// (mob/near_by.rs).
+    pub plenty: bool,
     /// The players this player's client has a body of, in id order (sim/player_tracking.rs).
     pub sees: Vec<i32>,
     /// Burning, breath and freezing (sim/environment.rs).
@@ -788,6 +791,7 @@ impl Player {
             age: 0,
             view: 0,
             chunk_radius: 0,
+            plenty: false,
             sees: Vec::new(),
             food: 20,
             saturation: 5.0,

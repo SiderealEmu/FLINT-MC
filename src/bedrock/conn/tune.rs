@@ -15,6 +15,11 @@ const FIRST_BACKLOG: usize = 128 * 1024;
 /// While chunks wait for the line, changes of the blocks that plugins show go out once in this many
 /// ticks.
 const WITH_CHUNKS: u8 = 10;
+/// The same on a line that carries the most that is given to one: it has room for both.
+const WITH_CHUNKS_FAST: u8 = 2;
+/// No more than this may wait on the connection when a player gets more than the usual (`Tuner::plenty`):
+/// it takes only what nothing else needs, however slow the line is.
+const PLENTY_BACKLOG: usize = 1024;
 const TICK: Duration = Duration::from_millis(50);
 /// RakNet's window grows by what is confirmed while it is full, so it is kept full.
 const RAKNET_BACKLOG: usize = 256 * 1024;
@@ -66,6 +71,8 @@ pub(super) struct Tune {
     next_probe: Instant,
     unanswered: u8,
     drawn: Drawn,
+    /// What the game was last told of `Tuner::plenty`.
+    plenty: bool,
     /// The device line was logged.
     pub logged: bool,
     /// Carried over a live update: the view distance the client was last told may differ
@@ -92,6 +99,11 @@ impl Tune {
         self.drawn.left(now, most)
     }
 
+    /// Whether the line has shown that it takes the most that is ever kept on its way.
+    fn fast(&self) -> bool {
+        self.measured && self.room >= *BACKLOG.end()
+    }
+
     /// Whether this client gets every movement as it comes.
     pub fn full_detail(&self) -> bool {
         self.tuner.profile().entity_every <= 1 && self.throttle.is_empty()
@@ -100,7 +112,7 @@ impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, raknet: bool) -> Self {
         let room = if raknet { RAKNET_BACKLOG } else { FIRST_BACKLOG };
         let tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::unknown(), crate::net::tune::is_local(peer));
-        Self { tuner, throttle: Throttle::default(), blocked: false, room, measured: !raknet, held: None, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, drawn: Drawn::default(), logged: false, resumed: false }
+        Self { tuner, throttle: Throttle::default(), blocked: false, room, measured: !raknet, held: None, saturated: None, sent: 0, probe: None, next_probe: Instant::now() + PROBE_EVERY, unanswered: 0, drawn: Drawn::default(), plenty: false, logged: false, resumed: false }
     }
 }
 
@@ -213,6 +225,12 @@ impl Conn {
         self.backlog() < most
     }
 
+    /// Whether the mobs near this player are told of in each tick: the line is good, and next to
+    /// nothing waits for it right now. (Whatever the line is like, where the owner wants it so.)
+    pub(super) fn mobs_every_tick(&mut self) -> bool {
+        self.tune.plenty && (!self.tune.tuner.adaptive() || self.backlog() < if self.tune.fast() { 2 * self.tune.room } else { PLENTY_BACKLOG })
+    }
+
     /// Chunks were held back because the transport was full.
     pub(super) fn chunks_held(&mut self) {
         self.tune.blocked = true;
@@ -232,7 +250,11 @@ impl Conn {
     /// room, lets held-back mob movement go, measures, and adjusts.
     pub(super) fn tune_turn(&mut self) {
         let now = Instant::now();
-        let left = if self.tune.blocked { self.backlog() } else { 0 };
+        let waits = self.backlog();
+        let left = if self.tune.blocked { waits } else { 0 };
+        // (Chunks are kept waiting before a fast line on purpose.)
+        let on_purpose = if self.tune.saturated.is_some() && self.tune.fast() { 2 * self.tune.room } else { 0 };
+        self.tune.tuner.waiting(waits.saturating_sub(on_purpose), now);
         if self.tune.blocked && left < self.tune.tuner.chunk_bytes(self.tune.room) / 2 {
             self.tune.blocked = false;
             if let Some((since, had)) = self.tune.held.take().filter(|_| self.tune.measured) {
@@ -268,7 +290,12 @@ impl Conn {
         }
         self.tune_samples(now);
         let was = self.tune.tuner.view();
-        let Some(change) = self.tune.tuner.epoch(now, self.tune.blocked) else {
+        let change = self.tune.tuner.epoch(now, self.tune.blocked);
+        if self.tune.plenty != self.tune.tuner.plenty() {
+            self.tune.plenty = !self.tune.plenty;
+            self.game.send(ToGame::Plenty { id: self.id, on: self.tune.plenty });
+        }
+        let Some(change) = change else {
             if std::mem::take(&mut self.tune.resumed) {
                 self.set_radius(was, false);
             }
@@ -284,6 +311,10 @@ impl Conn {
     /// Hand the tuner what was measured since the last look.
     fn tune_samples(&mut self, now: Instant) {
         // (Through a proxy the connection is no longer than to the proxy.)
+        if self.split.sub == 0 {
+            let rtt = if self.through_proxy() { None } else { self.link.rtt() };
+            self.tune.tuner.line(rtt);
+        }
         if self.tune.unanswered >= 2 || self.tune.tuner.latency_ms().is_none() && !self.through_proxy() {
             if let Some(rtt) = self.link.rtt() {
                 self.tune.tuner.latency(rtt);
@@ -361,7 +392,13 @@ impl Conn {
             return;
         }
         // While chunks wait for the line, most of it is theirs.
-        let (share, rest) = if self.tune.blocked { (2, WITH_CHUNKS) } else { (1, 1) };
+        let (share, rest) = if !self.tune.blocked {
+            (1, 1)
+        } else if self.tune.fast() || !self.tune.tuner.adaptive() {
+            (2, WITH_CHUNKS_FAST)
+        } else {
+            (2, WITH_CHUNKS)
+        };
         let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
         let every = self.tune.tuner.profile().entity_every.max(rest);
         let hurry = self.mirages.late.hurries();

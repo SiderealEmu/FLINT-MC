@@ -159,6 +159,9 @@ impl Sim {
 
     /// The same as `mob_scene`, from the last one of this tick where there is one.
     pub(super) fn scene_now(&mut self) -> Arc<Scene> {
+        if self.mobs.shoves.some_told() {
+            self.settle_shoves();
+        }
         // (It tells who came where first.)
         self.mobs.list.settle();
         let kept = self.mobs.kept.take().and_then(|k| self.put_right(k)).unwrap_or_else(|| {
@@ -196,6 +199,18 @@ impl Sim {
     /// Whether nobody but this one was touched since the last picture was put right.
     pub(super) fn only_touched(&self, id: i32) -> bool {
         self.mobs.kept.as_ref().and_then(|k| self.mobs.list.touched.since(k.read[0])).is_some_and(|l| l.iter().all(|i| *i == id))
+    }
+
+    /// Whether no mob at all was.
+    pub(super) fn nobody_touched(&self) -> bool {
+        self.mobs.kept.as_ref().and_then(|k| self.mobs.list.touched.since(k.read[0])).is_some_and(|l| l.is_empty())
+    }
+
+    /// The picture knows all that the log of the mobs tells of by now.
+    pub(super) fn picture_has_read(&mut self) {
+        if let Some(k) = &mut self.mobs.kept {
+            k.read[0] = self.mobs.list.touched.mark();
+        }
     }
 
     /// Mobs were shoved, and nothing else happened since `only_touched` said yes of `by`: the

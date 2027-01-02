@@ -459,6 +459,9 @@ impl Path {
             self.probe_rtt = Some((rtt, now));
         }
         let probe = self.probe_rtt.unwrap_or((rtt, now));
+        if let Some(k) = &self.known {
+            k.takes(probe.0);
+        }
         if self.min_rtt.is_none_or(|(least, at)| {
             probe.0 <= least || now.saturating_duration_since(at) > MIN_RTT_FOR
         }) {

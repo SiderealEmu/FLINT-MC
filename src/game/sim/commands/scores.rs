@@ -324,7 +324,8 @@ impl Sim {
     /// saw, so a new objective fills in at the next change, and a respawned player (a new
     /// player in vanilla) writes them all again.
     pub(in crate::game::sim) fn update_stat_scores(&mut self) {
-        let mut ids: Vec<i32> = self.players.all().filter(|p| p.turn_ended != self.tick).map(|p| p.snap.id).collect();
+        let mut ids: Vec<i32> = self.players.all_ids().copied().filter(|&id| !self.has_ended(id)).collect();
+        ids.retain(|id| self.players.get(id).is_some_and(|p| p.turn_ended != self.tick));
         ids.sort_unstable();
         ids.into_iter().for_each(|id| self.follow_player(id));
     }
@@ -336,9 +337,7 @@ impl Sim {
         if std::mem::replace(&mut p.scores_of_dead, gone) && !gone {
             p.scores_seen = [i32::MIN; 6];
         }
-        let armor = p.attr_values[crate::game::attribute::ARMOR as usize].floor() as i32;
-        // (The health as it is: from 20 to 19.5 is a change that writes 20.)
-        let v = [(p.health + p.absorption).to_bits() as i32, p.food as i32, p.env.air, armor, p.xp_total, p.xp_level];
+        let v = p.scores_now();
         let last = std::mem::replace(&mut p.scores_seen, v);
         if last == v || !self.knows().map_or_else(|| self.cmd.scores.follows_players(), |s| s.player_objectives) {
             return;
@@ -1118,6 +1117,15 @@ pub(super) fn floor_div(a: i32, b: i32) -> i32 {
 /// Java `Math.floorMod`.
 pub(super) fn floor_mod(a: i32, b: i32) -> i32 {
     a.wrapping_sub(floor_div(a, b).wrapping_mul(b))
+}
+
+impl Player {
+    /// What the criteria that follow a player go by.
+    pub(in crate::game::sim) fn scores_now(&self) -> [i32; 6] {
+        let armor = self.attr_values[crate::game::attribute::ARMOR as usize].floor() as i32;
+        // (The health as it is: from 20 to 19.5 is a change that writes 20.)
+        [(self.health + self.absorption).to_bits() as i32, self.food as i32, self.env.air, armor, self.xp_total, self.xp_level]
+    }
 }
 
 #[cfg(test)]

@@ -34,6 +34,17 @@ impl Line {
         let _ = (sock, who);
     }
 
+    /// The time there and back as the system measures it, without the game, and how many bytes wait to be sent.
+    pub fn now(sock: &TcpStream) -> Option<(std::time::Duration, usize)> {
+        #[cfg(target_os = "linux")]
+        return linux::info(sock).map(|i| (std::time::Duration::from_micros(i.tcpi_rtt.into()), i.tcpi_notsent_bytes as usize));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = sock;
+            None
+        }
+    }
+
     /// Called now and then while nothing much is on its way: back to the usual rule.
     pub fn quiet(&mut self, sock: &TcpStream) {
         #[cfg(target_os = "linux")]
@@ -85,12 +96,16 @@ mod linux {
 
     /// Packets sent so far, and those of them that were sent again.
     fn sent(sock: &TcpStream) -> Option<(u32, u32)> {
+        info(sock).map(|i| (i.tcpi_segs_out, i.tcpi_total_retrans))
+    }
+
+    pub fn info(sock: &TcpStream) -> Option<libc::tcp_info> {
         // SAFETY: all of `tcp_info` is numbers, and an older system fills in only its beginning.
         unsafe {
             let mut i: libc::tcp_info = std::mem::zeroed();
             let mut len = size_of::<libc::tcp_info>() as libc::socklen_t;
             let r = libc::getsockopt(sock.as_raw_fd(), libc::IPPROTO_TCP, libc::TCP_INFO, (&raw mut i).cast(), &mut len);
-            (r == 0).then_some((i.tcpi_segs_out, i.tcpi_total_retrans))
+            (r == 0).then_some(i)
         }
     }
 

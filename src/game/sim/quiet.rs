@@ -10,12 +10,17 @@
 //! their turn as ever (`players_have_their_turns`). The turns of the others are `Player::counts_on`, which changes nothing
 //! but themselves and tells nobody. It is as if they had joined before those with a turn.
 //!
-//! Whatever is added to a player's turn has to be thought of in `foresee`. In tests every second tick
-//! gives everybody the ordinary turn, and compares what came of it with what was foreseen here.
+//! With nearly all of them nothing is left to do for the rest of the tick either: nothing lies around that they would
+//! pick up, no score follows them, no advancement asks for anything. Whoever is at hand anyhow is asked that as well
+//! (`Round::ends_quietly`), and nobody looks at them again for it (`Sim::has_ended`).
+//!
+//! Whatever is added to a player's turn has to be thought of in `foresee`, and what is added to its end (`turn_ends`) in
+//! `ends_quietly`. In tests every second tick gives everybody the ordinary turn, and compares what came of it with what
+//! was foreseen here.
 
-use super::commands::{border::Borders, props::ConnState};
+use super::commands::{advcmd::Advancements, border::Borders, props::ConnState};
 use super::environment::{FIRE_IMMUNE_TICKS, set_fire};
-use super::moblist::MobList;
+use super::moblist::{LightList, MobList};
 use super::nook::Nook;
 use super::player_blocks::minds_steps;
 use super::player_meets::ByX;
@@ -65,6 +70,9 @@ pub(super) struct Round<'a> {
     peaceful: bool,
     /// A plugin wants to know how items wear down.
     wear_asks: bool,
+    things: &'a LightList,
+    /// (`None`: that is not looked at here, and no turn ends here.)
+    adv: Option<&'a Advancements>,
 }
 
 /// What a turn leaves of the server's own motion of a player (`server_moves`).
@@ -161,6 +169,25 @@ impl Round<'_> {
         }
         let moving = p.move_tick != 0 && self.tick.saturating_sub(p.move_tick) <= 1;
         Some(Quiet { motion, stance: Stance { crouching: e.sneaking, sprinting: p.sprinting, swimming: false, pose: desired, moving, flat: false } })
+    }
+
+    /// Whether nothing comes of the rest of their tick after a quiet turn: of what they pick up (`pickups`,
+    /// `projectile_pickups`), and of the end of the turn (`turn_ends`, `adv_new_recipes`). If so their turn has ended.
+    pub(super) fn ends_quietly(&self, p: &mut Player) -> bool {
+        let Some(adv) = self.adv else { return false };
+        // (Every 20 ticks it is asked where they are, and whether a fight is over.)
+        let asks = p.body_gone() || p.age % 20 == 0 || !p.wear_later.is_empty() || p.fell.is_some() || p.began.falls() && p.fall_distance <= 0.0;
+        if asks || p.scores_of_dead || p.scores_seen != p.scores_now() || !adv.knows_recipes(p.snap.id, p.book.known.len()) {
+            return false;
+        }
+        // (Mobs were looked for around where their turn left them.)
+        let reach = p.bb().inflate(1.0, 0.5, 1.0);
+        if self.things.any_near(&reach, |_| true) || p.melee.slid != [0.0; 3] && self.mobs.any_near(&reach, |_| true) {
+            return false;
+        }
+        p.turn_ended = self.tick;
+        p.notes_climbing(&Region::new(self.world));
+        true
     }
 
     /// `server_moves` as far as nothing comes of it: what it leaves, how far it goes, and whether what
@@ -293,6 +320,8 @@ impl Sim {
             tick: self.tick,
             peaceful: self.s.difficulty == 0 && self.s.natural_regeneration,
             wear_asks: self.plugins.subscribed(crate::plugin::Ev::ItemWear),
+            things: &self.entities,
+            adv: self.knows().is_none().then(|| &self.cmd.adv),
         };
         Some((round, &mut self.players))
     }
@@ -306,23 +335,34 @@ impl Sim {
         // (The land around them is there, or they wait for it.)
         let waits: Vec<i32> = if self.land.all_wait() { Vec::new() } else { by_x.all.iter().filter(|o| !self.land_there(self.world.dim(), o.x, o.z)).map(|o| o.id).collect() };
         let Some((round, players)) = self.quiet_round(by_x) else { return Vec::new() };
-        let mut all: Vec<(&mut Player, bool)> = players.values_mut_aside().filter(|p| !waits.contains(&p.snap.id)).map(|p| (p, false)).collect();
+        let mut all: Vec<(&mut Player, [bool; 2])> = players.values_mut_aside().filter(|p| !waits.contains(&p.snap.id)).map(|p| (p, [false; 2])).collect();
         let (n, next) = (all.len(), AtomicUsize::new(0));
         let pieces: Vec<Mutex<&mut [_]>> = all.chunks_mut(PIECE).map(Mutex::new).collect();
         crew().run_by(n.div_ceil(EACH), &|_| {
             while let Some(piece) = pieces.get(next.fetch_add(1, Relaxed)) {
-                for (p, quiet) in piece.lock().iter_mut() {
+                for (p, [quiet, ended]) in piece.lock().iter_mut() {
                     let q = round.foresee(p);
                     q.iter().for_each(|q| p.counts_on(q));
                     *quiet = q.is_some();
+                    *ended = q.is_some() && round.ends_quietly(p);
                 }
             }
         });
         drop(pieces);
-        let mut quiet: Vec<i32> = all.iter().filter(|a| a.1).map(|a| a.0.snap.id).collect();
-        quiet.sort_unstable();
+        let [quiet, ended] = [0, 1].map(|i| {
+            let mut ids: Vec<i32> = all.iter().filter(|a| a.1[i]).map(|a| a.0.snap.id).collect();
+            ids.sort_unstable();
+            ids
+        });
         drop(all);
+        self.eng.ended = (self.tick, ended);
         self.eng.none_quiet = if quiet.len() * ONE_OF < n { REST } else { 0 };
         quiet
+    }
+
+    /// Whether the turn of a player of the active level has ended already in this tick, with nothing for them to pick up.
+    /// (Anybody else is not known here.)
+    pub(super) fn has_ended(&self, id: i32) -> bool {
+        self.eng.ended.0 == self.tick && self.eng.ended.1.binary_search(&id).is_ok()
     }
 }

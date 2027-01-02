@@ -246,8 +246,8 @@ downloads = "console"     # who can run /plugins get: console | operators | nobo
 # maps = "0.0.0.0:8123"
 
 [tuning]                  # device-aware & adaptive tuning
-enabled = true
-adaptive = true           # adjust detail dynamically based on latency & chunk drain rate
+enabled = true            # false: everybody is always sent everything
+adaptive = true           # adjust detail dynamically to each player's connection
 low_view_distance = 0     # optional cap for low-RAM devices (<2 GB); 0 = none
 mid_view_distance = 0     # optional cap for mid-range devices; 0 = none
 min_view_distance = 4     # floor for adaptive scaling
@@ -339,7 +339,7 @@ Results are cached in `cache/machine.toml` and automatically re-measured if CPU/
 Flint tailors view distance, chunk pacing, far-mob update frequency, particle density, and compression per connection (`src/net/tune.rs`). Simulation rules and tick behavior never change — only outbound network detail.
 
 1. **Device classification:** Bedrock clients report OS, model, and memory tier at login (`low`: <2 GB RAM / Fire / Gear VR; `mid`: <4 GB / phones & Switch without tier info; `high`: ≥4 GB / PC / Xbox / PlayStation; all Java clients count as `high`). By default every client gets its own requested render distance up to `view_distance`, unless you set `low_view_distance` or `mid_view_distance`.
-2. **Adaptive throttling:** Every 2 seconds, Flint checks RTT (Java keep-alive; Bedrock `NetworkStackLatency`) and chunk acknowledgement/drain rate. After 4 seconds of sustained congestion, detail steps down; after 30 stable seconds, it steps back up (with exponential backoff if the higher step fails):
+2. **Adaptive throttling:** Every 2 seconds, Flint checks RTT (Java keep-alive; Bedrock `NetworkStackLatency`) and chunk acknowledgement/drain rate. It also watches how much data is stuck before the line, since answers over a line that is full come too late to go by. After 4 seconds of sustained congestion, detail steps down; after 30 stable seconds, it steps back up (with exponential backoff if the higher step fails):
 
 | Step | View distance | Distant mob updates | Particles |
 | --- | --- | --- | --- |
@@ -348,7 +348,12 @@ Flint tailors view distance, chunk pacing, far-mob update frequency, particle de
 | 2 | 60 % | >24 blocks: every 9 ticks | 25 % |
 | 3 | 45 % | >16 blocks: every 12 ticks | 10 % |
 
-Held-back mob movements are merged rather than dropped, so positions stay exact. Localhost/LAN connections drop to compression level 1 to save CPU, while congested remote links bump compression up by 2 levels.
+3. **Line or game:** A game that draws slowly (shaders, thousands of lit TNT) answers late as well, over the best of connections. Flint therefore also asks the transport itself (SCTP and RakNet acknowledgements, Linux's `TCP_INFO`) how long the line takes and whether data is stuck before it. If the line has been good for 12 seconds and only the game is slow, mobs, TNT and plugins' blocks keep their full rate; only particles and, from the second step on, view distance (80 %, then 60 %) go down.
+4. **More on good lines:** Bedrock players whose line has been quick and empty for 6 seconds are told of mobs within 22 blocks in every tick instead of every third, as Mojang's Bedrock server does. It goes only into room that nothing else needs: it pauses while data waits, and a line that falls behind has to be good for twice as long before it comes back. Java players get vanilla's rate.
+
+Held-back mob movements are merged rather than dropped, so positions stay exact, and the client is told how long to take for them, so mobs glide instead of stopping between updates. Localhost/LAN connections drop to compression level 1 to save CPU, while congested remote links bump compression up by 2 levels.
+
+**Switching it off:** with `enabled = false` under `[tuning]`, every player is always sent everything at the full rate, whatever their device and connection: full view distance, every mob movement, all particles, and the extra updates of point 4 from the start. On a line that can't carry it, updates pile up: that player sees everything later and later, and may be disconnected. With only `adaptive = false`, connections don't count either, but weak devices (`low`) still get less. Either way, land is still sent in pieces, so that it doesn't hold up everything else, and blocks plugins show that changed several times meanwhile are told once, as they look now. Changes take effect after a restart or a [live update](live-updates.md).
 
 ### Java Players on Bad Connections <a id="java-on-bad-connections"></a>
 

@@ -61,6 +61,8 @@ pub(super) struct Tune {
     confirmed: usize,
     /// How the system sends to it.
     line: crate::net::line::Line,
+    /// The line goes to the player, and not to a proxy.
+    direct: bool,
     /// How many went out before the client could confirm any, and since when the line had them.
     unasked: usize,
     unasked_since: Instant,
@@ -112,7 +114,7 @@ impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
         tuner.request(view.min(MAX_VIEW), 0);
-        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, line: Default::default(), unasked: 0, unasked_since: Instant::now(), flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now(), batches: (0, 0), near: None }
+        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, line: Default::default(), direct: !cfg.proxy.velocity(), unasked: 0, unasked_since: Instant::now(), flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now(), batches: (0, 0), near: None }
     }
 }
 
@@ -388,6 +390,13 @@ impl Play {
         if self.arriving.is_some() || !self.tune.tuner.epoch_due(now) {
             return;
         }
+        // (Through a proxy this is the line to the proxy.)
+        let line = match &self.c.sock {
+            Sock::Tcp(s) if self.tune.direct => crate::net::line::Line::now(s),
+            _ => None,
+        };
+        self.tune.tuner.line(line.map(|l| l.0));
+        self.tune.tuner.waiting(line.map_or(0, |l| l.1), now);
         let was = self.view;
         let Some(change) = self.tune.tuner.epoch(now, self.tune.blocked || self.tune.flying > 0) else { return };
         let (view, profile) = (self.tune.tuner.view(), self.tune.tuner.profile());

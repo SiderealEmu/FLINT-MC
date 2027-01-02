@@ -43,6 +43,7 @@ pub mod lightning;
 pub mod crystal;
 pub mod fangs;
 pub mod far;
+pub mod near_by;
 mod felt;
 pub mod decor;
 mod defaults;
