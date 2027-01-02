@@ -14,6 +14,7 @@ pub mod monument;
 pub mod mansion;
 pub mod nether_fossil;
 pub mod ocean_ruin;
+pub mod palette;
 pub mod piece;
 pub mod ruined_portal;
 pub mod scattered;
