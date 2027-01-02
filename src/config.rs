@@ -1594,7 +1594,10 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let _ = file::READ.set(path.to_path_buf());
+        // (Not in tests: one test's folder would get what the commands of all the others save, and may be gone by then.)
+        if cfg!(not(test)) {
+            let _ = file::READ.set(path.to_path_buf());
+        }
         match std::fs::read_to_string(path) {
             Ok(s) => {
                 let mut cfg = Self::parse(&s).map_err(|e| format!("{}: {e}", path.display()))?;
