@@ -134,7 +134,7 @@ fn worn_in_another_area() {
     // (Whoever does it has its turn before the other area, or after it.)
     for (whom, near, x) in [(2, 3, 6.5), (0, 1, 1206.5)] {
         let mut s = sim("areas-dressed");
-        s.sides.split_small = true;
+        (s.sides.split_small, s.sides.restless) = (true, true);
         (s.s.simulation_distance, s.s.view_distance) = (3, 5);
         s.rules.set("spawn_mobs", 0);
         s.next_id = 5000;

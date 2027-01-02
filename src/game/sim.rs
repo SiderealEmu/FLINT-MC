@@ -3981,6 +3981,7 @@ impl Sim {
         if runs {
             ticked.extend(Dim::all().filter(|&d| self.level_ticks(d)));
             self.sides.looked_before = std::mem::take(&mut self.sides.looks);
+            self.sides.find_rest(self.tick);
             let apart = self.keeps_apart(&ticked);
             self.find_areas(&ticked, apart);
             let parts = self.parts(&ticked);

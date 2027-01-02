@@ -49,6 +49,7 @@ The game is a row of *turns*: a message from a player, a tick, and a few smaller
 - **Structures** of chunks that are not in memory (`src/world/sites.rs`), and mobs read from disk.
 - **The clock.** Each turn has one time of day and one reading of the running clock, and everything in it sees those.
 - **Dice.** The seed is written down once. All dice follow from it, UUIDs included.
+- **What hangs on how long things took.** Levels and areas tick one after another for a while when they kept waiting for each other, and new mobs get other numbers then. Each tick's decision is written down.
 - **Answers from outside**, such as whether a joining player was still there when the game answered.
 
 In a replay the same turns are played with the same things handed in at the same places. Chunks come from the journal, so nothing is generated again.
