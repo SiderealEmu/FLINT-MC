@@ -148,9 +148,10 @@ pub(super) struct Mobs {
 }
 
 /// Who does it in one of `Mobs::at_sight`.
-fn swings(ev: &Event) -> i32 {
+fn whose(ev: &Event) -> i32 {
     match ev {
         Event::Cmd(c) if let command_out::CmdEvent::SwingArm { id, .. } = **c => id,
+        Event::SoundFrom { id, .. } => *id,
         _ => 0,
     }
 }
@@ -184,7 +185,7 @@ impl Mobs {
         deal.ids(&mut self.unheard, |id| *id, to, |l| &mut l.mobs.unheard);
         deal.list(&mut self.changed, |c| c.at, to, |l| &mut l.mobs.changed);
         deal.list(&mut self.came_and_went, |c| [c.1.0 << 4, 0, c.1.1 << 4], to, |l| &mut l.mobs.came_and_went);
-        deal.ids(&mut self.at_sight, swings, to, |l| &mut l.mobs.at_sight);
+        deal.ids(&mut self.at_sight, whose, to, |l| &mut l.mobs.at_sight);
         deal.keyed(&mut self.seen, of, to, |l| &mut l.mobs.seen);
         deal.keyed(&mut self.seen_entities, of, to, |l| &mut l.mobs.seen_entities);
         deal.keyed(&mut self.watched_from, of, to, |l| &mut l.mobs.watched_from);
@@ -2985,7 +2986,10 @@ impl Sim {
             }
         }
         for ev in std::mem::take(&mut self.mobs.at_sight) {
-            self.broadcast(ev);
+            match ev {
+                Event::SoundFrom { id, pos, java, volume, pitch, source } => self.sound_from(None, id, pos, java, volume, pitch, source),
+                ev => self.broadcast(ev),
+            }
         }
         self.cameras_at_sight();
         let list = &self.mobs.list;

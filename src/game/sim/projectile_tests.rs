@@ -805,3 +805,37 @@ fn an_arrow_in_a_new_block_shakes() {
     let p = pj::proj(&s.mobs.list[&a]).unwrap();
     assert_eq!((p.in_ground, p.shake), (true, pj::SHAKE_TIME - 1));
 }
+
+/// A thrown trident's sound goes along with it, so it waits until the trident has been shown.
+#[test]
+fn the_sound_of_a_throw_follows_the_trident() {
+    let mut s = sim("proj_trident_sound");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    give(&mut s, id, 0, stack("trident", 1));
+    s.use_item(id, 0);
+    s.tick += 10;
+    while rx.try_recv().is_ok() {}
+    s.stop_using(id);
+    let tr = flying(&s, ty::TRIDENT)[0].0;
+    s.track_mobs();
+    let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+    let shown = told.iter().position(|e| matches!(&**e, Event::MobsShown(all) if all.iter().any(|m| m.id == tr))).expect("shown");
+    let heard = told.iter().position(|e| matches!(&**e, Event::SoundFrom { id, java: "item.trident.throw", .. } if *id == tr)).expect("heard");
+    assert!(shown < heard, "{shown} {heard}");
+}
+
+/// Nobody threw it (a dispenser did, or a command made the cloud): the death message names the thing.
+#[test]
+fn harm_that_nobody_threw_names_the_bottle_or_the_cloud() {
+    let mut s = sim("proj_harm_named");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    for (what, data) in [("splash_potion", "{Item:{id:splash_potion,components:{potion_contents:harming}}}"), ("area_effect_cloud", "{Radius:3f,Duration:100,potion_contents:harming}")] {
+        let p = s.players.get_mut(&id).unwrap();
+        (p.dead, p.health, p.invulnerable) = (false, 1.0, 0);
+        while rx.try_recv().is_ok() {}
+        s.console_command(&format!("summon {what} 0.5 -59 0.5 {data}"), false);
+        fly(&mut s, 30);
+        let died = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| if let Event::YouDied { message, .. } = &*e { Some(format!("{message:?}")) } else { None }).expect("died");
+        assert!(died.contains("\"death.attack.indirectMagic\"") && died.contains(&format!("entity.minecraft.{what}")), "{died}");
+    }
+}

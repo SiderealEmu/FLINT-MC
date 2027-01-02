@@ -467,3 +467,16 @@ fn chorus_flowers_grow_plants_that_need_support() {
     s.run(40);
     assert_eq!(s.count_near([0, -60, 0], 6, (0, 13), |n| n == "chorus_plant"), 0);
 }
+
+/// The faces of the lichen that grows are not asked whether they still hold on to something.
+#[test]
+fn lichen_keeps_faces_on_nothing_when_it_grows() {
+    fastrand::seed(44);
+    let mut s = sim("lichen-loose");
+    s.command_setblock([0, -58, 1], "stone");
+    // (East and up: there is nothing at either. It can only go on to the south.)
+    s.set_block_flags([0, -58, 0], super::redstone_tests::st("glow_lichen", &[("east", "true"), ("up", "true")]), fl::CLIENTS | fl::KNOWN_SHAPE);
+    assert!(s.grow_crop([0, -58, 0]));
+    let has = |d: &str| s.prop([0, -58, 0], d) == "true";
+    assert_eq!(["south", "east", "up", "north", "west", "down"].map(has), [true, true, true, false, false, false]);
+}

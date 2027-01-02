@@ -723,7 +723,15 @@ mod tests {
         assert_eq!(m.global(Mem::LikedNoteblock).map(|(d, p)| (d.to_string(), p)), Some(("minecraft:overworld".to_string(), [1, 2, 3])));
         assert_eq!((m.ttl(Mem::LikedNoteblock), m.ttl(Mem::HuntedRecently)), (12, memory::NEVER));
         assert_eq!((m.int(Mem::LikedNoteblockCooldownTicks), m.long(Mem::LastSlept)), (Some(600), Some(5)));
-        assert_eq!((m.bool(Mem::IsPanicking), m.bool(Mem::HuntedRecently)), (Some(false), Some(true)));
+        assert_eq!((m.bool(Mem::IsPanicking), m.bool(Mem::HuntedRecently)), (Some(true), Some(true)));
         assert!(!m.has(Mem::IsPregnant) && !m.has(Mem::RamCooldownTicks) && m.has(Mem::SnifferExploredPositions));
+        // Any number but nothing is a yes, and a set holds each place once.
+        let mut m = mind(&[Mem::IsPanicking, Mem::HuntedRecently, Mem::VisitedBlockPositions, Mem::SnifferExploredPositions]);
+        let places = "{value:[{dimension:overworld,pos:[1,2,3]},{dimension:overworld,pos:[4,5,6]},{dimension:overworld,pos:[1,2,3]}]}";
+        let typed = format!("{{memories:{{is_panicking:{{value:0.5}},hunted_recently:{{value:0d}},visited_block_positions:{places},sniffer_explored_positions:{places}}}}}");
+        let Ok(crate::nbt::Tag::Compound(c)) = crate::command::snbt::parse_str(&typed) else { panic!("{typed}") };
+        m.load(&c);
+        assert_eq!((m.bool(Mem::IsPanicking), m.bool(Mem::HuntedRecently)), (Some(true), Some(false)));
+        assert_eq!((m.globals(Mem::VisitedBlockPositions).len(), m.globals(Mem::SnifferExploredPositions).len()), (2, 3));
     }
 }

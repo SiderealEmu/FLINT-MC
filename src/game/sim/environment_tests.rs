@@ -462,3 +462,18 @@ fn washed_away_is_not_broken_on_bedrock() {
         assert_eq!(told, [crate::game::JAVA_ONLY], "{liquid}");
     }
 }
+
+/// Harm that absorption takes all of leaves health above a maximum lowered in this tick alone.
+#[test]
+fn absorbed_harm_leaves_health_above_the_maximum() {
+    let mut t = sim("env-max-absorbed");
+    floor(&mut t, 0);
+    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    t.players.get_mut(&id).unwrap().absorption = 3.0;
+    t.console_command("attribute p1000 max_health base set 10", false);
+    assert!(t.hurt(id, 2.0, DamageKind::Generic, None, 0.0));
+    assert_eq!((health(&t, id), t.players[&id].absorption), (20.0, 1.0));
+    t.players.get_mut(&id).unwrap().invulnerable = 0;
+    assert!(t.hurt(id, 2.0, DamageKind::Generic, None, 0.0));
+    assert_eq!((health(&t, id), t.players[&id].absorption), (10.0, 0.0), "some of it got through");
+}

@@ -232,14 +232,24 @@ impl Mem {
     fn read(self, t: &Tag) -> Option<Val> {
         use Mem::*;
         Some(match self {
-            UniversalAnger | AdmiringItem | AdmiringDisabled | HuntedRecently | IsPanicking | GolemDetectedRecently | HasHuntingCooldown | DangerDetectedRecently => Val::Bool(t.cut()? as i8 != 0),
+            UniversalAnger | AdmiringItem | AdmiringDisabled | HuntedRecently | IsPanicking | GolemDetectedRecently | HasHuntingCooldown | DangerDetectedRecently => Val::Bool(t.as_f64()? != 0.0),
             TemptationCooldownTicks | GazeCooldownTicks | ChargeCooldownTicks | AttackTargetCooldown | ItemPickupCooldownTicks | PlayDeadTicks | LongJumpCooldownTicks | LikedNoteblockCooldownTicks
             | RamCooldownTicks => Val::Int(t.cut()?),
             LastSlept | LastWoken | LastWorkedAtPoi => Val::Long(long_of(t)?),
             AngryAt | LikedPlayer => Val::Uuid(crate::game::mob::save::uuid_of(t)?),
             BreezeJumpTarget => Val::Pos(t.ints()?),
             Home | JobSite | PotentialJobSite | MeetingPoint | LikedNoteblock => global_of(t).map(|(d, p)| Val::Global(d, p))?,
-            SnifferExploredPositions | VisitedBlockPositions | UnreachableTransportBlockPositions => Val::Globals(t.as_list()?.iter().filter_map(global_of).collect()),
+            SnifferExploredPositions => Val::Globals(t.as_list()?.iter().filter_map(global_of).collect()),
+            // (Sets: each place is in them once.)
+            VisitedBlockPositions | UnreachableTransportBlockPositions => {
+                let mut places: Vec<GlobalPos> = Vec::new();
+                for p in t.as_list()?.iter().filter_map(global_of) {
+                    if !places.contains(&p) {
+                        places.push(p);
+                    }
+                }
+                Val::Globals(places)
+            }
             // (The rest only are there or not.)
             _ => t.as_compound().map(|_| Val::Unit)?,
         })

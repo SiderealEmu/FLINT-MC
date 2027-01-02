@@ -1083,7 +1083,7 @@ impl Player {
     }
 
     /// `EntityDimensions.scale`, which counts in small numbers.
-    fn scaled(&self, d: f64) -> f64 {
+    pub(super) fn scaled(&self, d: f64) -> f64 {
         (d as f32 * self.scale() as f32) as f64
     }
 

@@ -578,13 +578,29 @@ impl Sim {
                 }
             }
             "GlowLichenBlock" => {
+                let mut grown = None;
                 self.in_region(p, |l, r| {
                     let m = lichen();
                     let o = wl::P { x: p[0], y: p[1], z: p[2] };
                     let mut faces = Dir::ALL;
                     wl::shuffle(&mut faces, r);
-                    faces.into_iter().filter(|&f| crate::world::worldgen::feature::cave::has_face(state, f)).any(|f| m.spread_from_face(l, state, o, f, r, false))
+                    for from in faces.into_iter().filter(|&f| crate::world::worldgen::feature::cave::has_face(state, f)) {
+                        let mut ways = Dir::ALL;
+                        wl::shuffle(&mut ways, r);
+                        grown = ways.into_iter().find_map(|toward| {
+                            let (q, face) = m.spread_target(l, state, o, from, toward)?;
+                            Some(([q.x, q.y, q.z], m.state_for_placement(l, l.get(q), q, face)?))
+                        });
+                        if grown.is_some() {
+                            break;
+                        }
+                    }
+                    false
                 });
+                // (Its other faces are not asked whether they still hold on to something.)
+                if let Some((q, s)) = grown {
+                    self.set_block_flags(q, s, fl::CLIENTS);
+                }
             }
             "MossyCarpetBlock" => {
                 let mut top = None;

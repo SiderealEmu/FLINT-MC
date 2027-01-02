@@ -6588,9 +6588,10 @@ impl Sim {
         let absorbed = dealt - rest;
         p.absorption = (p.absorption - absorbed).max(0.0);
         dealt = rest;
-        p.health = (p.health - dealt).min(p.max_health()).max(0.0);
         p.health_dirty = true;
+        // (Health above a maximum that was just lowered stays if absorption took all of it.)
         if dealt != 0.0 {
+            p.health = (p.health - dealt).min(p.max_health()).max(0.0);
             p.add_exhaustion(kind.exhaustion());
         }
         let dead = p.health <= 0.0;

@@ -343,3 +343,36 @@ fn an_arrow_nobody_shot_is_its_own_cause() {
         s.players.get_mut(&id).unwrap().invulnerable = 0;
     }
 }
+
+/// A blow that wears the shield out: nothing is left for an axe to knock aside, and the arm stays
+/// up, with nothing in it, until the player lets go (a Bedrock player's goes down at once).
+#[test]
+fn a_shield_that_wears_out_is_not_knocked_aside() {
+    let mut s = sim("shield_worn_out");
+    let (a, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, _rxb) = join(&mut s, [0.5, -60.0, 2.5]);
+    shield_up(&mut s, a);
+    let shield = s.players[&a].inv.slots[inventory::OFFHAND].clone();
+    let slot = &mut s.players.get_mut(&a).unwrap().inv.slots[inventory::OFFHAND];
+    slot.set_damage(slot.max_damage() - 1);
+    let name = s.players[&b].snap.name.clone();
+    s.console_command(&format!("attribute {name} attack_damage base set 9"), false); // (A blow of less than 3 wears nothing.)
+    let by = s.players.get_mut(&b).unwrap();
+    by.snap.pos.yaw = 180.0;
+    by.inv.set(0, stack("iron_axe", 1));
+    by.attack_ticker = 100;
+    drain(&mut rx);
+    s.attack(b, a);
+    let evs = drain(&mut rx);
+    assert_eq!(s.players[&a].health, 20.0, "the shield took the hit");
+    assert!(s.players[&a].inv.slots[inventory::OFFHAND].is_empty(), "its last");
+    assert!(!sounds(&evs).contains(&"item.shield.break"), "{:?}", sounds(&evs));
+    assert!(!evs.iter().any(|e| matches!(**e, Event::Cooldown { .. } | Event::Using { .. })), "no cooldown, and not lowered");
+    assert!(!s.on_cooldown(a, &shield));
+    assert!(s.players[&a].using.is_some() && !s.is_blocking(a), "a raised arm blocks nothing");
+    s.tick += 1;
+    s.tick_player(a);
+    assert!(s.players[&a].using.is_some(), "still up");
+    s.stop_using(a);
+    assert!(s.players[&a].using.is_none());
+}

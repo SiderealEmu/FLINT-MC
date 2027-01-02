@@ -18,6 +18,7 @@ Each row says what was compared and how much of it was the same.
 
 Rows marked **Jan 1** were all played again for this page, with new random seeds, on the development build of January 1, 2027
 (commit `4a81481`) beside a fresh vanilla 26.4.1 server. The others keep the date of their last run.
+What those runs found was repaired the next day where it could be, and the checks marked **Jan 2** were played again on the repaired build.
 
 | What | How much was compared | Result | Run |
 |---|---|---|---|
@@ -25,7 +26,7 @@ Rows marked **Jan 1** were all played again for this page, with new random seeds
 | [Contraptions](#redstone-and-contraptions), tick by tick | 30 scenes and 500 random boards, 8.7 million lines | All the same | **Jan 1** |
 | Piles of random blocks that are changed and watched | 3,840 | 3,839 the same | **Jan 1** |
 | Random hopper, dropper and crafter factories | 2,000 | 1,998 the same, 2 by chance | **Jan 1** |
-| Dispensers: any item at any block | 12,096 shots | 12,095 the same | **Jan 1** |
+| Dispensers: any item at any block | 12,096 shots | All the same | **Jan 2** |
 | Large redstone machines | 64 ticks of 7 kinds of fields | All the same | Dec 30 |
 | Light | 7.1 million levels | All the same | **Jan 1** |
 | [Clicks](#blocks-items-and-clicks) with any item on any block | 15,120 | 15,113 the same, none of the 7 a fault we know of | **Jan 1** |
@@ -123,7 +124,8 @@ but vanilla works out its light between the ticks, so a detector that looks in t
 campfires together at random and lets them work. Of **2,000 factories** (57,641 looks into their blocks) on January 1, two
 differed, both because a dropper or dispenser picks one of its items by chance: played again, vanilla's own answer changes from run to run too.
 
-**Dispensers.** Any item that does something of its own, shot at any block in any state: **12,096 shots**, 1 different on January 1 (bone meal on glow lichen, see [below](#known-differences)).
+**Dispensers.** Any item that does something of its own, shot at any block in any state: **12,096 shots**, none different on January 2. The day before one was: bone meal
+on glow lichen that held on to nothing, which is repaired.
 
 **Farms.** Eleven farms that players build (iron, wool, chickens, crops, spawners and others), a mob tower, a gold farm and the slimes of flat land were left running
 for days of game time and yielded as much as in vanilla, within what chance allows (`farms.py`, December). On January 2 the eleven farms ran for one more day: every harvest was within chance, for example 924 bamboo on vanilla and 912 on Flint, 69 and
@@ -144,13 +146,13 @@ packet that the player and somebody watching get. All of these were played on Ja
 | Anvils, grindstones and smithing tables | 2,400 pairs | 0 | |
 | Enchanting tables: offers, hints and results | 1,327 items | 1 | Gone when played again |
 | Food, drinks, bows, tridents and horns, held and let go | 150 | 9 | No item or health, apart from 1 throw of dice: 8 differ in small packets |
-| Lives of players with every kind of harm, food, effects and armour | 480 lives, 9,224 looks | 19 | How long somebody burns, a throw of dice, or how the test began; one [by a tick](#known-differences) |
-| Fights with random weapons, armour, shields and effects | 150 | 10 | 8 of them: a shield that [wears out](#known-differences) |
-| Beds among random blocks, at any hour | 60 | 7 | 2 that [stay](#known-differences), the others by a tick |
+| Lives of players with every kind of harm, food, effects and armour | 480 lives, 9,224 looks | 19 | How long somebody burns, a throw of dice, or how the test began; one was a fault of a tick, and is repaired |
+| Fights with random weapons, armour, shields and effects | 150 | 3 | Small packets, each once (January 2; before the repair of a shield that wears out it was 10) |
+| Beds among random blocks, at any hour | 60 | 5 | By a tick, or which plants grew nearby (January 2) |
 | Beacons and conduits | 90 | 3 | One packet about the block, more or less |
 | Digging, with any tool, effect and attribute, started and given up | 120 | 16 | 15: the air somebody has left under water, by a tick; 1: one unused line in a packet. No block and no digging time |
 | Explosions beside two players with armour, shields and cover | 150 | 8 | Small packets, and the force of a blast, which is partly chance |
-| Things that fly: arrows, tridents, potions, fireballs, pearls, at blocks and mobs | 120 | 37 | Mostly where a broken block's item bounces to, which is chance; two small things that [stay](#known-differences) |
+| Things that fly: arrows, tridents, potions, fireballs, pearls, at blocks and mobs | 120 | 26 | Mostly where a broken block's item bounces to and how fire spreads, which is chance; a loyal trident that is back [a tick later](#known-differences) (January 2) |
 | Sculk sensors, shriekers and catalysts that hear players | 120 | 10 | Chance (how sculk spreads), and sensors that hear two things in one tick |
 | Mob spawners and vaults | 90 | 10 | The order of two names in a packet, and one packet by a tick |
 | Books, lecterns and recipe books | 531 steps | 0 | |
@@ -198,7 +200,7 @@ and how often things happen must agree.
 | Data of blocks written and read with `/data` | 4,884 looks | 0 |
 | The same for entities | 1,716 looks | 0 |
 | The same for components of items | 21,225 looks | 0 |
-| Wrong kinds of values (text for a number, lists for one thing) written into 160 kinds of blocks and entities | 4,800 | 0, but see [below](#known-differences) for 4 that a longer run found |
+| Wrong kinds of values (text for a number, lists for one thing) written into 160 kinds of blocks and entities | 32,000 | 1: the order of a warden's [list](#known-differences) (January 2) |
 | Light in and around random blocks | 7,139,328 levels | 0 |
 
 - **Loot:** the same seed gives the same items in the same slots of a chest, and the same drops in the same order, since Flint follows vanilla's random sequences. In December
@@ -260,23 +262,11 @@ Things we know about and have left as they are:
 - Items move before mobs, so a dispenser with armour catches a low mob a little less often when items lie about.
 - `/waypoint list` knows of a changed range a tick sooner.
 - A player who dies is told what happens to others nearby a moment sooner.
-- A player whose `max_health` is cut below their health in the same moment as they are hurt while they have absorption: the new limit holds one tick sooner.
 - A trident with Loyalty can come back to its owner a tick later.
-- Lists that vanilla prints in the order of memory addresses, such as the players of a boss bar.
-
-**Small faults found for this page, not repaired yet:**
-
-- Somebody who lies down right beside or above a block that hurts, such as magma, is hurt by it in that same tick on vanilla (and wakes up). Flint starts a moment later.
-- When a blow breaks a shield for good, Flint still shows the shield being lowered, and after an axe also plays the sound of a shield knocked aside. On vanilla the shield is simply gone.
-- The sound of a trident being thrown stays where it was thrown. On vanilla it travels with the trident.
-- Somebody killed by a cloud of magic that belongs to nobody (a dragon fireball from a command) is said to have died "whilst fighting" a mob. Vanilla names the cloud.
-- `/bossbar list` prints the name `key.jump` as "Jump". Vanilla's server does not know the names of keys.
+- Lists that vanilla prints in the order of memory addresses, such as the players of a boss bar, or of its hash tables, such as the suspects a warden is saved with.
 
 **Small things only data or commands can bring about:**
 
-- Glow lichen with faces that hold on to nothing (such a block can only be made by a command or a structure) loses them when bone meal gives it a new face. Vanilla waits until a neighbour changes.
-- `/data` with nonsense in it: an angle of five billion for an armour stand's head is kept as it is, where vanilla brings it into one turn; a mob's memory `is_panicking` with the value 0.5 counts as false instead of
-  true; a copper golem's list of visited chests keeps a place that is named twice. Found on January 1, and not repaired yet.
 - A mob without AI that never moved saves 0 instead of -1 as its time on fire.
 - Horses, llamas and pandas that were just made have their full health before their first tick.
 
@@ -284,6 +274,7 @@ Things we know about and have left as they are:
 
 - Flint sends less. Blocks that nobody can see may be sent as plain rock, and some packets are shorter or left out where the game on the other side ends up with the same.
 - Tab completion leaves items, blocks, particles and sounds to the client, which knows them itself.
+- `/bossbar list` shows names that hold a key, such as `key.jump`, by what the key does ("Jump"). Vanilla's server does not know the names of keys.
 - `/help` and Tab completion also know Flint's own commands, such as `/plugins`.
 - Player heads, names and the like are looked up at Mojang without holding up the game.
 - The anti-cheat is stricter than vanilla's checks. It can be turned off.
