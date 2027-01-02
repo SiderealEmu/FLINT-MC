@@ -48,6 +48,8 @@ pub struct Stashes {
     writing: Arc<Writing>,
     /// They were to be written while others still were.
     late: bool,
+    /// Who left since then: what has to do with them is to be written (`due`).
+    left: BTreeSet<Uuid>,
     /// The players whose things a plugin changed since a stash that one changed was written. What it puts into
     /// a stash may have been theirs, and the other way around.
     handled: BTreeSet<Uuid>,
@@ -146,16 +148,38 @@ impl Stashes {
         }
     }
 
-    /// Who moved something in or out that no file has yet, or may have had it moved by a plugin.
-    pub fn movers(&self) -> BTreeSet<Uuid> {
-        let changed = || self.list.values().filter(|s| s.changed);
-        let handled = self.handled.iter().filter(|_| changed().any(|s| s.by_plugin));
-        changed().flat_map(|s| &s.moved_by).chain(handled).copied().collect()
+    /// This player left, and is in a file as they were then: see `due`.
+    pub fn left(&mut self, player: Uuid) {
+        self.left.insert(player);
     }
 
-    /// Whether there is something to write that had to wait, and it can be written now.
-    pub fn were_late(&self) -> bool {
-        self.late && !self.writing.busy.load(Ordering::Acquire)
+    /// Whether some are to be written before the time comes for all, and can be now.
+    pub fn are_due(&self) -> bool {
+        (self.late || !self.left.is_empty()) && !self.writing.busy.load(Ordering::Acquire)
+    }
+
+    /// Which are to be written now, and the players who have to be with them: after a crash nothing may be in
+    /// both or in neither. Those are the stashes that who left moved something in or out of, who else did that,
+    /// what else they moved, and so on. The others wait until the land is saved too (a plugin may have put
+    /// something into them that lay there).
+    pub fn due(&self) -> (BTreeSet<u32>, BTreeSet<Uuid>) {
+        let changed = || self.list.iter().filter(|(_, s)| s.changed);
+        let mut players = self.left.clone();
+        let mut stashes: BTreeSet<u32> = changed().filter(|_| self.late).map(|(n, _)| *n).collect();
+        loop {
+            let before = (stashes.len(), players.len());
+            for (n, s) in changed() {
+                let theirs = !s.moved_by.is_disjoint(&players) || s.by_plugin && !self.handled.is_disjoint(&players);
+                if theirs || stashes.contains(n) {
+                    stashes.insert(*n);
+                    players.extend(&s.moved_by);
+                    players.extend(self.handled.iter().filter(|_| s.by_plugin));
+                }
+            }
+            if before == (stashes.len(), players.len()) {
+                return (stashes, players);
+            }
+        }
     }
 
     /// Put an item into the first `slots` slots, as a hopper does. Returns what found no place.
@@ -215,9 +239,9 @@ impl Stashes {
         names.into_iter().collect()
     }
 
-    /// Write what changed, on a thread of its own unless it has to be done `now`. Those that are
-    /// written and nobody looks at (`seen`) leave the memory.
-    pub fn save(&mut self, world: &Path, seen: &BTreeSet<u32>, now: bool) {
+    /// Write what changed (`only` these of it), on a thread of its own unless it has to be done `now`.
+    /// Those that are written and nobody looks at (`seen`) leave the memory.
+    pub fn save(&mut self, world: &Path, seen: &BTreeSet<u32>, only: Option<&BTreeSet<u32>>, now: bool) {
         if now {
             self.writing.wait();
         } else if self.writing.busy.load(Ordering::Acquire) {
@@ -225,10 +249,11 @@ impl Stashes {
             return;
         }
         self.late = false;
+        self.left.clear();
         self.failed_again();
         self.list.retain(|n, s| s.changed || seen.contains(n));
         let mut work = Vec::new();
-        for (&n, s) in self.list.iter_mut().filter(|(_, s)| s.changed) {
+        for (&n, s) in self.list.iter_mut().filter(|(n, s)| s.changed && only.is_none_or(|o| o.contains(n))) {
             s.changed = false;
             s.moved_by.clear();
             if std::mem::take(&mut s.by_plugin) {
@@ -257,6 +282,19 @@ impl Stashes {
             self.writing.busy.store(true, Ordering::Release);
             tokio::task::spawn_blocking(write);
         }
+    }
+
+    #[cfg(test)]
+    pub fn stays(&mut self, player: Uuid) {
+        self.left.remove(&player);
+    }
+
+    #[cfg(test)]
+    pub fn pretend_to_write(&self, busy: bool) {
+        if busy {
+            self.writing.wait();
+        }
+        self.writing.busy.store(busy, Ordering::Release);
     }
 
     /// What could not be written is tried again the next time.

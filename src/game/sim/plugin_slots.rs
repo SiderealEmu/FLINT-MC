@@ -257,21 +257,28 @@ impl Sim {
         }
     }
 
-    /// Write the stashes that changed, and with them the players who moved something in or out: after a crash
-    /// it must not be in both, or in neither.
-    pub(super) fn save_stashes_and_movers(&mut self) {
-        let movers = self.plugins.stashes.movers();
-        for p in self.players.all().filter(|p| movers.contains(&p.snap.uuid)) {
-            self.save_player_soon(p);
+    /// Write the stashes that cannot wait until all is saved, if there are any, and the players who have to be
+    /// with them.
+    pub(super) fn save_due_stashes(&mut self) {
+        if !self.plugins.stashes.are_due() {
+            return;
         }
-        self.save_stashes(false);
+        let (stashes, players) = self.plugins.stashes.due();
+        if !stashes.is_empty() {
+            self.players.all().filter(|p| players.contains(&p.snap.uuid)).for_each(|p| self.save_player_soon(p));
+        }
+        self.save_these_stashes(Some(&stashes), false);
     }
 
     /// Write the stashes that changed (`now`: before this returns); those nobody looks at leave
     /// the memory.
     pub(super) fn save_stashes(&mut self, now: bool) {
+        self.save_these_stashes(None, now);
+    }
+
+    fn save_these_stashes(&mut self, only: Option<&BTreeSet<u32>>, now: bool) {
         let stash = |s: &Store| if let Store::Stash(s) = s { Some(*s) } else { None };
         let seen: BTreeSet<u32> = self.players.all().flat_map(|p| p.menu.sources.iter().filter_map(stash)).collect();
-        self.plugins.stashes.save(&self.worlds.overworld.dir, &seen, now);
+        self.plugins.stashes.save(&self.worlds.overworld.dir, &seen, only, now);
     }
 }

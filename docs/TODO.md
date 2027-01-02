@@ -2,7 +2,8 @@
 
 What Flint does, what is left to do, and what comes after that. No feature of vanilla's Java server
 is known to be missing. What is open is mostly how a few Java things look on Bedrock, tries with
-real devices, and Flint's own extras. Small differences from vanilla are fixed as tests find them.
+real devices, and Flint's own extras. Small differences from vanilla are fixed as tests find them
+([what was compared, and how close Flint is](vanilla-parity.md)).
 
 A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
 always shows where Flint stands.

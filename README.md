@@ -107,7 +107,7 @@ is updated every week and has more numbers, how they are measured, and which ser
 
 **All core vanilla Java server features are implemented:** terrain and structure generation, the Nether and the End, every mob, redstone, villagers and raids, enchanting and brewing, advancements, data packs (all 1,148 Modrinth data packs for 26.4.1 load cleanly), and every vanilla command.
 
-Parity is tested continuously by running identical scenarios against both Flint and Mojang's official servers, though subtle edge-case differences still turn up and get fixed as we find them. On Bedrock, a few Java-only visuals (such as some display entities and Java-exclusive particles) are approximated or unavailable due to client limitations ([full edition comparison](docs/java-and-bedrock.md)).
+Parity is tested continuously by running identical scenarios against both Flint and Mojang's official servers ([how close Flint is, in numbers](docs/vanilla-parity.md)), though subtle edge-case differences still turn up and get fixed as we find them. On Bedrock, a few Java-only visuals (such as some display entities and Java-exclusive particles) are approximated or unavailable due to client limitations ([full edition comparison](docs/java-and-bedrock.md)).
 
 **Real-client testing so far:** Java Edition (survival with a real account and online mode), Bedrock on iPhone and Xbox (including split-screen), and internet connections through a router have all been tested. Bedrock on Windows and Android, PlayStation, Nintendo Switch, and long sessions with groups of real players have not been thoroughly tested yet — most testing is still automated, so expect occasional surprises, especially on Bedrock. If you hit a bug, please [open an issue](https://github.com/SiderealEmu/FLINT-MC/issues).
 
@@ -140,6 +140,7 @@ Planned major features, roughly in order:
 - [Technical details](docs/technical.md) — architecture, performance optimizations, configuration reference, testing, and repo layout.
 - [Benchmarks](docs/benchmarks.md) & [stress scenes](docs/stress.md) — weekly automated comparisons against vanilla, Fabric, Paper, Purpur, Canvas, and Pumpkin.
 - [Multi-core ticking](docs/multicore-ticking.md) — how Flint parallelizes ticks deterministically without breaking vanilla behavior.
+- [Vanilla parity](docs/vanilla-parity.md) — everything compared with Mojang's servers: worlds, redstone and contraptions, mobs, loot, commands, with the results and the known differences.
 - [0.9 release notes](docs/releases/0.9-notes.md) & [to-do list](docs/TODO.md) — known gaps and remaining work.
 - **Guides:** [Getting started](docs/getting-started.md), [Java vs. Bedrock differences](docs/java-and-bedrock.md), [Older Java versions](docs/older-java.md), [Skins](docs/skins.md), [Cross-save (`/link`)](docs/cross-save.md), [Combat & reach](docs/combat.md), [Anti-cheat](docs/anti-cheat.md), [Replays & spectating](docs/replays.md), [Joining from consoles](docs/consoles.md), [Behind Velocity or WaterdogPE](docs/proxies.md), [Live updates](docs/live-updates.md), [Backups](docs/backups.md), [History & rollbacks](docs/rollbacks.md), [Record & replay a game](docs/record-and-replay.md), [Plugin SDK](plugin-sdk/README.md), and the [optional Java companion mod](companion/README.md).
 

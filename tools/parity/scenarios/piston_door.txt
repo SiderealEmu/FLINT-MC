@@ -1,0 +1,35 @@
+# A door of two by two blocks: four sticky pistons, the lower two behind repeaters, close it, open it
+# again, and get a pulse in the end that is too short for the upper two to take their blocks back.
+origin 2096 0 4
+area -2 -60 0 9 -58 0
+set 0 -60 0 sticky_piston[facing=east]
+set 0 -59 0 sticky_piston[facing=east]
+set 1 -60 0 smooth_stone
+set 1 -59 0 smooth_stone
+set 7 -60 0 sticky_piston[facing=west]
+set 7 -59 0 sticky_piston[facing=west]
+set 6 -60 0 smooth_stone
+set 6 -59 0 smooth_stone
+set -1 -60 0 repeater[facing=west]
+set 8 -60 0 repeater[facing=east]
+step 2
+set -2 -60 0 redstone_block
+set 9 -60 0 redstone_block
+set -1 -59 0 redstone_block
+set 8 -59 0 redstone_block
+step 12
+set -2 -60 0 air
+set 9 -60 0 air
+set -1 -59 0 air
+set 8 -59 0 air
+step 12
+set -2 -60 0 redstone_block
+set 9 -60 0 redstone_block
+set -1 -59 0 redstone_block
+set 8 -59 0 redstone_block
+step 1
+set -2 -60 0 air
+set 9 -60 0 air
+set -1 -59 0 air
+set 8 -59 0 air
+step 14
