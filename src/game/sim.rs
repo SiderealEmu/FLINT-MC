@@ -7219,13 +7219,14 @@ impl Sim {
         }
     }
 
-    /// Those who pick up what lies around them, of all players here or of one. Who joined first has their turn first.
+    /// Those who pick up what lies around them, of all players here (but those of whom it is known that there is nothing)
+    /// or of one. Who joined first has their turn first.
     pub(super) fn takers(&self, only: Option<i32>) -> Vec<i32> {
         let picks = |p: &Player| p.alive() && p.picks_up();
         match only {
             Some(id) => self.players.get_here(&id).filter(|p| picks(p)).map(|p| p.snap.id).into_iter().collect(),
             None => {
-                let mut ids: Vec<i32> = self.players.values().filter(|p| picks(p)).map(|p| p.snap.id).collect();
+                let mut ids: Vec<i32> = self.players.iter().filter(|(id, p)| !self.has_ended(**id) && picks(p)).map(|(id, _)| *id).collect();
                 ids.sort_unstable();
                 ids
             }

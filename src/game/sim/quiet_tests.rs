@@ -6,13 +6,16 @@ use crate::game::post::sent_here;
 use crate::world::EDITS_HERE;
 
 thread_local! {
-    /// How many turns were foreseen.
+    /// How many turns were foreseen, and how many of them ended quietly as well.
     static SEEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static ENDED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// What a quiet turn would have left, and what this thread had done until then. (Other areas have their turns meanwhile.)
 pub(super) struct Foreseen {
     left: String,
+    /// The same after the end of the turn, if nothing is to come of that either.
+    ended: Option<String>,
     sent: u64,
     edits: u64,
     mobs: super::moblist::Mark,
@@ -197,16 +200,31 @@ impl Sim {
         let counts = (p.hurt_time, p.attack_ticker, p.spawn_protection, p.xp_delay, p.impulse_grace, p.fall_fly_ticks, p.food_timer);
         p.counts_on(&q);
         let left = all_of(p);
+        let (turn, climbable) = (p.turn_ended, p.combat.last_climbable);
+        let ended = round.ends_quietly(p).then(|| all_of(p));
+        (p.turn_ended, p.combat.last_climbable) = (turn, climbable);
         (p.env, p.stats, p.melee, p.stance, p.tracker, p.portal, p.warden, p.emit) = was;
         (p.hurt_time, p.attack_ticker, p.spawn_protection, p.xp_delay, p.impulse_grace, p.fall_fly_ticks, p.food_timer) = counts;
-        Some(Foreseen { left, sent: sent_here(), edits: EDITS_HERE.get(), mobs: self.mobs.list.touched.mark() })
+        Some(Foreseen { left, ended, sent: sent_here(), edits: EDITS_HERE.get(), mobs: self.mobs.list.touched.mark() })
     }
 
-    /// After it: nothing happened, and it left the same.
-    pub(super) fn turn_was(&self, id: i32, foreseen: &Foreseen) {
+    /// After it: nothing happened, and it left the same. So does what comes after the turns of all, if that was foreseen.
+    pub(super) fn turn_was(&mut self, id: i32, foreseen: &Foreseen) {
         SEEN.set(SEEN.get() + 1);
+        self.is_as_foreseen(id, &foreseen.left, foreseen);
+        if let Some(left) = foreseen.ended.as_ref().filter(|_| !self.turns_are_noticed()) {
+            ENDED.set(ENDED.get() + 1);
+            self.pickups(Some(id));
+            self.projectile_pickups(Some(id));
+            self.turn_ends(id);
+            self.adv_new_recipes(id);
+            self.is_as_foreseen(id, left, foreseen);
+        }
+    }
+
+    fn is_as_foreseen(&self, id: i32, left: &str, foreseen: &Foreseen) {
         let came = all_of(&self.players[&id]);
-        let other: Vec<_> = foreseen.left.lines().zip(came.lines()).filter(|(a, b)| a != b).collect();
+        let other: Vec<_> = left.lines().zip(came.lines()).filter(|(a, b)| a != b).collect();
         assert!(other.is_empty(), "foreseen and come of a quiet turn in tick {}: {other:#?}", self.tick);
         let (sent, edits, mobs) = (sent_here() - foreseen.sent, EDITS_HERE.get() - foreseen.edits, self.mobs.list.touched.since(foreseen.mobs));
         assert!(sent == 0 && edits == 0 && mobs.is_some_and(<[i32]>::is_empty), "a quiet turn in tick {}: {sent} events, {edits} blocks, mobs {mobs:?}", self.tick);
@@ -279,6 +297,7 @@ mod tests {
             let mut s = sim("quiet-random");
             floor(&mut s);
             let all: Vec<_> = (0..8).map(|_| join(&mut s, [r.f64() * 20.0 - 10.0, G, r.f64() * 20.0 - 10.0])).collect();
+            all.iter().for_each(|p| s.adv_join(p.0));
             let before = SEEN.get();
             for tick in 0..600 {
                 let id = all[r.usize(..all.len())].0;
@@ -328,6 +347,7 @@ mod tests {
                 s.run_tick();
             }
             assert!(SEEN.get() - before > 200, "hardly any quiet turn: {}", SEEN.get() - before);
+            assert!(ENDED.get() > 0, "none of them ended quietly");
         }
     }
 
@@ -350,6 +370,7 @@ mod tests {
             // (Mobs come between the players' numbers and after them.)
             s.next_id = 100_000;
             let all: Vec<_> = (0..r.usize(3..14)).map(|_| join(&mut s, [r.f64() * 30.0 - 15.0, G, r.f64() * 30.0 - 15.0])).collect();
+            all.iter().for_each(|p| s.adv_join(p.0));
             for tick in 0..1200 {
                 let id = all[r.usize(..all.len())].0;
                 let who = format!("p{id}");
@@ -390,6 +411,9 @@ mod tests {
                          execute in overworld run tp {who} {x:.3} {G} {z:.3}",
                         ["survival", "creative"][r.usize(..2)]
                     ),
+                    22 => format!("summon item {x:.1} {G} {z:.1} {{Item:{{id:stone}}}}"),
+                    23 => format!("recipe give {who} *"),
+                    24 => format!("summon arrow {x:.1} {G} {z:.1} {{pickup:1b,inGround:1b}}"),
                     _ => String::new(),
                 };
                 lines.lines().for_each(|l| _ = s.console_command(l, false));

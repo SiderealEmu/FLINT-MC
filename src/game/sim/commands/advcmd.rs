@@ -376,6 +376,11 @@ impl Advancements {
         self.players.get(&id).is_some_and(|p| p.first || !p.roots.is_empty() || !p.changed.is_empty())
     }
 
+    /// Whether `id` knew just as many recipes at the last look.
+    pub fn knows_recipes(&self, id: i32, n: usize) -> bool {
+        self.players.get(&id).is_some_and(|p| p.track.recipes.len() == n)
+    }
+
     pub fn track(&mut self, id: i32) -> Option<&mut triggers::Track> {
         self.players.get_mut(&id).map(|p| &mut p.track)
     }
@@ -516,7 +521,7 @@ impl Sim {
     pub(in crate::game::sim) fn tick_advancements(&mut self) {
         self.adv_refresh();
         self.adv_fire_later();
-        let mut ids: Vec<i32> = self.cmd.adv.players.keys().copied().collect();
+        let mut ids: Vec<i32> = self.cmd.adv.players.keys().copied().filter(|&id| !self.has_ended(id)).collect();
         ids.sort_unstable();
         for id in ids {
             if self.has_land(id) {

@@ -231,6 +231,8 @@ pub struct Engine {
     pub pending: Vec<P>,
     /// For so many ticks nobody looks who has a quiet turn: hardly anybody had one (`quiet_turns`).
     pub none_quiet: u32,
+    /// In which tick `quiet_turns` looked last, and whose turn had ended then.
+    pub ended: (u64, Vec<i32>),
     /// What changed lately, for the anti-cheat.
     pub recent: crate::game::guard::Recent,
     pub pending_set: super::marked::Marked,
