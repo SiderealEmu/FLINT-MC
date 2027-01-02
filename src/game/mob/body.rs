@@ -17,16 +17,18 @@
 //! themselves. Java clients have one more display for each of the two (`in_hand`). The armour it wears
 //! is part of what the bones' own displays show (`plugin::worn`).
 //!
+//! One that sleeps lies on its back in its bed (`Lies`), whatever its movements do.
+//!
 //! Two more entities make its shadow on Java, as clients draw none under what is invisible, and none under
 //! its bones either: they are where riders sit, too far from the ground. A display can have a
 //! shadow, and to be at the mob's feet and go with it, it rides one that rides the mob and has less
 //! than no height (`Shade`).
 
 use super::attrs::Modifier;
-use super::data::{Data, Synced, Value, flag};
+use super::data::{Data, Synced, Value, flag, pose};
 use super::track::{MobSpawn, MobUpdate, pack_degrees};
 use super::types_gen::{attr, base, id, meta};
-use super::{Mob, ride, slot, types};
+use super::{Mob, MobType, ride, slot, types};
 use crate::game::command_out::CmdEvent;
 use crate::game::{ItemStack, turn};
 use crate::nbt::{Compound, Tag};
@@ -74,11 +76,13 @@ pub struct Shown {
     pub walks: bool,
     /// How much larger than its file it is.
     pub size: f32,
+    /// How far above its feet its eyes are when it stands, in blocks.
+    pub eyes: f32,
 }
 
 impl PartialEq for Shown {
     fn eq(&self, o: &Shown) -> bool {
-        std::ptr::eq(self.own, o.own) && (self.plays, self.walks, self.size) == (o.plays, o.walks, o.size)
+        std::ptr::eq(self.own, o.own) && (self.plays, self.walks, self.size, self.eyes) == (o.plays, o.walks, o.size, o.eyes)
     }
 }
 
@@ -131,6 +135,33 @@ struct Dress {
     held: Vec<ItemStack>,
     /// What it wears, in the order of `worn::SLOTS`, if that is drawn on its shape.
     wears: Vec<ItemStack>,
+}
+
+/// How a sleeper lies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lies {
+    /// It looks away from the pillow, before it lies back from there.
+    yaw: f32,
+    /// How far its feet are from the middle of the pillow (blocks).
+    feet: f32,
+}
+
+impl Lies {
+    fn of(m: &Mob) -> Option<Lies> {
+        if m.pose() != pose::SLEEPING || !m.t.has(MobType::LIVING) {
+            return None;
+        }
+        // `LivingEntityRenderer.render`: its eyes come a little below the middle of the pillow, if it has one.
+        Some(match m.data.bed_facing().and_then(shapes::away_from_pillow) {
+            Some((.., yaw)) => Lies { yaw, feet: eyes(m) - shapes::EYES_BELOW },
+            None => Lies { yaw: m.body_yaw, feet: 0.0 },
+        })
+    }
+}
+
+/// Which way its bones are turned.
+fn facing(m: &Mob) -> f32 {
+    Lies::of(m).map_or(m.body_yaw, |l| l.yaw)
 }
 
 /// The shadow of a mob on Java.
@@ -187,6 +218,7 @@ pub struct Body {
     bones: Vec<Told>,
     yaw: u8,
     look: [f32; 2],
+    lies: Option<Lies>,
     dress: Dress,
     shade: Shade,
     /// Where its light was last looked at and when, and what was found.
@@ -223,6 +255,7 @@ impl Body {
             bones: Vec::new(),
             yaw: 0,
             look: [0.0; 2],
+            lies: None,
             dress: Dress { hurt: false, glows: false, unseen: false, name: None, light: -1, held: Vec::new(), wears: Vec::new() },
             shade: Shade::default(),
             lit: ([i32::MIN; 3], 0),
@@ -313,6 +346,11 @@ fn size(m: &Mob) -> f32 {
     m.scale() as f32 * of_its_own
 }
 
+/// How far above its feet its eyes are when it stands.
+fn eyes(m: &Mob) -> f32 {
+    (m.b.dimensions(m).2 as f64 * m.scale()) as f32
+}
+
 /// The mob a Java client is told of in the place of some, and how much larger that one is to
 /// be: parts of these are drawn even when they are invisible (glowing eyes, wind), or their
 /// clients make smoke, sparks or sounds of their own.
@@ -345,6 +383,10 @@ pub fn stand_in(ty: u16) -> Option<(u16, f64)> {
 /// Where the client puts what rides the mob in this place, from its feet and turned with its
 /// body.
 pub fn seat(m: &Mob, index: usize) -> [f32; 3] {
+    if Lies::of(m).is_some() {
+        // (`LivingEntity.SLEEPING_DIMENSIONS`: on top of them, whoever sleeps.)
+        return [0.0, m.height() as f32, 0.0];
+    }
     match stand_in(m.ty) {
         Some((by, larger)) => {
             let t = types::get(by);
@@ -429,7 +471,15 @@ fn bones_of(m: &Mob, b: &Body, on: u32, all: &mut Vec<Placed>) {
     }
     // `LivingEntityRenderer.setupRotations`.
     let fallen = if b.falls() { 90.0 * ((m.death_time as f32 + on as f32 - 1.0).max(0.0) / 20.0 * 1.6).sqrt().min(1.0) } else { 0.0 };
-    b.shape.stand(&Doing { plays: &plays[..n], facts: b.facts(on), fallen }, all);
+    let lies = Lies::of(m);
+    let mut facts = b.facts(on);
+    if lies.is_some() {
+        facts.look = [0.0; 2];
+    }
+    b.shape.stand(&Doing { plays: &plays[..n], facts, fallen }, all);
+    if let Some(l) = lies {
+        shapes::lay_down(all, l.feet * 16.0 / size(m));
+    }
 }
 
 /// How the display of what is held stands, whose bone stands like this. Bedrock's bodies have the bone at
@@ -493,7 +543,7 @@ fn show_bedrock(m: &mut Mob) {
     let shown = match (&m.body, m.own) {
         (Some(b), Some(own)) => {
             let plays = b.act.map_or(0, |a| shapes::playing(a.animation, b.odd));
-            Some(Shown { own, plays, walks: b.walks, size: size(m) })
+            Some(Shown { own, plays, walks: b.walks, size: size(m), eyes: eyes(m) })
         }
         _ => None,
     };
@@ -633,7 +683,7 @@ pub fn given_off(m: &mut Mob, mut seed: impl FnMut() -> i64) -> Vec<(CmdEvent, [
     let size = size(m) as f64 / 16.0;
     let plugin = b.shape.id.split(':').next().unwrap_or("");
     let one = |c: &'static Cue| {
-        let away = c.spot.map_or([0.0; 3], |spot| ride::rotate(b.shape.point(&bones, spot).map(|v| v as f64 * size), m.body_yaw));
+        let away = c.spot.map_or([0.0; 3], |spot| ride::rotate(b.shape.point(&bones, spot).map(|v| v as f64 * size), facing(m)));
         let at = [0, 1, 2].map(|i| m.pos[i] + away[i]);
         let (event, range) = c.event(plugin, b.facts(0), at, category, seed())?;
         Some((event, at, range))
@@ -684,8 +734,9 @@ pub fn passengers(m: &Mob) -> Vec<i32> {
 pub fn watch(m: &mut Mob, watched: bool) {
     let Some(mut b) = m.rare_mut().and_then(|r| r.body.take()) else { return };
     if watched && !b.watched {
-        b.yaw = pack_degrees(m.body_yaw);
+        b.yaw = pack_degrees(facing(m));
         b.look = look(m);
+        b.lies = Lies::of(m);
         b.dress = Dress::of(m, &b);
         b.shade = Shade::of(m, m.passengers.len() + b.shape.parts(), b.dress.unseen);
         b.size = size(m);
@@ -889,8 +940,10 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
 impl Body {
     fn tell(&mut self, m: &Mob, out: &mut Vec<MobUpdate>) {
         let (now, first) = (self.age, first(m, Some(self)));
+        let lies = Lies::of(m);
+        self.changed |= lies != std::mem::replace(&mut self.lies, lies);
         if now % CHANGE == 0 {
-            let yaw = pack_degrees(m.body_yaw);
+            let yaw = pack_degrees(facing(m));
             if yaw != self.yaw {
                 self.yaw = yaw;
                 out.extend((0..self.bones.len()).map(|k| MobUpdate::Move {
@@ -902,7 +955,7 @@ impl Body {
                     rot: true,
                     sync: false,
                     near: false,
-                    yaw: m.body_yaw,
+                    yaw: facing(m),
                     pitch: 0.0,
                     head_yaw: 0.0,
                     on_ground: false,

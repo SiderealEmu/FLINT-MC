@@ -4075,6 +4075,7 @@ impl MobShape {
     }
     /// Its movements (`include_str!("beetle.animation.json")`). `idle`, `walk`, `attack`,
     /// `hurt` and `death` play by themselves, others with [`Entity::play`].
+    /// One that sleeps is laid on its back in its bed, which takes no animation.
     pub fn animations(mut self, animations_json: &str) -> MobShape {
         self.animations = Some(animations_json.to_string());
         self

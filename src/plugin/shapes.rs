@@ -615,6 +615,39 @@ pub struct Placed {
     pub size: [f32; 3],
 }
 
+/// How far the eyes of a sleeper are below the middle of its pillow, in blocks (`LivingEntityRenderer.render`).
+pub const EYES_BELOW: f32 = 0.1;
+/// How far Bedrock's sleepers are moved towards their feet, in sixteenths of a block of the file: about half of a
+/// person, so that the box one clicks at is where they lie.
+pub const MIDDLE: f32 = 13.0;
+
+/// The way from the pillow of a bed that faces this way (vanilla's numbers: north 2, south 3, west 4, east 5)
+/// to its foot, and the yaw that looks there.
+pub fn away_from_pillow(facing: u8) -> Option<(f64, f64, f32)> {
+    Some(match facing {
+        2 => (0.0, 1.0, 0.0),
+        3 => (0.0, -1.0, 180.0),
+        4 => (1.0, 0.0, 270.0),
+        5 => (-1.0, 0.0, 90.0),
+        _ => return None,
+    })
+}
+
+/// How far from the middle of its pillow Bedrock has a sleeper, whose eyes are `eyes` blocks above its feet when it
+/// stands and which is so much larger than its file: its animation lays it down from there.
+pub fn middle(eyes: f32, size: f32) -> f32 {
+    eyes - EYES_BELOW - MIDDLE / 16.0 * size
+}
+
+/// Whoever stood like this lies on its back, its feet so many sixteenths of a block ahead of where they were.
+pub fn lay_down(all: &mut [Placed], feet: f32) {
+    let back = round(0, -90.0);
+    for p in all {
+        let at = turned(back, p.at);
+        (p.at, p.turn) = ([at[0], at[1], at[2] + feet], qmul(back, p.turn));
+    }
+}
+
 /// What a mob is doing: which animations it plays and for how many seconds, what their formulas
 /// can ask for (with where its head looks), and how far a dying one has fallen over (degrees).
 #[derive(Clone, Copy, Debug)]
@@ -1009,6 +1042,13 @@ fn write_channel(out: &mut String, name: &str, keys: &[Key], first: &mut bool) {
 }
 
 impl Shape {
+    /// What the property says of one that sleeps: the number after those of its animations. (One with as many of
+    /// them as there may be has none left, and stands on its bed. The property itself stays as games that are
+    /// connected know it: they go on with it over a live update.)
+    pub fn sleeps(&self) -> Option<i32> {
+        Some(playing(self.animations.len() as u16, false)).filter(|n| *n <= MOST_PLAYS)
+    }
+
     /// The name its files and their parts go by.
     fn file_name(&self) -> String {
         let (ns, name) = split(&self.id);
@@ -1025,6 +1065,10 @@ impl Shape {
         let _ = write!(
             out,
             "\"animation.flint.{file}.upright\":{{\"loop\":\"hold_on_last_frame\",\"animation_length\":1.5,\"bones\":{{\"{ROOT}\":{{\"rotation\":[0,0,\"{upright}\"]}}}}}}"
+        );
+        let _ = write!(
+            out,
+            ",\"animation.flint.{file}.lies\":{{\"loop\":true,\"bones\":{{\"{ROOT}\":{{\"rotation\":[-90,0,0],\"position\":[0,0,-{MIDDLE:?}]}}}}}}"
         );
         if let Some(h) = self.head {
             let bone = json!(self.bones[h as usize].name);
@@ -1120,10 +1164,18 @@ impl Shape {
             animations.insert("go".into(), json!(format!("controller.animation.flint.{file}.go")));
             always.push("go");
         }
-        // What the server has it play.
-        if !self.animations.is_empty() {
+        // What the server has it play, and how it sleeps.
+        {
             let mut states = serde_json::Map::new();
             let mut ways = Vec::new();
+            if let Some(n) = self.sleeps() {
+                ways.push(json!({ "lies": format!("q.property('{PLAYS}') == {n}") }));
+                states.insert(
+                    "lies".into(),
+                    json!({ "animations": ["lies"], "transitions": [{ "none": format!("q.property('{PLAYS}') != {n}") }], "blend_transition": 0.1 }),
+                );
+                animations.insert("lies".into(), json!(name("lies")));
+            }
             for i in 0..self.animations.len() as u16 {
                 for odd in [false, true] {
                     let n = playing(i, odd);
@@ -1473,7 +1525,15 @@ pub mod tests {
             let state = &plays[format!("p{}", playing(n, odd))];
             assert_eq!(state["animations"], json!([format!("a{n}"), "upright"]));
         }
-        assert_eq!(plays["none"]["transitions"].as_array().unwrap().len(), 12);
+        assert_eq!(plays["none"]["transitions"].as_array().unwrap().len(), 13);
+        // One that sleeps is laid down by an animation no plugin has to bring. The property holds what says so.
+        let sleeps = s.sleeps().unwrap();
+        assert_eq!(plays["none"]["transitions"][0]["lies"], format!("q.property('{PLAYS}') == {sleeps}"));
+        assert_eq!(plays["lies"]["animations"], json!(["lies"]));
+        assert_eq!(moves["animations"][e["animations"]["lies"].as_str().unwrap()]["bones"][ROOT]["rotation"], json!([-90, 0, 0]));
+        assert!((0..s.animations.len() as u16).all(|a| playing(a, true) < sleeps) && sleeps <= MOST_PLAYS);
+        let most = Shape { animations: vec![s.animations[0].clone(); MAX_ANIMATIONS], ..s.clone() };
+        assert_eq!(most.sleeps(), None);
         let mut b = Vec::new();
         write_properties(&mut b, playing(n, true), true);
         assert_eq!(b, [2, 0, 8, 1, 2, 0]);

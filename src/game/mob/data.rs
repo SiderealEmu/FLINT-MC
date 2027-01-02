@@ -476,6 +476,9 @@ impl Data {
             self.riding_dirty = true;
         }
     }
+    pub fn bed_facing(&self) -> Option<u8> {
+        self.cur.bed_facing
+    }
     /// The facing of the bed it sleeps in, if any (`Synced.bed_facing`).
     pub fn set_bed_facing(&mut self, facing: Option<u8>) {
         if self.cur.bed_facing != facing {

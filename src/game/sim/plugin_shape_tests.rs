@@ -26,7 +26,7 @@ const ALL: i32 = BONES + 2;
 
 /// A world that knows a beetle (a spider underneath) and a crab (a zombie) of the same
 /// shape, a strider (a husk) that holds things and moves by formulas, a knight (a husk) that wears armour,
-/// and a cow with no shape.
+/// a cow with no shape, and an elder (a villager) who looks like the knight.
 fn zoo(name: &str) -> (TestSim, impl Drop) {
     let mut s = sim(name);
     calm(&mut s);
@@ -35,7 +35,8 @@ fn zoo(name: &str) -> (TestSim, impl Drop) {
     let crab = pl::CustomMob { look: look(), ..mob_like("crab", "Crab", "minecraft:zombie") };
     let strider = pl::CustomMob { look: pl::MobLook::Shape(shapes::strider()), ..mob_like("strider", "Strider", "minecraft:husk") };
     let knight = pl::CustomMob { look: pl::MobLook::Shape(shapes::knight()), ..mob_like("knight", "Knight", "minecraft:husk") };
-    let mobs = [beetle, crab, strider, knight, mob_like("doe", "Doe", "cow")].map(|m| ("zoo".to_string(), m)).into();
+    let elder = pl::CustomMob { look: pl::MobLook::Shape(shapes::knight()), ..mob_like("elder", "Elder", "minecraft:villager") };
+    let mobs = [beetle, crab, strider, knight, mob_like("doe", "Doe", "cow"), elder].map(|m| ("zoo".to_string(), m)).into();
     let registry = content::Registry::build(content::check(content::Declared { mobs, ..Default::default() }), 900).unwrap();
     (s, content::tests::with_content(registry))
 }
@@ -673,6 +674,83 @@ fn a_shape_under_a_ceiling_is_not_dark() {
         found = light(&c).or(found);
     }
     assert_eq!(found, Some(-1));
+}
+
+/// Who sleeps lies on its back in its bed, the head on the pillow, whichever way the bed stands: Java clients have
+/// the bones there, and Bedrock clients are told of the animation that lays it down, and from where.
+#[test]
+fn a_sleeper_with_a_shape_lies_in_its_bed() {
+    use crate::game::mob::ride::rotate;
+    let (mut s, _content) = zoo("shape_sleeps");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 8.5]);
+    let mut c = Client::new(rx);
+    // The head's box, which is the second of the bones with boxes, and the middle of its leg's.
+    let (head, leg) = ([0.0, 4.0 / 16.0, 0.0], [0.0, -6.0 / 16.0, 0.0]);
+    let beds = [("north", [0, -1]), ("south", [0, 1]), ("west", [-1, 0]), ("east", [1, 0])];
+    for (i, (facing, [dx, dz])) in beds.into_iter().enumerate() {
+        for (k, size) in [(0, 1.0f32), (1, 0.5)] {
+            let at = [i as i32 * 4 - 6, -60, k * 4];
+            s.set_block_flags(at, st("red_bed", &[("part", "head"), ("facing", facing)]), fl::ALL);
+            s.set_block_flags([at[0] - dx, at[1], at[2] - dz], st("red_bed", &[("part", "foot"), ("facing", facing)]), fl::ALL);
+            let data = if k == 1 { "{NoAI:1b,Age:-24000}" } else { "{NoAI:1b}" };
+            let id = new(&mut s, "zoo:elder", at[0] as f64 + 0.5, at[2] as f64 + 1.5, Some(data));
+            step(&mut s, &mut c, 2);
+            let told = |s: &Sim| {
+                let mut b = Vec::new();
+                crate::bedrock::properties::write(&mut b, &s.mobs.list[&id].data.snapshot());
+                b
+            };
+            let stands = told(&s);
+            assert!(s.mob_start_sleeping(id, at));
+            let sleeps = shape(&s, id).own.shape.as_ref().unwrap().sleeps().unwrap();
+            // (Before its next tick: whoever is shown one that is far from everybody sees no other.)
+            let mut lies = stands.clone();
+            lies[2] = (sleeps * 2) as u8;
+            assert_eq!(told(&s), lies);
+            step(&mut s, &mut c, 8);
+
+            let m = &s.mobs.list[&id];
+            assert!((shape(&s, id).size - size).abs() < 0.03, "{}", shape(&s, id).size);
+            let mut anew = Vec::new();
+            body::show(m, m.pos, &mut anew);
+            // What rides a sleeper sits this far up on Java (`LivingEntity.SLEEPING_DIMENSIONS`).
+            let java = |bone: i32, mid: [f32; 3]| {
+                let b = c.bone(id + 1 + bone);
+                let mid = crate::plugin::shapes::turned(b.turn, mid.map(|v| v * b.size[0]));
+                let away = rotate([0, 1, 2].map(|i| (b.at[i] + mid[i]) as f64), anew[0].yaw);
+                [0, 1, 2].map(|i| m.pos[i] + away[i] + if i == 1 { 0.2 } else { 0.0 })
+            };
+            // (`lay_down` is what the animation does, from where Bedrock has it.)
+            let (from, yaw) = crate::bedrock::mobs::in_bed(&m.data.snapshot()).unwrap();
+            let bedrock = |up: f32| {
+                let size = shape(&s, id).size;
+                let mut p = [Placed { at: [0.0, up, 0.0], turn: [0.0, 0.0, 0.0, 1.0], size: [1.0; 3] }];
+                crate::plugin::shapes::lay_down(&mut p, crate::plugin::shapes::MIDDLE);
+                let away = rotate(p[0].at.map(|v| (v / 16.0 * size) as f64), yaw);
+                [0, 1, 2].map(|i| from[i] + away[i])
+            };
+            // (Its leg is two pixels to the side.)
+            for (a, b, by) in [(java(1, head), bedrock(28.0), 0.02), (java(4, leg), bedrock(6.0), 0.15)] {
+                assert!((0..3).all(|i| (a[i] - b[i]).abs() < by), "{facing} {size}: {a:?} on Java, {b:?} on Bedrock");
+            }
+            let on = |p: [f64; 3]| [p[0].floor() as i32, p[2].floor() as i32];
+            let (top, toes) = (java(1, head), java(4, leg));
+            assert_eq!(on(top), [at[0], at[2]], "{facing} {size}: {top:?}");
+            assert!((-59.5..-59.0).contains(&top[1]) && (top[1] - toes[1]).abs() < 0.01, "{facing} {size}: {top:?}, {toes:?}");
+            if k == 0 {
+                assert_eq!(on(toes), [at[0] - dx, at[2] - dz], "{facing}: {toes:?}");
+            }
+
+            // It gets up again.
+            s.mob_stop_sleeping(id);
+            step(&mut s, &mut c, 8);
+            assert_eq!(told(&s), stands);
+            let m = &s.mobs.list[&id];
+            let b = c.bone(id + 2);
+            assert!((crate::plugin::shapes::turned(b.turn, [0.0, 1.0, 0.0])[1] - 1.0).abs() < 1e-3, "{b:?}");
+            assert!(m.pos[1] + body::seat(m, 0)[1] as f64 + b.at[1] as f64 > -59.5);
+        }
+    }
 }
 
 /// It keeps its shape over a save, and `/data merge` makes it no other mob.
